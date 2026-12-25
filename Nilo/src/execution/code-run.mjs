@@ -1593,11 +1593,12 @@ export function withArchitectureFailures(document, judgement, results, failures)
 
 /**
  * Un PASS cuyo commit rechaza un hook de git (U2, 9.0.0): es un FAIL de la unit,
- * con la salida del hook como lo observado.
+ * con la salida del hook como lo observado. Un commit sin nada que guardar no llega
+ * aquí desde 1.8.0 (NV1); `commit-empty` queda para leer lo ya registrado.
  */
 export function withCommitRejection(document, judgement, result) {
   const output = (result.stderr || result.stdout || "").trim();
-  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit", cause: result.empty ? "commit-empty" : "commit-rejected",
+  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit", cause: "commit-rejected",
     expected: "el commit de lo que cubre su reserva pasa los hooks de git del proyecto",
     observed: `exit ${result.exit_code}: ${output.split("\n").slice(-12).join("\n").slice(0, 2000)}`,
     recommendation: "corrige lo que el hook rechaza dentro de tu reserva y vuelve a entregar; no lo saltes (--no-verify)" }]);

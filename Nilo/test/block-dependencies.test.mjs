@@ -95,16 +95,16 @@ const rutaDe = (unit, id) => `src/${Object.keys(unit).find((letra) => unit[letra
  * El developer de la unit la reclama (abre el run en la primera ronda), escribe en su write-set sin commitear y registra la entrega.
  * Con `comun`, además añade una línea suya a `src/comun/runner.mjs`, el fichero que se pisa con sus hermanas.
  */
-async function entregar(root, unit, id, { contenido = 1, comun = false } = {}) {
+async function entregar(root, unit, id, { contenido = 1, comun = false, soloComun = false } = {}) {
   const developer = `dev-${id.slice(-5)}`;
   if (!(await exists(unitFile(harnessPaths(root).codeRuns, id)))) await startCodeRun({ project: root, workItemId: id });
   const claim = await reclamar(root, id, developer);
   const path = rutaDe(unit, id);
-  await writeFile(join(root, path), `export const helper = ${contenido};\n`, "utf8");
+  if (!soloComun) await writeFile(join(root, path), `export const helper = ${contenido};\n`, "utf8");
   if (comun) await appendFile(join(root, RUNNER), `pasos.push(${JSON.stringify(`${id}-${contenido}`)});\n`, "utf8");
   return recordDeveloperRound({ project: root, id, agentId: developer, claimId: claim.claim_id,
     delegationId: await delegar(root, developer, "developer", id),
-    response: { summary: `Construido ${path}`, files_changed: comun ? [path, RUNNER] : [path], assumptions: [],
+    response: { summary: `Construido ${path}`, files_changed: soloComun ? [RUNNER] : comun ? [path, RUNNER] : [path], assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
 }
 
@@ -371,6 +371,39 @@ test("dos hermanas que ya entregaron sobre la misma ruta (un almacén anterior a
   assert.deepEqual(await lanzadas(root), [a], "la reserva de b, que espera sin titular, no retiene a la culpable");
   await entregar(root, unit, a, { contenido: 2, comun: true });
   await cerrarBloque(root, block, [a, b]);
+});
+
+// NV1 (1.8.0): el commit de la primera se llevaba el fichero entero, el de la segunda no tenía nada que guardar
+// («nothing to commit») y su PASS pasaba a FAIL, con el consejo de corregir un hook que no existía.
+async function entregadasALaVez(t, name, letras) {
+  const { root, unit, blocks: [block] } = await proyecto(t, name, { bloques: [letras], depende: Object.fromEntries(letras.slice(1).map((letra, index) => [letra, [letras[index]]])), comparten: pisaRunner(letras) });
+  const ids = letras.map((letra) => unit[letra]);
+  for (const id of ids) { await entregar(root, unit, id, { comun: true, soloComun: true }); await updateWorkItem(root, id, { status: "DONE" }); }
+  for (const id of ids) await updateWorkItem(root, id, { status: "AWAITING_AUDIT" });
+  return { root, block, ids };
+}
+
+for (const letras of [["a", "b"], ["a", "b", "c"]]) {
+  test(`NV1: ${letras.length} units aprobadas juntas que sólo cambian el mismo fichero acaban DONE, y las demás citan el commit de la primera`, async (t) => {
+    const { root, block, ids } = await entregadasALaVez(t, `comun-${letras.length}`, letras);
+    const base = gitIn(root, ["rev-parse", "HEAD"]);
+    const auditado = await cerrarBloque(root, block, ids);
+    const head = gitIn(root, ["rev-parse", "HEAD"]);
+    assert.deepEqual(commitsDesde(root, base), [[RUNNER]], "un solo commit, y ninguno vacío");
+    assert.deepEqual(auditado.commits[ids[0]], { sha: head, paths: [RUNNER] });
+    for (const id of ids.slice(1)) {
+      assert.deepEqual(auditado.commits[id], { carried_by: { unit: ids[0], sha: head } });
+      assert.deepEqual((await readCodeRun(root, id)).rounds.at(-1).audit.unit_commit, { sha: head, paths: [], carried_by: ids[0] });
+    }
+  });
+}
+
+test("NV1: si un hook rechaza de verdad a la primera, sigue reprobando y la que depende de ella espera", async (t) => {
+  const { root, block, ids: [a, b] } = await entregadasALaVez(t, "comun-hook", ["a", "b"]);
+  await hookQueRechaza(root, RUNNER);
+  const auditado = await auditar(root, block);
+  assert.deepEqual([auditado.verdict, auditado.culprits, auditado.commits], ["FAIL", [a], { [a]: { rejected: true, paths: [RUNNER] } }]);
+  assert.equal((await readCodeRun(root, b)).state, "AUDITING");
 });
 
 test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y la segunda parte de lo que se cerró de la primera", async (t) => {

@@ -116,20 +116,34 @@ function commitOrder(units, items) {
  * rutas salen del índice, lo demás sigue, y su veredicto pasa a FAIL con la
  * salida del hook. Lo que depende de ella en el bloque no se commitea sin ella
  * (`behind`): espera, retenido, a juzgarse con su corrección (12.3.0).
+ *
+ * Dos units aprobadas juntas pueden haber entregado el mismo fichero: el commit de
+ * la primera se lo lleva entero (NV1, 1.8.0). Lo de una unit que comparte rutas con
+ * lo ya commiteado se vuelve a medir (`remeasure`) y, si no le queda nada, su
+ * trabajo está en ese commit (`carried_by`): no es el rechazo de ningún hook.
  */
-async function commitUnits(root, block, units, items, agentId, pending) {
+async function commitUnits(root, block, units, items, agentId, pending, remeasure) {
   const commits = new Map();
+  const saved = new Map();
   for (const unit of commitOrder(units, items)) {
     const behind = (items.get(unit).depends_on ?? []).find((ref) => commits.get(ref)?.rejected || commits.get(ref)?.behind);
     if (behind) { commits.set(unit, { behind, paths: [] }); continue; }
-    const paths = pending.get(unit);
+    let paths = pending.get(unit);
     if (!paths.length) { commits.set(unit, { sha: null, paths: [] }); continue; }
+    const carrier = paths.map((path) => saved.get(path)).filter(Boolean).at(-1);
+    if (carrier) paths = await remeasure(unit);
+    if (!paths.length) { commits.set(unit, { sha: null, paths: [], carried_by: carrier }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
     const { sha, command, commits: repositories, repository, ...result } = await scmFor(root).commitPaths(paths,
       [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, aprobada por ${agentId}.`]);
     // Con varios repos, el commit de cada uno; si uno rechaza, lo de los anteriores ya está en su historia.
-    if (result.exit_code === 0) commits.set(unit, { sha, paths, ...(repositories ? { commits: repositories } : {}) });
-    else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...(repository ? { repository } : {}), ...result }, paths });
+    if (result.exit_code === 0) {
+      commits.set(unit, { sha, paths, ...(repositories ? { commits: repositories } : {}) });
+      for (const path of paths) saved.set(path, { unit, sha });
+    } else if (result.empty) {
+      // Lo guardó otro entre la medida y el commit: está en la historia, que es lo que se pedía.
+      commits.set(unit, { sha: null, paths: [], carried_by: { unit: null, sha: await scmFor(root).headId() } });
+    } else commits.set(unit, { rejected: { id: "commit", category: "git", command, ...(repository ? { repository } : {}), ...result }, paths });
   }
   return commits;
 }
@@ -454,9 +468,10 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
   // Lo de cada unit que sigue sin commitear, medido una vez: dice en qué repos se commitea.
   const pending = new Map();
-  for (const unit of closing) pending.set(unit, await uncommittedCandidatePaths(root, unit, runs.get(unit).run));
+  const uncommitted = (unit) => uncommittedCandidatePaths(root, unit, runs.get(unit).run);
+  for (const unit of closing) pending.set(unit, await uncommitted(unit));
   if (closing.length) await assertCanCommit(root, state.block, [...pending.values()].flat());
-  const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending);
+  const commits = await commitUnits(root, state.block, closing, new Map(closing.map((unit) => [unit, runs.get(unit).item])), agentId, pending, uncommitted);
   // Lo que sigue sin commitear en la reserva de cada una, antes de que su cierre la suelte (FE1, 1.7.4).
   const leftOut = closing.length ? await leftOutside(root, await Promise.all(closing.map(async (unit) =>
     [unit, await unitReservation(root, unit, candidateWritePaths(runs.get(unit).run))]))) : new Map();
@@ -478,6 +493,8 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
     const commit = commits.get(unit);
     if (commit?.sha) await annotatePass({ project: root, id: unit, recordedAt: auditTarget(document).entry?.audit?.recorded_at,
       annotation: { unit_commit: { sha: commit.sha, paths: commit.paths, ...(commit.commits ? { commits: commit.commits } : {}) } } });
+    if (commit?.carried_by) await annotatePass({ project: root, id: unit, recordedAt: auditTarget(document).entry?.audit?.recorded_at,
+      annotation: { unit_commit: { sha: commit.carried_by.sha, paths: [], carried_by: commit.carried_by.unit } } });
     recorded.push({ unit, result: judgement.result, state: document.state, round: document.round, max_rounds: document.max_rounds,
       ...(judgement.classification ? { class: judgement.classification.class, route: judgement.recovery?.route ?? null } : {}),
       ...(held(unit) && (judgement.result === "PASS" || judgement.classification?.class === "INESTABLE") ? { held: true } : {}),
@@ -524,9 +541,9 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
     ...(memoryStale.length ? { memory_stale: memoryStale } : {}),
     ...(notesStale.length ? { notes_stale: notesStale } : {}),
     ...(toCheck.notes.length ? { notes_to_check: toCheck.notes, notes_hint: toCheck.hint } : {}),
-    ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => !entry.behind)
+    ...(commits.size ? { commits: Object.fromEntries([...commits].filter(([, entry]) => entry.sha || entry.rejected || entry.carried_by)
       .map(([unit, entry]) => [unit, entry.sha ? { sha: entry.sha, paths: entry.paths, ...(entry.commits ? { commits: entry.commits } : {}) }
-        : { rejected: true, paths: entry.paths }])) } : {}),
+        : entry.carried_by ? { carried_by: entry.carried_by } : { rejected: true, paths: entry.paths }])) } : {}),
     record: recordPath, audited_at: at };
 }
 

@@ -1029,7 +1029,9 @@ La clase dice quién debe actuar; la causa (FC1, 1.6.1), qué falló. Cada fallo
 `finding`, `test`, `typecheck`, `lint`, `build`, `command` (un comando que Nilo no
 reconoce), `command-unavailable` (no llegó a correr), `command-timeout` (Nilo lo cortó
 a su tiempo máximo), `architecture`, `refactor-base`,
-`visual-evidence`, `commit-rejected` y `commit-empty`. El tipo de un comando sale de su
+`visual-evidence`, `commit-rejected` y `commit-empty`
+(sólo en lo registrado antes de 1.8.0: una unit cuyos ficheros ya guardó el commit de otra se cierra citándolo, en
+`unit_commit.carried_by`). El tipo de un comando sale de su
 programa o del script de `package.json` que nombra (`#execution/command-kind`), nunca de
 su salida. La clasificación las junta en `causes` y `routing` las cuenta en
 `failures_by_cause`, también por release; un run anterior a 1.6.1 cuenta como
