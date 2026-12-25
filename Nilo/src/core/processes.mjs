@@ -1,0 +1,118 @@
+import { spawn } from "node:child_process";
+
+/**
+ * El dueño de la vida de un proceso que Nilo arranca (RC1, 1.8.0): cómo se
+ * termina con todo lo que lanzó y cómo lo vigila quien lo arrancó mientras dura.
+ */
+
+/** Cada cuánto late quien vigila un proceso. */
+export const HEARTBEAT_MS = 15_000;
+
+/**
+ * Termina el árbol y espera el cierre del proceso; si el sistema lo rechaza y el proceso sigue vivo, informa el error.
+ * Si ya había terminado por su cuenta no hay nada que rechazar (RN1, 1.7.4): `taskkill` sale con error y en POSIX es
+ * `ESRCH`. En Windows se pregunta por el proceso que Nilo arrancó, no por su número, que el sistema reutiliza.
+ */
+export async function killTree(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  if (process.platform === "win32") {
+    const rejected = await new Promise((resolve) => {
+      let stderr = "";
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+      killer.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+      killer.once("error", (error) => resolve(`taskkill: ${error.message}`));
+      killer.once("close", (code) => resolve(code === 0 ? null : `taskkill salió ${code}: ${stderr.trim()}`));
+    });
+    if (rejected && child.kill(0)) throw new Error(`EXTERNAL-STOP-FAILED: ${rejected}`);
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      try { process.kill(child.pid, 0); } catch (probe) { if (probe.code === "ESRCH") return; throw probe; }
+      throw new Error(`EXTERNAL-STOP-FAILED: el grupo de ${child.pid} no existe y el proceso sigue vivo`);
+    }
+  }
+  await closed;
+}
+
+/** Las señales con que muere quien lanza un run: Ctrl+C, la terminación, la consola o la sesión que se cierra (y Ctrl+Break en Windows). */
+const RUNNER_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", ...(process.platform === "win32" ? ["SIGBREAK"] : [])]);
+
+/**
+ * Quien lanza un run lo vigila mientras dura (K2, 21.3.0): lo reescribe con un
+ * latido, guarda el pid de la CLI y, si recibe una señal que lo mata, mata
+ * antes el árbol de la CLI y registra `INTERRUPTED`. Si muere sin poder hacerlo
+ * (`kill -9`, `taskkill /F`, un corte de luz), el latido deja de avanzar y el
+ * primer lector lo marca (`markStaleRuns`). Las escrituras van en cola: el
+ * latido nunca pisa el final. Un latido que no se pudo escribir no detiene el
+ * run: queda en el registro (`heartbeat_error`) y, si no vuelve a escribirse,
+ * el lector lo trata como muerto, que es lo prudente.
+ *
+ * Es el supervisor de cualquier proceso que Nilo deja corriendo solo: un run
+ * externo y, desde 21.6.0 (W2), la sesión desatendida. `persist` escribe su
+ * registro; `onBeat`, si lo hay, decide en cada latido si el proceso debe
+ * terminar (el periodo de activación se cerró, el propietario entró): devuelve
+ * la causa y el supervisor termina el árbol antes de registrar `INTERRUPTED`.
+ * Si el sistema lo rechaza, registra `heartbeat_error`, mantiene el latido y no
+ * declara interrumpido el proceso que sigue vivo.
+ */
+export function superviseProcess(record, { persist, onBeat = null, beatMs = HEARTBEAT_MS, terminate = killTree }) {
+  let current = record;
+  let child = null;
+  let queue = Promise.resolve();
+  let stopped = false;
+  let interrupting = null;
+  let terminationFailed = false;
+  let beating = false;
+  const write = (patch) => {
+    current = { ...current, ...patch };
+    const snapshot = current;
+    queue = queue.then(() => persist(snapshot)).catch((error) => { current = { ...current, heartbeat_error: error.message }; });
+    return queue;
+  };
+  const interrupt = (interruption) => {
+    if (stopped || interrupting || terminationFailed) return interrupting;
+    interrupting = (async () => {
+      try {
+        if (child) await terminate(child);
+      } catch (error) {
+        terminationFailed = true;
+        await write({ heartbeat_error: error.message });
+        return false;
+      }
+      stopped = true;
+      clearInterval(timer);
+      await write({ status: "INTERRUPTED", finished_at: new Date().toISOString(), interrupted: { ...interruption, at: new Date().toISOString() } });
+      return true;
+    })();
+    return interrupting;
+  };
+  const beat = async () => {
+    if (stopped || beating) return;
+    beating = true;
+    try {
+      const cause = onBeat && !terminationFailed ? await onBeat(current) : null;
+      if (cause) await interrupt(cause);
+      else if (!stopped) await write({ heartbeat_at: new Date().toISOString() });
+    } catch (error) { current = { ...current, heartbeat_error: error.message }; } finally { beating = false; }
+  };
+  const timer = setInterval(beat, beatMs);
+  timer.unref?.();
+  const onSignal = (signal) => {
+    if (stopped) return;
+    interrupt({ by: "signal", signal })?.then((terminated) => { if (terminated) process.exit(signal === "SIGINT" ? 130 : 143); });
+  };
+  for (const signal of RUNNER_SIGNALS) process.on(signal, onSignal);
+  return {
+    attach(spawned) { child = spawned; if (spawned.pid) write({ child_pid: spawned.pid }); },
+    async stop() {
+      // Matar el árbol hace terminar a la CLI: el final lo escribe quien la interrumpió, no quien esperaba a la CLI.
+      if (interrupting) await interrupting;
+      stopped = true;
+      clearInterval(timer);
+      for (const signal of RUNNER_SIGNALS) process.off(signal, onSignal);
+      await queue;
+      return current;
+    },
+  };
+}

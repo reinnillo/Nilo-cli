@@ -4,7 +4,8 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
-import { HEARTBEAT_MS, STALE_AFTER_MS } from "#agents/external-runs";
+import { HEARTBEAT_MS } from "#core/processes";
+import { STALE_AFTER_MS } from "#agents/external-runs";
 
 /**
  * El almacén de los runs de bloque (BL2, 1.3.0): la aceptación y la auditoría

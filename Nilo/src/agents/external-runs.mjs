@@ -68,12 +68,11 @@ export async function readExternalRun(root, runId) {
 
 /**
  * El latido de un run vivo (K2, 21.3.0): quien lo lanzó lo reescribe cada
- * `HEARTBEAT_MS`. Un `RUNNING` cuyo último latido (o su arranque, en un run de
+ * `HEARTBEAT_MS` (`#core/processes`). Un `RUNNING` cuyo último latido (o su arranque, en un run de
  * 21.2.x, que no latía) tiene más de `STALE_AFTER_MS` perdió a quien lo lanzó:
  * murió por el límite de la herramienta, la sesión cerrada o un reinicio. El
  * margen es de ocho latidos para que una máquina cargada no lo dé por muerto.
  */
-export const HEARTBEAT_MS = 15_000;
 export const STALE_AFTER_MS = 120_000;
 
 /**
