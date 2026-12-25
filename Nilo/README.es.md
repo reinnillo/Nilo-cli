@@ -140,7 +140,7 @@ has gastado el 80 % de tu cupo.
 
 ## Componentes y comprobaciones
 
-La vista usa **GSAP** y **Three.js**, declaradas como dependencias npm. Sus versiones, licencias y huellas están en
+La vista usa **GSAP**, declarada como dependencia npm. Su versión, su licencia y sus huellas están en
 los [avisos de terceros](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md) y el manifiesto de esa
 carpeta. `npm run verify:package` comprueba que los archivos incluidos coinciden con sus huellas; no es una auditoría
 de seguridad completa.

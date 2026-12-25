@@ -22,7 +22,7 @@ async function copied(t) {
   await cp(VENDOR_DIRECTORY, directory, { recursive: true });
   const require = createRequire(import.meta.url);
   const packageDirectories = {};
-  for (const name of ["gsap", "three"]) {
+  for (const name of ["gsap"]) {
     packageDirectories[name] = join(parent, name);
     await cp(dirname(require.resolve(name)), packageDirectories[name], { recursive: true });
   }
@@ -86,7 +86,9 @@ test("la copia incrusta cada librería en su propio script, sin que un </script 
 test("las bibliotecas declaradas se consumen como dependencias npm sin copias duplicadas", async () => {
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies?.gsap, "3.15.1");
-  assert.equal(pkg.dependencies?.three, "0.187.0");
+  // Instalar Nilo no trae una biblioteca 3D (IW2, 1.8.0): cada librería de la vista es de una dependencia declarada, y al revés.
+  assert.deepEqual([...new Set((await vendorManifest()).map((library) => library.package))], ["gsap"]);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["gsap", "uqr"]);
   for (const library of await vendorManifest()) {
     await assert.rejects(readFile(join(VENDOR_DIRECTORY, library.file)), { code: "ENOENT" });
     assert.ok(await vendorFile(library.file));

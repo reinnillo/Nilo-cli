@@ -66,7 +66,7 @@ async function unitNode(root, node, item, path, refs) {
   const run = item?.kind === "code" && isOpenStatus(status) ? await findCodeRun(root, item.id) : null;
   return { ref: node.work_item_id, id: node.id ?? null, title: node.title ?? item?.goal ?? node.work_item_id, goal: item?.goal ?? null, status,
     kind: item?.kind ?? null, risk: item?.risk ?? null, role: item?.assigned_role ?? null, depends_on: item ? refs(item) : [], source: shown(root, path),
-    // Las transiciones guardadas del run (S4, 22.4.0): el ciclo de código en 3D las recorre en su orden.
+    // Las transiciones guardadas del run, en su orden (S4, 22.4.0).
     code_run: run ? { state: run.state, round: run.round, max_rounds: run.max_rounds,
       transitions: (run.transitions ?? []).map((entry) => ({ from: entry.from ?? null, to: entry.to, event: entry.event ?? null, at: entry.at ?? null })) } : null };
 }

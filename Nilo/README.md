@@ -142,7 +142,7 @@ gone.
 
 ## Components
 
-The view uses **GSAP** and **Three.js**, declared as npm dependencies. Their versions, licenses and checksums are in the
+The view uses **GSAP**, declared as an npm dependency. Its version, license and checksums are in the
 [third-party notices](https://unpkg.com/nilo-cli@latest/assets/view/vendor/LICENSES.md). `npm run verify:package` checks
 that the included files match those checksums; it is not a full security audit.
 
