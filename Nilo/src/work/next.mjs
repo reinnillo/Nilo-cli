@@ -45,6 +45,7 @@ import { installationRepositories, scmFor } from "#core/scm";
 import { scopedList, withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { liveStep } from "#execution/live-step";
+import { closingHelp, liveClosing } from "#work/live-closing";
 import { memoryCuration } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance-status";
 import { notesReviewStatus } from "#knowledge/notes";
@@ -1582,6 +1583,11 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     if (item.needs_external && /^nilo (?:claim|delegation:add|code:run:start) /.test(step?.command ?? "")) {
       const input = await externalInput(root, item.id);
       if (input.length) step = { ...step, external_input: input };
+    }
+    // Lo que rechazaría su cierre se dice antes, no al registrarlo (CT3, 1.8.0).
+    if (step && (item.status === "AWAITING_AUDIT" || /^nilo history:record /.test(step.command ?? ""))) {
+      const live = await liveClosing(root, item);
+      if (live?.missing) step = { ...step, before_close: closingHelp(item.id, live) };
     }
     return { item, run, roles, claim, initiative, step, unknown };
   };

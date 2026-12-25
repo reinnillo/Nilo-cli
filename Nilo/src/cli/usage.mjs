@@ -502,6 +502,9 @@ Uso:
     Despues limpia, tambien si fallo; left dice lo que no se pudo quitar.
   nilo verify:clean [--project PATH]
     Repite la limpieza de lo que quedo en el sistema real.
+  nilo verify:skip --id ID [--project PATH]
+    En un proyecto que publica, una entrega no llega a DONE sin verify:live en PASS tras la ultima publicacion
+    (DONE-LIVE-VERIFICATION-MISSING). Esto pregunta al propietario si se cierra sin probarlo; su si queda en el historial.
   nilo deploy [--project PATH]
     Despliega lo aprobado y commiteado que espera (next lo propone tras el PASS), una vez y desde la raiz. Sin la
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su

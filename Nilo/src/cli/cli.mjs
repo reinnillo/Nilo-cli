@@ -954,6 +954,11 @@ export async function runCli(args) {
     printJson(await configureLive({ project: options.project, command: options.command, url: options.url, cleanup: options.cleanup }));
     return;
   }
+  if (command === "verify:skip") {
+    const { askToSkip } = await import("#work/live-closing");
+    printJson(await askToSkip({ project: options.project, id: options.id }));
+    return;
+  }
   if (command === "verify:clean") {
     const { cleanLeftovers } = await import("#execution/live-verification");
     const result = await cleanLeftovers({ project: options.project });

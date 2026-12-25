@@ -5,6 +5,7 @@ import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { minimumFreeMemory } from "#agents/admission";
 import { appendBlockEntry } from "#work/block-record";
+import { withdrawSkips } from "#work/live-closing";
 import { PROJECT_GATE } from "#work/human-gate";
 import { redactSecrets } from "#execution/code-run";
 import { machineDockerEnvironment } from "#execution/docker-access";
@@ -175,5 +176,6 @@ async function attempt(root, plan, env) {
   const entry = { at, passed, base_url: plan.base_url, ...result, evidence: shown(root, folder) };
   for (const block of targets) await appendBlockEntry(root, block, { kind: "live", ...entry });
   await recordLive(root, { ...entry, blocks: targets });
+  if (passed) await withdrawSkips(root);
   return { status: passed ? "PASS" : "FAIL", blocks: targets, ...entry, ...(passed ? {} : { next: "corrige la causa y publica de nuevo; si el fallo es del propio recorrido, corrígelo y repite nilo verify:live" }) };
 }

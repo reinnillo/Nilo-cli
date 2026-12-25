@@ -19,6 +19,7 @@ import { requiredRoleStatus } from "#agents/role-requirements";
 import { blockOf } from "#work/blocks";
 import { blockDeliveryPath } from "#execution/delivery-input";
 import { historyLocations, readHistoryAt } from "#work/history-store";
+import { closingHelp, liveClosing } from "#work/live-closing";
 
 const ROLES = new Set(ROLE_IDS);
 const OUTCOMES = new Set(["COMPLETED", "PASS", "FAIL", "BLOCKED"]);
@@ -109,7 +110,8 @@ async function runOwnedTransition(root, run, item, role, outcome, to) {
  *
  *   - un hallazgo DIRECT-CANDIDATE abierto: el defecto sigue en la entrega;
  *   - un rol obligatorio que no participó (el hack de una l5),
- *     contando el evento que se va a registrar (`role`).
+ *     contando el evento que se va a registrar (`role`);
+ *   - una entrega publicada que nadie probó en el sistema real (CT3, 1.8.0).
  */
 export async function finishBlockers(root, item, history, role, { resolving = [] } = {}) {
   const blockers = [];
@@ -126,6 +128,12 @@ export async function finishBlockers(root, item, history, role, { resolving = []
   if (missing.length) {
     blockers.push({ code: "DONE-REQUIRED-ROLE-MISSING", roles: missing.map((entry) => entry.role),
       message: `DONE-REQUIRED-ROLE-MISSING: ${item.id} no llega a DONE sin ${missing.map((entry) => `${entry.role} (${entry.reason})`).join(", ")}.` });
+  }
+  const live = await liveClosing(root, item);
+  if (live?.missing) {
+    const { why, command, alternatives = [] } = closingHelp(item.id, live);
+    blockers.push({ code: "DONE-LIVE-VERIFICATION-MISSING", command,
+      message: `DONE-LIVE-VERIFICATION-MISSING: ${why}. Corre ${command}${alternatives.length ? `, o pide al propietario cerrarla sin probarlo con ${alternatives[0]}` : ""}.` });
   }
   return blockers;
 }
@@ -225,6 +233,8 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
       const blockers = await finishBlockers(root, item, history, role);
       if (blockers.length) throw new Error(`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
     }
+    // Con qué se dio por probado lo publicado, o quién dijo cerrarla sin probarlo.
+    const live = isCompleted(to) ? await liveClosing(root, item) : null;
     await mkdir(paths.workHistoryEvents, { recursive: true });
     const timing = runtimeTiming(claim.acquired_at);
     const operationType = role === "auditor" ? "auditor_analysis"
@@ -241,6 +251,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
       to,
       reason,
       evidence,
+      ...(live ? { live } : {}),
       ...timing,
       work_item_id: id,
       cycle: Math.max(1, counters.cycles + (role === "auditor" && outcome === "FAIL" ? 0 : 1)),

@@ -13,6 +13,9 @@ No hay cierre aparte: una unit llega a `DONE` con el PASS del auditor o, si no e
 - Rechaza deuda técnica sin unit responsable.
 - Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega: el PASS no llega hasta resolverlo (guía
   `audit`).
+- En un proyecto que publica, la unit de una fase de entrega se cierra con el sistema real probado: `nilo verify:live` en
+  `PASS` después de la última publicación (guía `live`). `next` te avisa antes en `before_close`. Si no se puede probar, no lo
+  escribas como pendiente: `nilo verify:skip --id ID` se lo pregunta al propietario, y su sí la cierra y queda anotado.
 - Una pregunta del Human-Gate con `needed_before: close` retiene el paso que lleva la unit a `DONE`. No esperes
   con la unit: `next` sigue con otro trabajo, y cuando el propietario esté se la preguntas en lote (guía
   `human-gate`).
