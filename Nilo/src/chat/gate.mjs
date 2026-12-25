@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "#agents/external-agents";
-import { readChatProject } from "#chat/projects";
+import { readChatProject, updateChatProject } from "#chat/projects";
 import { WALL_REAL, wallEnvironment } from "#chat/wall";
 
 /**
@@ -38,6 +38,25 @@ export const shown = ({ program, args }) => [program, ...args].map((word) => (/^
 const refuse = (text) => ({ refuse: text });
 
 /**
+ * `gh repo create` (RG1, 1.8.0), con lo que el propietario puede leer de una vez: el
+ * nombre, quién lo verá y la descripción. Lo demás que admite `gh` hace más cosas.
+ */
+function creation(words) {
+  const asked = { visibility: "private" };
+  const names = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const [word, inline] = /^--description=/.test(words[index]) ? ["--description", words[index].slice("--description=".length)] : [words[index]];
+    if (["--private", "--public", "--internal"].includes(word)) asked.visibility = word.slice(2);
+    else if (["-d", "--description"].includes(word)) asked.description = inline ?? words[index += 1] ?? "";
+    else if (word.startsWith("-")) return refuse(`Al crear un repositorio desde el chat, ${word.split("=")[0]} no se admite: sólo el nombre, --private o --public, y --description. Subir viene después, con \`git push\`, y tiene su permiso.`);
+    else names.push(word);
+  }
+  const [, owner = null, name] = names.length === 1 ? /^(?:([\w-]+)\/)?([\w.-]{1,100})$/.exec(names[0]) ?? [] : [];
+  if (!name) return refuse("Di un solo nombre, sin espacios: `gh repo create NOMBRE --private`, o ORGANIZACIÓN/NOMBRE.");
+  return { title: asked.visibility === "public" ? "Crear un repositorio PÚBLICO en GitHub: lo verá cualquiera" : "Crear un repositorio en GitHub", create: { ...asked, owner, name } };
+}
+
+/**
  * Qué hacer con una orden, sólo por lo que dice: `refuse` (nunca) o `title` (la decide
  * el propietario), con `reads` si sólo lee. En las de git, también la carpeta que
  * pide con `-C`, la orden sin ella y su remoto.
@@ -47,8 +66,8 @@ export function judge({ program, args }) {
     const [group, action] = args;
     if (["auth", "config", "alias", "extension", "ssh-key", "gpg-key"].includes(group)) return refuse("Eso toca la sesión de GitHub y no se hace desde el chat.");
     if (group === "pr" && action === "checkout") return refuse("Desde el chat, trae el pull request con `git fetch origin pull/NUMERO/head` y cámbiate con `git switch --detach FETCH_HEAD`.");
-    // Sin repositorio no hay destino que enseñarle: el permiso diría a dónde va, y todavía no existe.
-    if (group === "repo" && ["create", "fork"].includes(action)) return refuse("Crear un repositorio no se hace desde el chat. Pídele al propietario que lo cree vacío en github.com/new, también desde el celular, y que te mande su dirección: la añades con `git remote add origin DIRECCIÓN` y subes con `git push`.");
+    if (group === "repo" && action === "create") return creation(args.slice(2));
+    if (group === "repo" && action === "fork") return refuse("Copiar un repositorio de otro (fork) no se hace desde el chat.");
     const reads = Boolean(READS[group]?.includes(action)) && !args.some((word) => /^(-R|--repo|-w|--web|--hostname)/.test(word) || word.includes("://"));
     return { title: reads ? "Consultar GitHub" : TITLES[`${group} ${action}`] ?? "Usar tu cuenta de GitHub", args, folder: ".", reads };
   }
@@ -127,7 +146,7 @@ export async function destination({ verdict, cwd, wall, env }) {
   const urls = /[:/]/.test(remote) ? [(await git("ls-remote", "--get-url", remote)).stdout.trim()]
     : (await git("remote", "get-url", ...(push ? ["--push"] : []), "--all", remote)).stdout.trim().split("\n").filter(Boolean);
   const repositories = [...new Set(urls.map(githubRepository))];
-  if (!urls.length) return refuse(`Este proyecto no tiene el remoto ${remote}: no se sabe en qué repositorio de GitHub va. Pídele al propietario su dirección y añádela con \`git remote add ${remote} DIRECCIÓN\`.`);
+  if (!urls.length) return refuse(`Este proyecto no tiene el remoto ${remote}: no se sabe en qué repositorio de GitHub va. Si ya existe, pídele al propietario su dirección y añádela con \`git remote add ${remote} DIRECCIÓN\`; si no, ofrécele crearlo con \`gh repo create NOMBRE --private\`.`);
   if (repositories.length !== 1 || !repositories[0]) return refuse(`Desde el chat sólo se usa GitHub, y ${remote} apunta a otro sitio.`);
   // El hook que correría de verdad: sin la configuración que los apaga.
   const hooks = push && (await execute(wall.order(cwd), ["sh", "-c", 'test -x "$(git rev-parse --git-path hooks/pre-push)"'], { cwd, env: orderEnvironment(env, null, { hooks: true }), timeoutMs: 20_000 })).code === 0;
@@ -148,15 +167,42 @@ async function perform({ order, wall, env, run = runCli }) {
 /** Lo que recibe el agente en vez de un resultado. */
 export const noAnswer = (text) => ({ code: 1, stdout: "", stderr: `${text}\n` });
 
+/** La cuenta con la que `gh` trabaja de verdad, que lo dice GitHub: en el equipo puede haber varias. */
+async function activeAccount({ cwd, login, wall, env, run }) {
+  const { code, stdout, stderr } = await perform({ order: { program: "gh", args: ["api", "user", "--jq", ".login"], cwd, login }, wall, env, run });
+  const account = stdout.trim();
+  return code === 0 && /^[\w-]+$/.test(account) ? { account } : refuse(stderr.trim() || "GitHub no dice con qué cuenta se entra.");
+}
+
+/** Crear un repositorio: el destino es el resultado, así que se enseña el que va a tener. */
+async function prepareCreation({ title, create }, { root, cwd, wall, env, run }) {
+  const { login = null } = await readChatProject(root, env);
+  const found = await activeAccount({ cwd, login, wall, env, run });
+  if (found.refuse) return found;
+  const repository = `${create.owner ?? found.account}/${create.name}`;
+  const order = { program: "gh", args: ["repo", "create", repository, `--${create.visibility}`, ...(create.description ? ["--description", create.description] : [])], cwd, login, creates: repository, account: found.account };
+  return { order, command: shown(order), title, details: [`En github.com/${repository}, ${{ private: "privado", public: "PÚBLICO", internal: "visible para tu organización" }[create.visibility]}, con la cuenta ${found.account}.`, "Se crea vacío. Subir el proyecto te lo pedirá aparte."] };
+}
+
+async function create(order, { root, wall, env, run }) {
+  const found = await activeAccount({ ...order, wall, env, run });
+  if (found.account !== order.account) return noAnswer("La cuenta de GitHub cambió después de pedir el permiso. Pídelo otra vez.");
+  const result = await perform({ order, wall, env, run });
+  if (result.code !== 0) return result;
+  await updateChatProject(root, (project) => { project.repository ??= order.creates; }, env);
+  return { ...result, stdout: `${result.stdout.trimEnd()}\nYa existe y está vacío. Añádelo con \`git remote add origin https://github.com/${order.creates}.git\` y sube con \`git push\`.\n` };
+}
+
 /** Las órdenes de `git` y `gh` que usan la cuenta: ver `KINDS` en `#chat/approvals`. */
 export const githubOrder = Object.freeze({
   programs: ["git", "gh"],
 
-  async prepare(asked, { root, env, wall }) {
+  async prepare(asked, { root, env, wall, run }) {
     const verdict = judge(asked);
     if (verdict.refuse) return verdict;
-    const cwd = await insideProject(root, asked.cwd, verdict.folder);
+    const cwd = await insideProject(root, asked.cwd, verdict.folder ?? ".");
     if (!cwd) return refuse("Esa carpeta no es de este proyecto.");
+    if (verdict.create) return prepareCreation(verdict, { root, cwd, wall, env, run });
     const to = await destination({ verdict, cwd, wall, env });
     if (to.refuse) return to;
     const order = { program: asked.program, args: verdict.args, cwd, repository: to.repository, login: to.login };
@@ -167,7 +213,8 @@ export const githubOrder = Object.freeze({
         ...(to.hooks ? ["Este proyecto corre un programa suyo al subir (pre-push), con tu cuenta a la vista."] : [])] };
   },
 
-  async run(order, { env, wall, run }) {
+  async run(order, { root, env, wall, run }) {
+    if (order.creates) return create(order, { root, wall, env, run });
     // Lo que sólo consulta se acaba de juzgar.
     if (!order.pinned) {
       const to = await destination({ verdict: judge(order), cwd: order.cwd, wall, env });

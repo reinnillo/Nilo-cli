@@ -33,14 +33,17 @@ const verdictOf = (line) => { const [program, ...args] = line.split(" "); return
 test("una orden se juzga por lo que hace con la cuenta: nunca, la decide él o sólo lee", () => {
   for (const line of ["git push --force origin main", "git push -f origin main", "git push -uf origin x", "git push origin +main", "git push --force-with-lease origin main", "git push --mirror origin", "git push --repo=https://x/y.git",
     "git push --receive-pack=./malo origin main", "git -c core.sshCommand=./malo push", "git --git-dir=/otro push", "git --config-env=a=b push", "git --exec-path=. push", "git fetch --all", "git fetch --upload-pack=./x origin", "git clone x", "git commit",
-    "gh auth token", "gh config set x y", "gh alias set x y", "gh extension install x", "gh ssh-key add x", "gh pr checkout 3", "gh repo create x --private --source=. --push", "gh repo fork a/b"]) assert.ok(verdictOf(line).refuse, line);
+    "gh auth token", "gh config set x y", "gh alias set x y", "gh extension install x", "gh ssh-key add x", "gh pr checkout 3", "gh repo create x --private --source=. --push", "gh repo create x --template a/b", "gh repo create", "gh repo create a b", "gh repo create ../x", "gh repo create -d", "gh repo fork a/b"]) assert.ok(verdictOf(line).refuse, line);
   for (const [line, title, remote] of [["git push origin main", "Subir cambios a GitHub", "origin"], ["git push -u origin main", "Subir cambios a GitHub", "origin"], ["git push", "Subir cambios a GitHub", null], ["git push -o ci.skip otro main", "Subir cambios a GitHub", "otro"],
     ["git push origin --delete x", "BORRAR una rama en GitHub", "origin"], ["git push origin :x", "BORRAR una rama en GitHub", "origin"], ["git fetch --depth 1 origin main", "Traer cambios de GitHub", "origin"], ["git ls-remote", "Traer cambios de GitHub", null]]) {
     assert.deepEqual([verdictOf(line).title, verdictOf(line).remote], [title, remote], line);
   }
   assert.deepEqual([verdictOf("git -C sub push origin main").folder, verdictOf("git -C sub push origin main").args], ["sub", ["push", "origin", "main"]]);
   for (const line of ["gh run list", "gh pr view 3 --comments", "gh issue status", "gh run view 5 --log"]) assert.equal(verdictOf(line).reads, true, line);
-  for (const line of ["gh run list -R otro/repo", "gh pr view https://github.com/otro/repo/pull/3", "gh run list --hostname x", "gh pr create", "gh api user", "gh repo delete x"]) assert.equal(verdictOf(line).reads, false, line);
+  for (const line of ["gh run list -R otro/repo", "gh pr view https://github.com/otro/repo/pull/3", "gh run list --hostname x", "gh pr create", "gh api user", "gh api -X POST /user/repos -f name=x", "gh repo delete x"]) assert.equal(verdictOf(line).reads, false, line);
+  assert.deepEqual(verdictOf("gh repo create x").create, { visibility: "private", owner: null, name: "x" });
+  assert.deepEqual(verdictOf("gh repo create org/x.y --public --description=Hola").create, { visibility: "public", description: "Hola", owner: "org", name: "x.y" });
+  assert.match(verdictOf("gh repo create x --public").title, /PÚBLICO/);
   assert.match(verdictOf("gh repo delete x").title, /BORRAR/);
 });
 
@@ -184,7 +187,7 @@ async function walled(t, { waitMs = 15_000, before = null } = {}) {
   git("remote", "add", "origin", "git@github.com:dueno/proyecto.git");
   await before?.({ root, git });
   // La sesión de GitHub vive fuera del encierro: un `gh` que contesta su token.
-  await writeFile(join(directory, "bin", "gh"), '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo token-de-github; else echo "gh $* repo=$GH_REPO token=$GH_TOKEN"; fi\n');
+  await writeFile(join(directory, "bin", "gh"), '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo token-de-github; elif [ "$1 $2" = "api user" ]; then echo dueno; else echo "gh $* repo=$GH_REPO token=$GH_TOKEN"; fi\n');
   await chmod(join(directory, "bin", "gh"), 0o755);
   // Una carpeta del PATH que contiene la personal no la enseña.
   env.PATH = `${env.PATH}:${dirname(process.execPath)}:${directory}`;
@@ -300,6 +303,38 @@ test("lo permitido corre palabra por palabra y una vez, un no se respeta, y cons
   assert.equal((await readChatProject(root, env)).repository, "dueno/proyecto");
 });
 
+test("RG1: crear el repositorio enseña cuenta, nombre y visibilidad, y corre justo eso", real, async (t) => {
+  const { sh, git, approvals, answer, root, env, wall } = await walled(t, { before: async ({ git }) => { git("remote", "remove", "origin"); } });
+  const next = async (what) => { const [found] = await until(async () => { const list = await approvals(); return list.length && list; }, what); return found; };
+  assert.match((await sh("gh repo create tienda --private --source=. --push")).stderr, /--source no se admite/);
+  const no = sh("gh repo create tienda --public");
+  const open = await next("el público");
+  assert.match(open.title, /PÚBLICO/);
+  await answer(open.id, false);
+  assert.equal((await no).stdout, "");
+  assert.equal((await readChatProject(root, env)).repository ?? null, null);
+
+  const asked = sh("gh repo create tienda --description 'Mi tienda'");
+  const approval = await next("el privado");
+  assert.equal(approval.command, "gh repo create dueno/tienda --private --description 'Mi tienda'");
+  assert.match(approval.details[0], /^En github\.com\/dueno\/tienda, privado, con la cuenta dueno\.$/);
+  await answer(approval.id, true);
+  const done = await asked;
+  assert.match(done.stdout, /^gh repo create dueno\/tienda --private --description Mi tienda [\s\S]*git remote add origin https:\/\/github\.com\/dueno\/tienda\.git/, done.stderr);
+  assert.equal((await readChatProject(root, env)).repository, "dueno/tienda");
+  // Subir es otro permiso.
+  git("remote", "add", "origin", "https://github.com/dueno/tienda.git");
+  const push = sh("git push origin main 2>&1");
+  const second = await next("subir");
+  assert.equal(second.command, "git push origin main");
+  await answer(second.id, false);
+  await push;
+
+  // Si la cuenta cambia entre el permiso y la orden, no corre.
+  const order = { kind: "github", program: "gh", args: ["repo", "create", "dueno/otra", "--private"], cwd: root, login: null, creates: "dueno/otra", account: "otra-persona" };
+  assert.match((await runOrder(order, { id: "x", root, env, wall })).stderr, /La cuenta de GitHub cambió/);
+});
+
 test("PV1: en la puerta, lo que no se puede leer entero se niega sin preguntar", real, async (t) => {
   const { sh, approvals, answer, env } = await walled(t);
   await saveConnection({ id: "falso", data: { clave: "zanahoria-azul" }, secret: ["clave"], owner: { chat: "1" } }, env);
@@ -327,7 +362,7 @@ test("un hook del proyecto se avisa al subir y no corre en lo demás, y un remot
   const local = await sh("git init -q --bare .Nilo/runtime/r.git && git commit -q --allow-empty -m uno && git push .Nilo/runtime/r.git HEAD:main && git pull .Nilo/runtime/r.git main 2>&1");
   assert.equal(local.code, 0, local.stderr);
   // Sin remoto no hay a dónde ir: no se le pregunta nada, y el agente lee qué pedirle.
-  for (const line of ["gh pr create --title x", "gh repo create x --private --source=. --push"]) {
+  for (const line of ["gh pr create --title x", "gh api -X POST /user/repos -f name=x"]) {
     const refused = await sh(`git remote remove origin 2>/dev/null; ${line}`);
     assert.equal(refused.code, 1, `${line}: ${refused.stdout}${refused.stderr}`);
     assert.match(refused.stderr, /su dirección.*git remote add origin DIRECCIÓN/, line);
