@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { readJson } from "#core/json";
 import { harnessPaths } from "#core/paths";
+import { p, t } from "#core/texts";
 import { unitLocation } from "#work/unit-storage";
 
 /**
@@ -33,24 +34,24 @@ export const SESSION_ENV = "NILO_SESSION_ID";
  * principal, y el hook PreToolUse lo completa en un comando simple (S2, 14.0.0).
  */
 async function missingSessionMessage(root, env) {
-  const base = "PLANNING-AUTHORITY-SESSION-REQUIRED: falta --session-id; planifica la sesión del orchestrator con el suyo";
+  const base = t("PLANNING-AUTHORITY-SESSION-REQUIRED: falta --session-id; planifica la sesión del orchestrator con el suyo");
   const hinted = env?.[SESSION_ENV];
   if (typeof hinted !== "string" || !/^[A-Za-z0-9._-]+$/.test(hinted)) return base;
   const session = await readJson(join(harnessPaths(root).runtime, "agents", "sessions", `${hinted}.json`)).catch(() => null);
   if (session?.default_role !== "orchestrator" || session.project !== root) return base;
-  return `${base}. El hook abrió la sesión ${hinted}: si eres la sesión principal, repite el comando con --session-id ${hinted}; `
-    + "un subagente no planifica y devuelve el cambio a la sesión";
+  return t(p`${base}. El hook abrió la sesión ${hinted}: si eres la sesión principal, repite el comando con --session-id ${hinted}; `,
+    "un subagente no planifica y devuelve el cambio a la sesión");
 }
 
 export async function requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, unitId = null, touches = null,
   adds = null, env = process.env } = {}) {
   if ([agentId, claimId, delegationId, planningContext].some((value) => value !== undefined && value !== null)) {
-    throw new Error("PLANNING-AUTHORITY-PLANNER-RETIRED: el planner ya no existe y --agent-id, --claim-id, --delegation-id y "
-      + "--planning-context ya no planifican; planifica la sesión del orchestrator con --session-id");
+    throw new Error(t("PLANNING-AUTHORITY-PLANNER-RETIRED: el planner ya no existe y --agent-id, --claim-id, --delegation-id y ",
+      "--planning-context ya no planifican; planifica la sesión del orchestrator con --session-id"));
   }
   if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error(await missingSessionMessage(root, env));
   const session = await readJson(join(harnessPaths(root).runtime, "agents", "sessions", `${sessionId}.json`)).catch(() => null);
-  if (!session || session.default_role !== "orchestrator") throw new Error("PLANNING-AUTHORITY-SESSION-REQUIRED: --session-id no es una sesión de orchestrator de este proyecto");
+  if (!session || session.default_role !== "orchestrator") throw new Error(t("PLANNING-AUTHORITY-SESSION-REQUIRED: --session-id no es una sesión de orchestrator de este proyecto"));
   if (session.project !== root) throw new Error("PLANNING-AUTHORITY-PROJECT-MISMATCH");
   const listed = typeof touches === "function" ? await touches() : touches ?? (typeof adds === "string" ? [adds] : []);
   const own = unitId !== null ? [await unitInitiative(root, unitId)] : [];
@@ -79,6 +80,6 @@ export const creatorOf = ({ delegation_id: delegationId, session_id: sessionId, 
 /** La initiative de una unit es la de su ubicación: el fichero de la unit no la guarda. */
 async function unitInitiative(root, id) {
   const location = await unitLocation(root, id, { archived: true });
-  if (!location) throw new Error(`Work-item inexistente: ${id}`);
+  if (!location) throw new Error(t`Work-item inexistente: ${id}`);
   return location.initiative_id;
 }

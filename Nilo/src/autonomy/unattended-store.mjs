@@ -8,6 +8,7 @@ import { STALE_AFTER_MS } from "#agents/external-runs";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { ownerPresence } from "#agents/relay-state";
 import { archivedIds, markArchived } from "#core/archive-marks";
+import { p, t } from "#core/texts";
 
 /**
  * El almacén de las sesiones desatendidas de un proyecto (W2, 21.6.0):
@@ -23,7 +24,7 @@ export const newUnattendedId = () => `una-${Date.now().toString(36)}-${randomByt
 export const unattendedDirectory = (root) => join(harnessPaths(root).runtime, "unattended");
 
 export function unattendedSessionDirectory(root, sessionId) {
-  if (!SESSION_ID.test(String(sessionId))) throw new Error(`UNATTENDED-SESSION-UNKNOWN: ${JSON.stringify(sessionId)} no es una sesión desatendida (una-…)`);
+  if (!SESSION_ID.test(String(sessionId))) throw new Error(t`UNATTENDED-SESSION-UNKNOWN: ${JSON.stringify(sessionId)} no es una sesión desatendida (una-…)`);
   return join(unattendedDirectory(root), sessionId);
 }
 
@@ -32,7 +33,7 @@ export const relativeToRoot = (root, path) => relative(root, path).split(sep).jo
 
 export async function readUnattended(root, sessionId) {
   const path = sessionPath(root, sessionId);
-  if (!(await exists(path))) throw new Error(`UNATTENDED-SESSION-UNKNOWN: no hay sesión desatendida ${sessionId} en .Nilo/runtime/unattended`);
+  if (!(await exists(path))) throw new Error(t`UNATTENDED-SESSION-UNKNOWN: no hay sesión desatendida ${sessionId} en .Nilo/runtime/unattended`);
   return readJson(path);
 }
 
@@ -104,18 +105,18 @@ export async function liveUnattended(root, { now = Date.now() } = {}) {
  * es suyo. Devuelve la causa, o null.
  */
 export async function unattendedPublishing(root, { env = process.env, now = Date.now() } = {}) {
-  if (env[UNATTENDED_ENV]) return { session_id: env[UNATTENDED_ENV], source: "entorno" };
+  if (env[UNATTENDED_ENV]) return { session_id: env[UNATTENDED_ENV], source: t("entorno") };
   const live = await liveUnattended(root, { now });
   if (!live || (await ownerPresence(root, { now: new Date(now) })).present) return null;
-  return { session_id: live.session_id, source: "registro" };
+  return { session_id: live.session_id, source: t("registro") };
 }
 
 /** Niega una acción que publica mientras trabaja lo desatendido: espera a que entre el propietario. */
 export async function assertNotUnattended(root, action, { env = process.env } = {}) {
   const cause = await unattendedPublishing(root, { env });
   if (cause) {
-    throw new Error(`UNATTENDED-PUBLISH-FORBIDDEN: ${action} publica fuera de la máquina y lo desatendido es reversible: la sesión desatendida ${cause.session_id} `
-      + "trabaja en su rama y lo que publica espera a que entre el propietario");
+    throw new Error(t(p`UNATTENDED-PUBLISH-FORBIDDEN: ${action} publica fuera de la máquina y lo desatendido es reversible: la sesión desatendida ${cause.session_id} `,
+      "trabaja en su rama y lo que publica espera a que entre el propietario"));
   }
 }
 
@@ -136,7 +137,7 @@ export function sessionEnding(session, now = Date.now()) {
     interrupted: session.interrupted?.by ?? null, signal: session.interrupted?.signal ?? null,
     account_paused: session.account_paused ? { reason: session.account_paused.reason, until: session.account_paused.until } : null,
     ...(lost ? { lost: true } : {}) }).filter(([, value]) => value !== null));
-  const ended = finished ? `${session.status}${cause ? ` (${cause})` : ""}${summary.duration_s !== undefined ? `, a los ${summary.duration_s} s` : ""}`
-    : lost ? `sin supervisor: dejó de latir el ${session.heartbeat_at ?? session.started_at}` : null;
+  const ended = finished ? `${session.status}${cause ? ` (${cause})` : ""}${summary.duration_s !== undefined ? t`, a los ${summary.duration_s} s` : ""}`
+    : lost ? t`sin supervisor: dejó de latir el ${session.heartbeat_at ?? session.started_at}` : null;
   return { ...summary, ...(ended ? { ended } : {}) };
 }

@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { either, t } from "#core/texts";
 import { SENSITIVE_NAMES, containsSensitiveMaterial, redactUntrustedText } from "#core/untrusted-text";
 import { inventoryProject } from "#knowledge/exploration";
 import { askCommandAuthorization, commandAuthorization } from "#execution/authorized-command";
@@ -62,110 +63,110 @@ const SECTION = "## ";
  * (un compose inválido), no que la sonda no pudo correr.
  */
 export const PROBE_TYPES = Object.freeze({
-  inventory: probeType("el inventario de la instalación: cada repo con su estado y su último commit, y los restos que se prueban por fichero", {}, {
+  inventory: probeType(t("el inventario de la instalación: cada repo con su estado y su último commit, y los restos que se prueban por fichero"), {}, {
     linux: null, win32: null,
   }, null, { local: async (root) => { const { project: _project, ...inventory } = await inventoryProject(root); return inventory; } }),
-  repos: probeType("cada repo git bajo una ruta de la máquina, con su estado y su último commit", {
-    path: param(PATTERNS.path, { required: true, description: "la ruta bajo la que buscar repos" }),
+  repos: probeType(t("cada repo git bajo una ruta de la máquina, con su estado y su último commit"), {
+    path: param(PATTERNS.path, { required: true, description: t("la ruta bajo la que buscar repos") }),
   }, {
     linux: ({ path }) => [sh("repos", REPOS_SCRIPT, path)],
     win32: null,
   }, summarizeRepos),
-  containers: probeType("los contenedores, también los parados, con sus etiquetas de compose, puertos y montajes", {}, {
+  containers: probeType(t("los contenedores, también los parados, con sus etiquetas de compose, puertos y montajes"), {}, {
     linux: () => [{ label: "containers", argv: ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"] }],
     win32: () => [{ label: "containers", argv: ["docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}"] }],
   }, summarizeContainers),
-  processes: probeType("los procesos, PM2 y systemd", {}, {
+  processes: probeType(t("los procesos, PM2 y systemd"), {}, {
     linux: () => [{ label: "ps", argv: ["ps", "-eo", "user=,pid=,comm=,args="] },
       { label: "pm2", argv: ["pm2", "jlist"], optional: true },
       { label: "systemd", argv: ["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain"], optional: true }],
     win32: () => [{ label: "tasklist", argv: ["tasklist", "/fo", "csv", "/nh"] }],
   }, summarizeProcesses),
-  ports: probeType("los puertos TCP que escuchan", {}, {
+  ports: probeType(t("los puertos TCP que escuchan"), {}, {
     linux: () => [{ label: "ss", argv: ["ss", "-ltnH"] }],
     win32: () => [{ label: "netstat", argv: ["netstat", "-ano", "-p", "tcp"] }],
   }, summarizePorts),
-  schedules: probeType("las tareas programadas: crontab, cron.d y timers de systemd", {}, {
+  schedules: probeType(t("las tareas programadas: crontab, cron.d y timers de systemd"), {}, {
     linux: () => [{ label: "crontab", argv: ["crontab", "-l"], optional: true },
       { label: "cron.d", argv: ["ls", "-1", "/etc/cron.d"], optional: true },
       { label: "timers", argv: ["systemctl", "list-timers", "--all", "--no-legend", "--plain"], optional: true }],
     win32: () => [{ label: "schtasks", argv: ["schtasks", "/query", "/fo", "csv", "/nh"] }],
   }, summarizeSchedules),
-  proxy: probeType("el proxy vivo (nginx -T): cada ruta con el puerto al que apunta y si escucha, y su diferencia con la fuente versionada", {
-    source: param(PATTERNS.path, { description: "la carpeta del repo con la fuente versionada del proxy, relativa a la instalación" }),
+  proxy: probeType(t("el proxy vivo (nginx -T): cada ruta con el puerto al que apunta y si escucha, y su diferencia con la fuente versionada"), {
+    source: param(PATTERNS.path, { description: t("la carpeta del repo con la fuente versionada del proxy, relativa a la instalación") }),
   }, {
     linux: () => [{ label: "nginx", argv: ["nginx", "-T"] }, { label: "ss", argv: ["ss", "-ltnH"], optional: true }],
     win32: null,
   }, summarizeProxy),
-  traffic: probeType("quién pidió una ruta en los access logs: personas, bots y el propio servidor, con estado, referer y la ventana que cubren", {
-    route: param(PATTERNS.route, { required: true, description: "la ruta pedida, p. ej. /api/old" }),
-    days: param(PATTERNS.days, { fallback: "7", description: "la ventana en días; «muerto» exige 7 o más" }),
-    logs: param(PATTERNS.glob, { fallback: "/var/log/nginx/access.log*", description: "los access logs, con comodines" }),
+  traffic: probeType(t("quién pidió una ruta en los access logs: personas, bots y el propio servidor, con estado, referer y la ventana que cubren"), {
+    route: param(PATTERNS.route, { required: true, description: t("la ruta pedida, p. ej. /api/old") }),
+    days: param(PATTERNS.days, { fallback: "7", description: t("la ventana en días; «muerto» exige 7 o más") }),
+    logs: param(PATTERNS.glob, { fallback: "/var/log/nginx/access.log*", description: t("los access logs, con comodines") }),
   }, {
     linux: ({ route, logs }) => [sh("traffic", TRAFFIC_SCRIPT, route, logs)],
     win32: null,
   }, summarizeTraffic),
-  schema: probeType("el esquema de una base PostgreSQL: columnas, roles y permisos", {
-    database: param(PATTERNS.name, { required: true, description: "la base" }),
-    user: param(PATTERNS.name, { fallback: "postgres", description: "el usuario con que se consulta" }),
-    container: param(PATTERNS.name, { description: "el contenedor donde corre, si corre en uno" }),
+  schema: probeType(t("el esquema de una base PostgreSQL: columnas, roles y permisos"), {
+    database: param(PATTERNS.name, { required: true, description: t("la base") }),
+    user: param(PATTERNS.name, { fallback: "postgres", description: t("el usuario con que se consulta") }),
+    container: param(PATTERNS.name, { description: t("el contenedor donde corre, si corre en uno") }),
   }, {
     linux: schemaCommands,
     win32: schemaCommands,
   }, summarizeSchema),
-  storage: probeType("las imágenes, los volúmenes huérfanos y la caché de compilación de Docker", {}, {
+  storage: probeType(t("las imágenes, los volúmenes huérfanos y la caché de compilación de Docker"), {}, {
     linux: storageCommands,
     win32: storageCommands,
   }, summarizeStorage),
-  compare: probeType("si un fichero del repo es el mismo que corre en un contenedor o en la máquina, por sha256", {
-    file: param(PATTERNS.path, { required: true, description: "el fichero del repo, relativo a la instalación" }),
-    target: param(PATTERNS.path, { required: true, description: "la ruta del fichero vivo" }),
-    container: param(PATTERNS.name, { description: "el contenedor que lo tiene" }),
+  compare: probeType(t("si un fichero del repo es el mismo que corre en un contenedor o en la máquina, por sha256"), {
+    file: param(PATTERNS.path, { required: true, description: t("el fichero del repo, relativo a la instalación") }),
+    target: param(PATTERNS.path, { required: true, description: t("la ruta del fichero vivo") }),
+    container: param(PATTERNS.name, { description: t("el contenedor que lo tiene") }),
   }, {
     linux: ({ target, container }) => [{ label: "sha256", argv: container ? ["docker", "exec", container, "sha256sum", target] : ["sha256sum", target] }],
     win32: ({ target, container }) => (container ? [{ label: "sha256", argv: ["docker", "exec", container, "sha256sum", target] }] : null),
   }, summarizeCompare),
-  usage: probeType("quién usa una ruta o un volumen: montajes de contenedores, ficheros abiertos y procesos", {
-    path: param(PATTERNS.path, { description: "la ruta" }),
-    volume: param(PATTERNS.name, { description: "el volumen de Docker" }),
+  usage: probeType(t("quién usa una ruta o un volumen: montajes de contenedores, ficheros abiertos y procesos"), {
+    path: param(PATTERNS.path, { description: t("la ruta") }),
+    volume: param(PATTERNS.name, { description: t("el volumen de Docker") }),
   }, {
     linux: ({ path, volume }) => (volume
       ? [{ label: "containers", argv: ["docker", "ps", "-a", "--filter", `volume=${volume}`, "--format", "{{.Names}}"] }]
       : [sh("usage", USAGE_SCRIPT, path)]),
     win32: ({ volume }) => (volume ? [{ label: "containers", argv: ["docker", "ps", "-a", "--filter", `volume=${volume}`, "--format", "{{.Names}}"] }] : null),
   }, summarizeUsage, { requiresOneOf: ["path", "volume"] }),
-  definitions: probeType("si un fichero compose es válido según su propio validador (docker compose config -q)", {
-    file: param(PATTERNS.path, { required: true, description: "el fichero compose" }),
+  definitions: probeType(t("si un fichero compose es válido según su propio validador (docker compose config -q)"), {
+    file: param(PATTERNS.path, { required: true, description: t("el fichero compose") }),
   }, {
     linux: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
     win32: ({ file }) => [{ label: "compose", argv: ["docker", "compose", "-f", file, "config", "-q"] }],
   }, summarizeDefinitions, { acceptsExit: true }),
-  http: probeType("qué responde una dirección: metadatos y sólo los campos JSON permitidos por URL, sin guardar el cuerpo", {
-    url: param(PATTERNS.url, { required: true, description: "la dirección" }),
-    fields: param(PATTERNS.fields, { description: "rutas JSON separadas por comas, declaradas en exploration.http_fields para esa URL" }),
+  http: probeType(t("qué responde una dirección: metadatos y sólo los campos JSON permitidos por URL, sin guardar el cuerpo"), {
+    url: param(PATTERNS.url, { required: true, description: t("la dirección") }),
+    fields: param(PATTERNS.fields, { description: t("rutas JSON separadas por comas, declaradas en exploration.http_fields para esa URL") }),
   }, {
     linux: (params) => httpCommands(params, "/dev/null"),
     win32: (params) => httpCommands(params, "NUL"),
   }, summarizeHttp, { prepare: prepareHttp, privateOutput: true }),
-  pm2env: probeType("los nombres de variables de un proceso PM2: presencia y sólo booleanos de flags declarados", {
-    process: param(PATTERNS.name, { required: true, description: "nombre o id del proceso PM2" }),
+  pm2env: probeType(t("los nombres de variables de un proceso PM2: presencia y sólo booleanos de flags declarados"), {
+    process: param(PATTERNS.name, { required: true, description: t("nombre o id del proceso PM2") }),
   }, {
     linux: () => [{ label: "pm2", argv: ["pm2", "jlist"] }],
     // PM2 se instala como .cmd en Windows: el intérprete sólo recibe esta consulta fija.
     win32: () => [{ label: "pm2", argv: ["cmd.exe", "/d", "/s", "/c", "pm2 jlist"] }],
   }, summarizePm2env, { privateOutput: true }),
-  "db-read": probeType("el resultado redactado de una consulta declarada y autorizada por su huella", {
-    query: param(PATTERNS.name, { required: true, description: "nombre de la consulta en exploration.queries; nunca SQL" }),
+  "db-read": probeType(t("el resultado redactado de una consulta declarada y autorizada por su huella"), {
+    query: param(PATTERNS.name, { required: true, description: t("nombre de la consulta en exploration.queries; nunca SQL") }),
   }, {}, null, { declared: ({ query }, config) => ({
     entry: Object.hasOwn(config.queries ?? {}, query) ? config.queries[query] : null,
     scope: `probe-db-read-${query}`, configPath: ["exploration", "queries", query],
-    question: `¿Autorizas consultar los datos reales para «${redactUntrustedText(config.queries?.[query]?.description ?? query)}» usando la forma de consultar que configuraste para este proyecto?`,
+    question: () => t`¿Autorizas consultar los datos reales para «${redactUntrustedText(config.queries?.[query]?.description ?? query)}» usando la forma de consultar que configuraste para este proyecto?`,
   }) }),
-  browser: probeType("una página viva con el navegador autorizado del proyecto: captura, consola, peticiones fallidas y accesibilidad", {
-    url: param(PATTERNS.url, { required: true, description: "URL HTTP(S) de uno de exploration.browser.domains" }),
+  browser: probeType(t("una página viva con el navegador autorizado del proyecto: captura, consola, peticiones fallidas y accesibilidad"), {
+    url: param(PATTERNS.url, { required: true, description: t("URL HTTP(S) de uno de exploration.browser.domains") }),
   }, {}, null, { prepare: prepareBrowser, declared: (_params, config) => ({
     entry: config.browser, scope: "probe-browser", configPath: ["exploration", "browser"], artifacts: true,
-    question: "¿Autorizas mirar las páginas de los sitios que declaraste y guardar una captura y sus problemas, con la herramienta de sólo lectura que configuraste para este proyecto?",
+    question: () => t("¿Autorizas mirar las páginas de los sitios que declaraste y guardar una captura y sus problemas, con la herramienta de sólo lectura que configuraste para este proyecto?"),
   }) }),
 });
 
@@ -185,18 +186,18 @@ function prepareHttp({ url, fields }, config) {
   if (!fields) return;
   const allowed = Object.hasOwn(config.http_fields ?? {}, url) ? config.http_fields[url] : [];
   for (const path of fields.split(",")) {
-    if (!Array.isArray(allowed) || !allowed.includes(path)) throw probeError("PROBE-FIELD-NOT-ALLOWED", `campo ${path} no permitido para esa URL`);
+    if (!Array.isArray(allowed) || !allowed.includes(path)) throw probeError("PROBE-FIELD-NOT-ALLOWED", t`campo ${path} no permitido para esa URL`);
   }
 }
 
 /** Dominios exactos: ni sufijos, ni subdominios implícitos ni credenciales en la URL. */
 function prepareBrowser({ url }, config) {
   let parsed;
-  try { parsed = new URL(url); } catch { throw probeError("PROBE-URL-NOT-ALLOWED", "la URL no es válida"); }
+  try { parsed = new URL(url); } catch { throw probeError("PROBE-URL-NOT-ALLOWED", t("la URL no es válida")); }
   const domains = config.browser?.domains;
   if (parsed.username || parsed.password || !["http:", "https:"].includes(parsed.protocol)
     || !Array.isArray(domains) || !domains.some((domain) => typeof domain === "string" && domain.toLowerCase() === parsed.hostname.toLowerCase())) {
-    throw probeError("PROBE-URL-NOT-ALLOWED", "la URL no pertenece a los dominios declarados en exploration.browser.domains");
+    throw probeError("PROBE-URL-NOT-ALLOWED", t("la URL no pertenece a los dominios declarados en exploration.browser.domains"));
   }
 }
 
@@ -218,7 +219,7 @@ const REPOS_SCRIPT = [
 const TRAFFIC_SCRIPT = [
   "route=\"$1\"; found=0",
   "for f in $2; do [ -f \"$f\" ] || continue; found=1; printf '## first %s\\n' \"$f\"; zcat -f \"$f\" 2>/dev/null | head -n 1; done",
-  "[ \"$found\" = 1 ] || { echo 'no hay access logs que leer' >&2; exit 3; }",
+  t("[ \"$found\" = 1 ] || { echo 'no hay access logs que leer' >&2; exit 3; }"),
   "printf '## lines\\n'",
   "for f in $2; do [ -f \"$f\" ] || continue; zcat -f \"$f\" 2>/dev/null | grep -F -- \"$route\"; done | tail -n 50000",
 ].join("\n");
@@ -262,25 +263,25 @@ function probeError(code, detail) {
 /** Los parámetros de una sonda: sólo los del catálogo, cada uno con su patrón. */
 export function probeParams(type, input = {}) {
   const definition = PROBE_TYPES[type];
-  if (!definition) throw probeError("PROBE-TYPE-UNKNOWN", `${JSON.stringify(type ?? null)} no es un tipo de sonda (${PROBE_TYPE_IDS.join(", ")})`);
+  if (!definition) throw probeError("PROBE-TYPE-UNKNOWN", t`${JSON.stringify(type ?? null)} no es un tipo de sonda (${PROBE_TYPE_IDS.join(", ")})`);
   const unknown = Object.keys(input).filter((name) => !Object.hasOwn(definition.params, name));
   if (unknown.length) {
-    throw probeError("PROBE-PARAM-UNKNOWN", `${type} no admite ${unknown.join(", ")}; admite ${Object.keys(definition.params).join(", ") || "ningún parámetro"}`);
+    throw probeError("PROBE-PARAM-UNKNOWN", t`${type} no admite ${unknown.join(", ")}; admite ${Object.keys(definition.params).join(", ") || t("ningún parámetro")}`);
   }
   const params = {};
   for (const [name, spec] of Object.entries(definition.params)) {
     const value = input[name] ?? spec.fallback;
     if (value === undefined || value === null || value === "") {
-      if (spec.required) throw probeError("PROBE-PARAM-REQUIRED", `${type} necesita ${name}: ${spec.description}`);
+      if (spec.required) throw probeError("PROBE-PARAM-REQUIRED", t`${type} necesita ${name}: ${spec.description}`);
       continue;
     }
     if (typeof value !== "string" || !spec.pattern.test(value) || value.startsWith("-")) {
-      throw probeError("PROBE-PARAM-INVALID", `${name}=${JSON.stringify(value)} no es válido para ${type}: ${spec.description}`);
+      throw probeError("PROBE-PARAM-INVALID", t`${name}=${JSON.stringify(value)} no es válido para ${type}: ${spec.description}`);
     }
     params[name] = value;
   }
   if (definition.requires_one_of && !definition.requires_one_of.some((name) => params[name] !== undefined)) {
-    throw probeError("PROBE-PARAM-REQUIRED", `${type} necesita uno de ${definition.requires_one_of.join(" o ")}`);
+    throw probeError("PROBE-PARAM-REQUIRED", t`${type} necesita uno de ${definition.requires_one_of.join(t(" o "))}`);
   }
   return params;
 }
@@ -290,7 +291,7 @@ export function parseProbeParams(entries = []) {
   const params = {};
   for (const entry of entries) {
     const at = String(entry).indexOf("=");
-    if (at < 1) throw probeError("PROBE-PARAM-INVALID", `--param es nombre=valor: ${entry}`);
+    if (at < 1) throw probeError("PROBE-PARAM-INVALID", t`--param es nombre=valor: ${entry}`);
     params[String(entry).slice(0, at)] = String(entry).slice(at + 1);
   }
   return params;
@@ -301,9 +302,9 @@ export function parseProbeParams(entries = []) {
  * por ssh (`--host`) se retiró. Cada máquina se inspecciona a sí misma y lo
  * publica en su ficha del hub.
  */
-export const PROBE_HOST_RETIRED = "PROBE-HOST-RETIRED: --host ya no existe: Nilo no trabaja sobre otra máquina por ssh. "
-  + "Esa máquina se inspecciona a sí misma: instala Nilo en ella, únela al hub (nilo hub:join --remote URL --project RUTA) y su ficha publica su inventario; "
-  + "lo que necesites de ella es una initiative compartida (nilo initiative:share)";
+export const PROBE_HOST_RETIRED = t("PROBE-HOST-RETIRED: --host ya no existe: Nilo no trabaja sobre otra máquina por ssh. ",
+  "Esa máquina se inspecciona a sí misma: instala Nilo en ella, únela al hub (nilo hub:join --remote URL --project RUTA) y su ficha publica su inventario; ",
+  "lo que necesites de ella es una initiative compartida (nilo initiative:share)");
 
 /** Con plazo y sin ventana; sólo los comandos del propietario ya autorizados piden shell. */
 export function defaultProbeExecutor(argv, { timeoutMs = TIMEOUT_MS, cwd, env, shell = false } = {}) {
@@ -354,7 +355,7 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
   const build = definition.platforms[target];
   const commands = build ? build(params) : null;
   if (!commands) {
-    return recordProbe(root, { ...base, status: "unavailable", reason: `${type} no tiene consulta en ${target === "win32" ? "Windows" : "Linux"}`,
+    return recordProbe(root, { ...base, status: "unavailable", reason: t`${type} no tiene consulta en ${either(target === "win32", "Windows", "Linux")}`,
       exit_code: null, output: "" });
   }
   const sections = [];
@@ -369,8 +370,8 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
   const failed = primary && (primary.result.missing || (primary.result.code !== 0 && !definition.accepts_exit));
   if (failed) {
     const { command, result } = primary;
-    const reason = result.missing ? `no está ${command.argv[0]} en esta máquina`
-      : `${command.argv[0]} salió con ${result.code}${!definition.private_output && firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
+    const reason = result.missing ? t`no está ${command.argv[0]} en esta máquina`
+      : t`${command.argv[0]} salió con ${result.code}${!definition.private_output && firstLine(result.stderr) ? `: ${firstLine(result.stderr)}` : ""}`;
     return recordProbe(root, { ...base, status: "unavailable", reason, exit_code: result.code, output });
   }
   // El resumen se saca de la salida ya redactada: un secreto partido en varias
@@ -389,13 +390,13 @@ export async function runProbe({ project = ".", type, params: input = {}, execut
 async function runDeclaredProbe(root, base, declaration, { executor, env }) {
   const { entry, scope, configPath } = declaration;
   const command = typeof entry?.command === "string" ? entry.command.trim() : "";
-  if (!command) throw probeError("PROBE-NOT-CONFIGURED", "la sonda necesita un comando declarado en exploration");
+  if (!command) throw probeError("PROBE-NOT-CONFIGURED", t("la sonda necesita un comando declarado en exploration"));
   const authorization = await commandAuthorization(root, { scope, command, configPath });
-  if (authorization.status === "denied") throw probeError("PROBE-AUTHORIZATION-DENIED", "el propietario denegó este comando; no se ejecutó nada");
+  if (authorization.status === "denied") throw probeError("PROBE-AUTHORIZATION-DENIED", t("el propietario denegó este comando; no se ejecutó nada"));
   if (authorization.status !== "authorized") {
-    const question = await askCommandAuthorization(root, { scope, command, header: "Sonda",
+    const question = await askCommandAuthorization(root, { scope, command, header: () => t("Sonda"),
       question: declaration.question });
-    throw probeError("PROBE-AUTHORIZATION-PENDING", `no se ejecutó nada; autoriza el comando: nilo human-gate:answer --initiative ${PROJECT_GATE} --question ${question.id} --choice ${AUTHORIZE}`);
+    throw probeError("PROBE-AUTHORIZATION-PENDING", t`no se ejecutó nada; autoriza el comando: nilo human-gate:answer --initiative ${PROJECT_GATE} --question ${question.id} --choice "${question.options[0].label}"`);
   }
   const directory = join(harnessPaths(root).exploration, "probes");
   let temporary;
@@ -408,7 +409,7 @@ async function runDeclaredProbe(root, base, declaration, { executor, env }) {
       shell: true, timeoutMs: TIMEOUT_MS });
     const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
     const record = { ...base, command_sha256: sha256(command), output, exit_code: result.code, retainExcerpt: false };
-    if (result.missing || result.code !== 0) return recordProbe(root, { ...record, status: "unavailable", reason: `el comando de la sonda salió con ${result.code ?? "programa ausente"}` });
+    if (result.missing || result.code !== 0) return recordProbe(root, { ...record, status: "unavailable", reason: t`el comando de la sonda salió con ${result.code ?? t("programa ausente")}` });
     let summary;
     try { summary = temporary ? await collectBrowserArtifacts(root, base.id, temporary) : { query: base.params.query, output: redactUntrustedText(output).slice(0, PROBE_EXCERPT_MAX) }; }
     catch (error) {
@@ -432,18 +433,18 @@ async function collectBrowserArtifacts(root, id, temporary) {
     let bytes;
     try {
       const stat = await lstat(path);
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("no es fichero regular");
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(t("no es fichero regular"));
       bytes = await readFile(path);
-    } catch { throw probeError("PROBE-ARTIFACT-INVALID", `falta o no se puede leer ${name} como fichero regular`); }
+    } catch { throw probeError("PROBE-ARTIFACT-INVALID", t`falta o no se puede leer ${name} como fichero regular`); }
     let saved = bytes; let excerpt = null;
     if (name.endsWith(".json")) {
       let value;
       try { value = JSON.parse(bytes.toString("utf8")); }
-      catch { throw probeError("PROBE-ARTIFACT-INVALID", `${name} no es JSON válido`); }
+      catch { throw probeError("PROBE-ARTIFACT-INVALID", t`${name} no es JSON válido`); }
       saved = Buffer.from(`${JSON.stringify(redactJson(value), null, 2)}\n`);
       excerpt = saved.toString("utf8").slice(0, PROBE_EXCERPT_MAX);
     } else if (!bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
-      throw probeError("PROBE-ARTIFACT-INVALID", `${name} no tiene cabecera PNG`);
+      throw probeError("PROBE-ARTIFACT-INVALID", t`${name} no tiene cabecera PNG`);
     }
     files.push({ name, bytes, saved, excerpt });
   }
@@ -506,7 +507,7 @@ export function probeCatalog() {
     const definition = PROBE_TYPES[type];
     return { type, purpose: definition.purpose,
       params: Object.entries(definition.params).map(([name, spec]) => ({ name, required: spec.required, ...(spec.fallback ? { default: spec.fallback } : {}), description: spec.description })),
-      platforms: definition.local ? ["instalación"] : definition.declared ? ["linux", "win32"] : Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
+      platforms: definition.local ? [t("instalación")] : definition.declared ? ["linux", "win32"] : Object.entries(definition.platforms).filter(([, build]) => build).map(([name]) => name) };
   });
 }
 
@@ -738,7 +739,7 @@ function summarizeTraffic({ traffic }, { route, days, logs }, _context, now = Da
   const credential = route.split("/").some((segment) => SENSITIVE_NAMES.test(segment))
     ? { ok_responses: inWindow.filter((entry) => entry.status === 200).length,
       sizes: [...new Set(inWindow.filter((entry) => entry.status === 200).map((entry) => entry.bytes))].slice(0, 20),
-      check: "mira el tipo de contenido y el tamaño con la sonda http antes de alarmar" }
+      check: t("mira el tipo de contenido y el tamaño con la sonda http antes de alarmar") }
     : null;
   return { route, logs, window_days: window,
     coverage: { from: from === null ? null : new Date(from).toISOString(), days: from === null ? 0 : Math.floor((now - from) / DAY) },
@@ -784,7 +785,7 @@ function summarizeUsage({ usage, containers }, { path, volume }) {
 }
 
 function summarizeDefinitions({ compose }, { file }) {
-  return { file, valid: compose.code === 0, problem: compose.code === 0 ? null : firstLine(compose.stderr) || `salió con ${compose.code}` };
+  return { file, valid: compose.code === 0, problem: compose.code === 0 ? null : firstLine(compose.stderr) || t`salió con ${compose.code}` };
 }
 
 function summarizeHttp({ curl }, { url, fields }) {
@@ -805,7 +806,7 @@ function summarizeHttp({ curl }, { url, fields }) {
 
 /** Ni mensajes de parseo (pueden citar el cuerpo) ni valores descartados salen al registro. */
 function parseOutputJson(text) {
-  try { return JSON.parse(text); } catch { throw probeError("PROBE-OUTPUT-INVALID", "la respuesta no es JSON válido"); }
+  try { return JSON.parse(text); } catch { throw probeError("PROBE-OUTPUT-INVALID", t("la respuesta no es JSON válido")); }
 }
 
 function sensitiveValue(value, key = "") {
@@ -816,11 +817,11 @@ function sensitiveValue(value, key = "") {
 
 function summarizePm2env({ pm2 }, { process }, { config }) {
   const apps = parseOutputJson(pm2.stdout);
-  if (!Array.isArray(apps)) throw probeError("PROBE-OUTPUT-INVALID", "PM2 no devolvió una lista de procesos");
+  if (!Array.isArray(apps)) throw probeError("PROBE-OUTPUT-INVALID", t("PM2 no devolvió una lista de procesos"));
   const matches = apps.filter((app) => app.name === process || String(app.pm_id) === process);
-  if (matches.length !== 1) throw probeError("PROBE-OUTPUT-INVALID", "el proceso PM2 no existe o su nombre es ambiguo; usa su id");
+  if (matches.length !== 1) throw probeError("PROBE-OUTPUT-INVALID", t("el proceso PM2 no existe o su nombre es ambiguo; usa su id"));
   const env = matches[0].pm2_env?.env;
-  if (!env || typeof env !== "object" || Array.isArray(env)) throw probeError("PROBE-OUTPUT-INVALID", "PM2 no devolvió el entorno del proceso");
+  if (!env || typeof env !== "object" || Array.isArray(env)) throw probeError("PROBE-OUTPUT-INVALID", t("PM2 no devolvió el entorno del proceso"));
   const flags = new Set(Array.isArray(config.flags) ? config.flags : []);
   const boolean = (value) => [true, 1, "1", "true"].includes(value) ? true : [false, 0, "0", "false"].includes(value) ? false : undefined;
   const variables = Object.fromEntries(Object.entries(env).map(([name, value]) => {

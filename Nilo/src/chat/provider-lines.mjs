@@ -1,5 +1,6 @@
 import { INSPECT_DENY } from "#autonomy/unattended";
 import { SECRET_RULES } from "#chat/secrets";
+import { t, toOwner } from "#core/texts";
 
 /**
  * Cómo se le habla a cada CLI en un turno de chat y cómo se lee lo que va
@@ -25,8 +26,8 @@ import { SECRET_RULES } from "#chat/secrets";
  * Contrastado el 2026-12-24 con Claude Code 2.1.355 y 2.1.357, y Codex 0.178.0.
  */
 
-const VERBS = Object.freeze({ Bash: "Ejecuta", PowerShell: "Ejecuta", Read: "Lee", Edit: "Cambia", MultiEdit: "Cambia", Write: "Escribe", NotebookEdit: "Cambia",
-  Grep: "Busca", Glob: "Busca", WebSearch: "Busca en internet", WebFetch: "Lee en internet", Task: "Encarga", Agent: "Encarga" });
+const VERBS = toOwner(() => Object.freeze({ Bash: t("Ejecuta"), PowerShell: t("Ejecuta"), Read: t("Lee"), Edit: t("Cambia"), MultiEdit: t("Cambia"), Write: t("Escribe"), NotebookEdit: t("Cambia"),
+  Grep: t("Busca"), Glob: t("Busca"), WebSearch: t("Busca en internet"), WebFetch: t("Lee en internet"), Task: t("Encarga"), Agent: t("Encarga") }));
 const STEP_CHARS = 400;
 
 /** Lo que hace una herramienta, en una línea: el verbo y sobre qué. */
@@ -42,7 +43,7 @@ function unwrap(command) {
 }
 
 const text = (value) => (typeof value === "string" && value.trim() ? [{ kind: "text", text: value }] : []);
-const attached = (prompt, images) => (images.length ? `${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
+const attached = (prompt, images) => (images.length ? t`${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
 
 /**
  * Las reglas de Claude en un turno. Encerrado, no se le pregunta nada: el límite es el
@@ -96,7 +97,7 @@ export const CHAT_LINES = Object.freeze({
       if (event.type === "thread.started") return [{ kind: "session", id: event.thread_id }];
       if (event.type === "item.completed" && item?.type === "agent_message") return text(item.text);
       if (event.type === "item.started" && item?.type === "command_execution") return [{ kind: "step", text: describe("Bash", { command: unwrap(item.command) }) }];
-      if (event.type === "item.completed" && item?.type === "file_change") return [{ kind: "step", text: `Cambia ${(item.changes ?? []).map((change) => change.path).join(", ")}`.slice(0, STEP_CHARS) }];
+      if (event.type === "item.completed" && item?.type === "file_change") return [{ kind: "step", text: t`Cambia ${(item.changes ?? []).map((change) => change.path).join(", ")}`.slice(0, STEP_CHARS) }];
       if (event.type === "item.started" && item?.type === "web_search") return [{ kind: "step", text: describe("WebSearch", item) }];
       return [];
     },

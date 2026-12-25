@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { IDENTITY_ID, UPPER_ID, assertObject, assertString, readJson, writeJsonAtomic } from "#core/json";
+import { p, t } from "#core/texts";
 import { assertHubContract, contractDigest } from "#hub/contract-digest";
 import { exists, resolveProject } from "#core/paths";
 import { scmFor } from "#core/scm";
@@ -36,9 +37,9 @@ function contractError(code, message) {
 export async function publishHubContract({ project = ".", id, document, env = process.env, now = new Date() } = {}) {
   const root = await resolveProject(project);
   assertString(id, "--id", { pattern: UPPER_ID });
-  assertObject(document, "el documento del contrato (--from)");
+  assertObject(document, t("el documento del contrato (--from)"));
   const revision = await scmFor(root).headId();
-  if (!revision) throw contractError("HUB-CONTRACT-REVISION", `${root} no tiene ninguna revisión que anclar: commitea antes de publicar su contrato`);
+  if (!revision) throw contractError("HUB-CONTRACT-REVISION", t`${root} no tiene ninguna revisión que anclar: commitea antes de publicar su contrato`);
   const { project_id: projectId } = await projectIdentity(root);
   const { machine_id: machine } = await machineIdentity(env);
   const path = `projects/${projectId}/contracts/${id}.json`;
@@ -58,7 +59,7 @@ const pinnedPath = (root, projectId, id) => join(root, PINNED_DIRECTORY, project
 export async function readPinnedHubContract(root, projectId, id) {
   const path = pinnedPath(root, projectId, id);
   if (!(await exists(path))) return null;
-  return assertHubContract(await readJson(path), `el anclado ${PINNED_DIRECTORY}/${projectId}/${id}.json`);
+  return assertHubContract(await readJson(path), t`el anclado ${PINNED_DIRECTORY}/${projectId}/${id}.json`);
 }
 
 /**
@@ -70,18 +71,18 @@ export async function readPinnedHubContract(root, projectId, id) {
 export async function readHubContract({ project = ".", projectId, id, pin = false, env = process.env, now = new Date() } = {}) {
   assertString(projectId, "--project-id", { pattern: IDENTITY_ID });
   assertString(id, "--id", { pattern: UPPER_ID });
-  if (!(await readHubConfig(env))) throw contractError("HUB-NOT-JOINED", "esta máquina no está en ningún hub: nilo hub:join --remote URL");
+  if (!(await readHubConfig(env))) throw contractError("HUB-NOT-JOINED", t("esta máquina no está en ningún hub: nilo hub:join --remote URL"));
   let synced = true, why = null;
-  try { await hubSync({ env }); } catch (error) { synced = false; why = `se lee lo último que bajó esta máquina: ${error.message}`; }
+  try { await hubSync({ env }); } catch (error) { synced = false; why = t`se lee lo último que bajó esta máquina: ${error.message}`; }
   const hub = await readHubFile(env, `projects/${projectId}/contracts/${id}.json`);
-  if (!hub) throw contractError("HUB-CONTRACT-NOT-FOUND", `${projectId} no publicó ${id} en el hub (nilo hub:show --project-id ${projectId} dice lo que expone)`);
-  const contract = assertHubContract(hub, "el contrato del hub");
+  if (!hub) throw contractError("HUB-CONTRACT-NOT-FOUND", t`${projectId} no publicó ${id} en el hub (nilo hub:show --project-id ${projectId} dice lo que expone)`);
+  const contract = assertHubContract(hub, t("el contrato del hub"));
   const root = await resolveProject(project);
   const pinned = await readPinnedHubContract(root, projectId, id);
   const drift = pinned && pinned.contract_sha256 !== contract.contract_sha256;
   if (pin && drift) {
-    throw contractError("HUB-CONTRACT-PINNED", `${projectId}/${id} está anclado con ${pinned.contract_sha256.slice(0, 12)} (revisión ${pinned.revision}) y el hub tiene `
-      + `${contract.contract_sha256.slice(0, 12)} (revisión ${contract.revision}): revisa el cambio; para anclar el nuevo, borra ${PINNED_DIRECTORY}/${projectId}/${id}.json y vuelve a anclar`);
+    throw contractError("HUB-CONTRACT-PINNED", t(p`${projectId}/${id} está anclado con ${pinned.contract_sha256.slice(0, 12)} (revisión ${pinned.revision}) y el hub tiene `,
+      p`${contract.contract_sha256.slice(0, 12)} (revisión ${contract.revision}): revisa el cambio; para anclar el nuevo, borra ${PINNED_DIRECTORY}/${projectId}/${id}.json y vuelve a anclar`));
   }
   if (pin && !pinned) await writeJsonAtomic(pinnedPath(root, projectId, id), { ...contract, pinned_at: now.toISOString() });
   return { contract, synced, ...(why ? { why } : {}),

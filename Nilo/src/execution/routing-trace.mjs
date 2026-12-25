@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { providerRoleProfile } from "#agents/roles";
+import { t } from "#core/texts";
 import { resolveExecutionRoute } from "#work/execution-profile";
 
 /**
@@ -24,9 +25,9 @@ export const ROUTING_TRACE_SCHEMA_VERSION = "1.0.0";
 
 /** Cómo se ganó cada dato: el arnés lo derivó, un planner lo declaró o un auditor lo declaró. */
 const TRUST = Object.freeze({
-  profile: "harness-derived: scope, acceptance.commands, route y reasons; planner-declared: deterministic, ambiguity, architecture_dependency",
+  profile: t("harness-derived: scope, acceptance.commands, route y reasons; planner-declared: deterministic, ambiguity, architecture_dependency"),
   tier: "harness-derived",
-  classification: "cada clase lleva su origen (derived|auditor)",
+  classification: t("cada clase lleva su origen (derived|auditor)"),
   recovery: "harness-derived",
 });
 

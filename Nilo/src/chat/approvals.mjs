@@ -6,6 +6,7 @@ import { readChatProject, updateChatProject } from "#chat/projects";
 import { deployOrder } from "#chat/deploy-order";
 import { hostOrder } from "#chat/host-order";
 import { unreadable } from "#chat/readable";
+import { t, toAgent } from "#core/texts";
 import { redactUntrustedText } from "#core/untrusted-text";
 
 /**
@@ -27,7 +28,7 @@ export const pendingApprovals = (conversation, now = Date.now()) => (conversatio
 export function withdrawApprovals(conversation) {
   for (const approval of pendingApprovals(conversation)) {
     approval.status = "withdrawn";
-    appendMessage(conversation, { role: "notice", kind: "withdrawn", approval: approval.id, text: `Ya no espero tu permiso para: ${approval.command}` });
+    appendMessage(conversation, { role: "notice", kind: "withdrawn", approval: approval.id, text: t`Ya no espero tu permiso para: ${approval.command}` });
   }
 }
 
@@ -59,7 +60,7 @@ const KINDS = Object.freeze({ github: githubOrder, host: hostOrder, deploy: depl
 export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, pollMs = 500, run = undefined, answerMs = undefined }) {
   return async (asked, gone) => {
     const [kind, { prepare }] = Object.entries(KINDS).find(([, { programs }]) => programs.includes(asked?.program)) ?? [null, {}];
-    if (!kind || !wellFormed(asked)) return no("Esa orden no se puede pedir desde el chat.");
+    if (!kind || !wellFormed(asked)) return no(t("Esa orden no se puede pedir desde el chat."));
     const context = { id, root, env, wall: wall(), run, signal: gone, answerMs };
     const asking = await prepare(asked, context);
     if (asking.refuse) return no(asking.refuse);
@@ -69,7 +70,7 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
     // Por cualquiera de los canales por los que se le puede enseñar.
     const connections = await listConnections(env);
     const clean = (text) => connections.reduce(withoutSecrets, redactUntrustedText(text));
-    const hidden = unreadable(command, clean) ?? unreadable(details.join("\n"), clean, "Lo que acompaña a esa orden") ?? files.map(({ name, text }) => unreadable(text, clean, `El fichero ${name}`)).find(Boolean);
+    const hidden = unreadable(command, clean) ?? unreadable(details.join("\n"), clean, t("Lo que acompaña a esa orden")) ?? files.map(({ name, text }) => unreadable(text, clean, t`El fichero ${name}`)).find(Boolean);
     if (hidden) return no(hidden);
     const now = Date.now();
     const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title, command, order, waiting: turnId, details,
@@ -94,8 +95,8 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
       }, env);
     }
     if (status === "allowed") return runOrder(order, { ...context, wall: wall() });
-    if (status === "pending") return { code: 75, stdout: "", stderr: "El propietario aún no contesta. La petición sigue en su chat: si la permite, Nilo ejecuta la orden y te llega el resultado. No la repitas; termina diciendo qué falta.\n" };
-    return no(status === "denied" ? "El propietario no lo permite. No lo intentes de otra forma." : "El propietario escribió otra cosa en vez de permitirlo. No repitas la orden: te llega su mensaje, o termina para recibirlo.");
+    if (status === "pending") return { code: 75, stdout: "", stderr: t("El propietario aún no contesta. La petición sigue en su chat: si la permite, Nilo ejecuta la orden y te llega el resultado. No la repitas; termina diciendo qué falta.\n") };
+    return no(status === "denied" ? t("El propietario no lo permite. No lo intentes de otra forma.") : t("El propietario escribió otra cosa en vez de permitirlo. No repitas la orden: te llega su mensaje, o termina para recibirlo."));
   };
 }
 
@@ -108,5 +109,5 @@ export async function runOrder(order, context) {
 }
 
 /** Lo que el agente lee de una orden que se permitió cuando él ya había terminado. */
-export const grantedPrompt = (approval, { code, stdout, stderr }) => ["El propietario permitió esta orden y Nilo ya la ejecutó; no la repitas.", `$ ${approval.command}`, `Código de salida: ${code}`,
-  `${stdout}${stderr}`.trim().slice(-RESULT_CHARS), "Termina lo que quedó pendiente."].filter(Boolean).join("\n");
+export const grantedPrompt = (approval, { code, stdout, stderr }) => toAgent(() => [t("El propietario permitió esta orden y Nilo ya la ejecutó; no la repitas."), `$ ${approval.command}`, t`Código de salida: ${code}`,
+  `${stdout}${stderr}`.trim().slice(-RESULT_CHARS), t("Termina lo que quedó pendiente.")].filter(Boolean).join("\n"));

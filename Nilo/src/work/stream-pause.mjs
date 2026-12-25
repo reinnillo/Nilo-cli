@@ -1,6 +1,7 @@
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { assertAttended } from "#autonomy/machine";
+import { t } from "#core/texts";
 import { readStreams, saveStreams } from "#work/stream-registry";
 import { generateCurrent } from "#work/handoff";
 import { pausedStreams } from "#work/stream-paused";
@@ -18,10 +19,10 @@ const ids = (value) => (Array.isArray(value) ? value : String(value ?? "").split
 
 /** El frente de cada id pedido, o el error que dice qué falta. Una initiative anterior sin frente se agrupa primero. */
 function findStreams(registry, wanted) {
-  if (!wanted.length) throw new Error("STREAM-REQUIRED: indica el frente con --stream ID[,ID…] (nilo stream:list los da)");
+  if (!wanted.length) throw new Error(t("STREAM-REQUIRED: indica el frente con --stream ID[,ID…] (nilo stream:list los da)"));
   return wanted.map((id) => {
     const stream = registry.streams.find((entry) => entry.id === id);
-    if (!stream) throw new Error(`STREAM-UNKNOWN: no hay frente ${id}; nilo stream:list los da, y una initiative anterior sin frente se agrupa antes con nilo stream:assign`);
+    if (!stream) throw new Error(t`STREAM-UNKNOWN: no hay frente ${id}; nilo stream:list los da, y una initiative anterior sin frente se agrupa antes con nilo stream:assign`);
     return stream;
   });
 }
@@ -32,10 +33,10 @@ function findStreams(registry, wanted) {
  * pasa delante en un paso, y cada frente se retoma por separado.
  */
 export async function pauseStreams({ project = ".", streams, all = false, except = null, reason = null, sessionId = null, env = process.env, now = () => new Date() } = {}) {
-  assertAttended(env, "pausar un frente");
-  if (reason !== null && (typeof reason !== "string" || !reason.trim())) throw new Error("STREAM-REASON-INVALID: --reason dice por qué se pausa");
-  if (all && ids(streams).length) throw new Error("STREAM-PAUSE-SCOPE: o --stream ID[,ID…] o --all [--except ID], no los dos");
-  if (!all && except !== null) throw new Error("STREAM-PAUSE-SCOPE: --except va con --all");
+  assertAttended(env, t("pausar un frente"));
+  if (reason !== null && (typeof reason !== "string" || !reason.trim())) throw new Error(t("STREAM-REASON-INVALID: --reason dice por qué se pausa"));
+  if (all && ids(streams).length) throw new Error(t("STREAM-PAUSE-SCOPE: o --stream ID[,ID…] o --all [--except ID], no los dos"));
+  if (!all && except !== null) throw new Error(t("STREAM-PAUSE-SCOPE: --except va con --all"));
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const registry = await readStreams(root);
@@ -49,19 +50,19 @@ export async function pauseStreams({ project = ".", streams, all = false, except
     // Una initiative anterior sin frente no se puede pausar: se dice, para que no se crea pausada.
     const ungrouped = all ? (await liveStreams(root)).filter((stream) => stream.legacy && stream.progress.closed < stream.progress.total).map((stream) => stream.id) : [];
     return { paused: (await pausedStreams(root)).filter((stream) => chosen.has(stream.id)), ...(kept.length ? { kept: kept[0] } : {}),
-      ...(ungrouped.length ? { not_paused: { initiatives: ungrouped, why: "no tienen frente: nilo stream:assign las agrupa y entonces se pueden pausar" } } : {}),
-      why: "next, CURRENT.json, la autonomía y wake dejan de proponerlo; lo reclamado termina su paso. nilo stream:resume lo devuelve como quedó" };
+      ...(ungrouped.length ? { not_paused: { initiatives: ungrouped, why: t("no tienen frente: nilo stream:assign las agrupa y entonces se pueden pausar") } } : {}),
+      why: t("next, CURRENT.json, la autonomía y wake dejan de proponerlo; lo reclamado termina su paso. nilo stream:resume lo devuelve como quedó") };
   });
 }
 
 /** `nilo stream:resume`: devuelve el frente a `next` con sus units como quedaron. */
 export async function resumeStream({ project = ".", stream, env = process.env } = {}) {
-  assertAttended(env, "retomar un frente");
+  assertAttended(env, t("retomar un frente"));
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const registry = await readStreams(root);
     const [found] = findStreams(registry, ids(stream).slice(0, 1));
-    if (!found.paused) throw new Error(`STREAM-NOT-PAUSED: el frente ${found.id} no está en pausa`);
+    if (!found.paused) throw new Error(t`STREAM-NOT-PAUSED: el frente ${found.id} no está en pausa`);
     await saveStreams(root, { ...registry, streams: registry.streams.map((entry) => {
       if (entry.id !== found.id) return entry;
       const { paused: _paused, ...rest } = entry;

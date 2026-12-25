@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { confinedPath, harnessPaths } from "#core/paths";
+import { t } from "#core/texts";
 import { unitKey } from "#work/unit-ref";
 
 /**
@@ -46,11 +47,11 @@ export async function changesSinceBrief(root, { role, id, stamps, now = Date.now
   const gone = known.filter(([path, stamp]) => stamp === null && last.files[path] !== null).map(([path]) => path);
   const added = Object.keys(stamps.files).filter((path) => !Object.hasOwn(last.files, path) && stamps.files[path] !== null);
   const decisions = Object.entries(stamps.decisions).filter(([name, version]) => last.decisions[name] !== version).map(([name, version]) => (/^[0-9a-f]{16}$/.test(version) ? name : `${name}: ${version}`))
-    .concat(Object.keys(last.decisions).filter((name) => !Object.hasOwn(stamps.decisions, name)).map((name) => `${name}: ya no rige`));
+    .concat(Object.keys(last.decisions).filter((name) => !Object.hasOwn(stamps.decisions, name)).map((name) => t`${name}: ya no rige`));
   const list = (name, paths) => (paths.length ? { [name]: paths.slice(0, MAX_NAMED), ...(paths.length > MAX_NAMED ? { [`${name}_more`]: paths.length - MAX_NAMED } : {}) } : {});
   return { previous_brief: last.at, ...list("changed", changed), ...list("gone", gone), ...list("new", added), ...(decisions.length ? { decisions } : {}),
     unchanged: known.length - changed.length - gone.length,
-    means: "si ya leíste el encargo anterior, relee sólo esto; si es tu primera vez en la unit, no lo tengas en cuenta" };
+    means: t("si ya leíste el encargo anterior, relee sólo esto; si es tu primera vez en la unit, no lo tengas en cuenta") };
 }
 
 export async function rememberBrief(root, { role, id, stamps, now = Date.now() }) {

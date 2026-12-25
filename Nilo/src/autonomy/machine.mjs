@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { fromHost } from "#core/host-paths";
 import { exists, ownerHome } from "#core/paths";
+import { p, t } from "#core/texts";
 import { insideWall } from "#core/wall";
 import { PROVIDER_IDS } from "#agents/roles";
 import { shellRules } from "#agents/shell-tools";
@@ -65,7 +66,7 @@ export const machinePaths = (env = process.env) => {
 export function parseAccount(value) {
   const match = ACCOUNT.exec(String(value ?? ""));
   if (!match || !PROVIDER_IDS.includes(match[1])) {
-    throw new Error(`AUTONOMY-ACCOUNT-INVALID: ${JSON.stringify(value ?? null)} no es una cuenta: PROVEEDOR:NOMBRE con proveedor ${PROVIDER_IDS.join(" o ")} y nombre de letras, números, punto, guion o guion bajo (claude:cuenta-a, codex:default)`);
+    throw new Error(t`AUTONOMY-ACCOUNT-INVALID: ${JSON.stringify(value ?? null)} no es una cuenta: PROVEEDOR:NOMBRE con proveedor ${PROVIDER_IDS.join(t(" o "))} y nombre de letras, números, punto, guion o guion bajo (claude:cuenta-a, codex:default)`);
   }
   return { provider: match[1], name: match[2], key: `${match[1]}:${match[2]}` };
 }
@@ -78,37 +79,37 @@ export const accountEnvironmentPath = (account, env = process.env) => {
 
 /** Los problemas de un `machine.json` (vacío si es válido). */
 export function machineProblems(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ["machine.json es un objeto"];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [t("machine.json es un objeto")];
   const problems = [];
   // Sin tipo no hay autonomía instalada: el registro sólo guarda cuentas (MC4, 1.7.3).
-  if ((value.type !== undefined || value.projects?.length) && !MACHINE_TYPES.includes(value.type)) problems.push(`type es ${MACHINE_TYPES.join(" o ")}`);
+  if ((value.type !== undefined || value.projects?.length) && !MACHINE_TYPES.includes(value.type)) problems.push(t`type es ${MACHINE_TYPES.join(t(" o "))}`);
   for (const key of Object.keys(MACHINE_DEFAULTS)) {
-    if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(`${key} es un entero mayor que 0`);
+    if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(t`${key} es un entero mayor que 0`);
   }
-  if (value.max_budget_usd !== undefined && !(typeof value.max_budget_usd === "number" && value.max_budget_usd > 0)) problems.push("max_budget_usd es un número mayor que 0 (sólo cuenta con API key)");
-  if (!Array.isArray(value.projects)) problems.push("projects es una lista");
+  if (value.max_budget_usd !== undefined && !(typeof value.max_budget_usd === "number" && value.max_budget_usd > 0)) problems.push(t("max_budget_usd es un número mayor que 0 (sólo cuenta con API key)"));
+  if (!Array.isArray(value.projects)) problems.push(t("projects es una lista"));
   for (const [index, project] of (Array.isArray(value.projects) ? value.projects : []).entries()) {
-    if (typeof project?.root !== "string" || !project.root) problems.push(`projects[${index}].root es la ruta del proyecto`);
+    if (typeof project?.root !== "string" || !project.root) problems.push(t`projects[${index}].root es la ruta del proyecto`);
     try { parseAccount(project?.account); } catch (error) { problems.push(`projects[${index}].account: ${error.message}`); }
     // Opcional (E1, 21.7.0): un registro de 21.6.0 no lo lleva y se lee con la inspección apagada.
     if (project?.inspect !== undefined && !(project.inspect && typeof project.inspect === "object" && !Array.isArray(project.inspect)
       && typeof project.inspect.enabled === "boolean" && Number.isFinite(Date.parse(project.inspect.changed_at)))) {
-      problems.push(`projects[${index}].inspect es { enabled: true|false, changed_at: instante ISO }`);
+      problems.push(t`projects[${index}].inspect es { enabled: true|false, changed_at: instante ISO }`);
     }
   }
   const roots = (value.projects ?? []).map((project) => comparable(project?.root ?? ""));
-  if (new Set(roots).size !== roots.length) problems.push("projects repite un proyecto");
+  if (new Set(roots).size !== roots.length) problems.push(t("projects repite un proyecto"));
   for (const [provider, name] of Object.entries(value.principal ?? {})) {
     try { parseAccount(`${provider}:${name}`); } catch (error) { problems.push(`principal.${provider}: ${error.message}`); }
   }
-  if (value.share !== undefined && !Array.isArray(value.share?.accounts)) problems.push("share.accounts es una lista de cuentas");
+  if (value.share !== undefined && !Array.isArray(value.share?.accounts)) problems.push(t("share.accounts es una lista de cuentas"));
   for (const account of Array.isArray(value.share?.accounts) ? value.share.accounts : []) { try { parseAccount(account); } catch (error) { problems.push(`share.accounts: ${error.message}`); } }
-  if (value.project_accounts !== undefined && !Array.isArray(value.project_accounts)) problems.push("project_accounts es una lista");
+  if (value.project_accounts !== undefined && !Array.isArray(value.project_accounts)) problems.push(t("project_accounts es una lista"));
   for (const [index, entry] of (Array.isArray(value.project_accounts) ? value.project_accounts : []).entries()) {
-    if (typeof entry?.root !== "string" || !entry.root) problems.push(`project_accounts[${index}].root es la ruta del proyecto`);
+    if (typeof entry?.root !== "string" || !entry.root) problems.push(t`project_accounts[${index}].root es la ruta del proyecto`);
     try { parseAccount(entry?.account); } catch (error) { problems.push(`project_accounts[${index}].account: ${error.message}`); }
   }
-  if (value.accounts !== undefined && (!value.accounts || typeof value.accounts !== "object" || Array.isArray(value.accounts))) problems.push("accounts es un objeto");
+  if (value.accounts !== undefined && (!value.accounts || typeof value.accounts !== "object" || Array.isArray(value.accounts))) problems.push(t("accounts es un objeto"));
   for (const [account, entry] of Object.entries(value.accounts && typeof value.accounts === "object" ? value.accounts : {})) {
     try { parseAccount(account); } catch (error) { problems.push(`accounts.${account}: ${error.message}`); }
     if (entry?.token_created_at !== undefined) { try { assertTokenDate(entry.token_created_at); } catch (error) { problems.push(`accounts.${account}.token_created_at: ${error.message}`); } }
@@ -204,17 +205,17 @@ const unnamed = (code, message) => Object.assign(new Error(`${code}: ${message}`
 
 /** La cuenta que nombra el propietario: `claude:omar`, `omar` o un comienzo que sólo pueda ser de una. */
 export async function findAccount(name, { provider = null, env = process.env } = {}) {
-  if (!name) throw unnamed("ACCOUNT-NAME-REQUIRED", "di qué cuenta: nilo account:list las enseña");
-  if (provider !== null && !PROVIDER_IDS.includes(provider)) throw unnamed("ACCOUNT-PROVIDER", `--provider es ${PROVIDER_IDS.join(" o ")}`);
+  if (!name) throw unnamed("ACCOUNT-NAME-REQUIRED", t("di qué cuenta: nilo account:list las enseña"));
+  if (provider !== null && !PROVIDER_IDS.includes(provider)) throw unnamed("ACCOUNT-PROVIDER", t`--provider es ${PROVIDER_IDS.join(t(" o "))}`);
   const known = [...await namedAccounts(env), ...PROVIDER_IDS.map((id) => ({ provider: id, name: DEFAULT_ACCOUNT, key: `${id}:${DEFAULT_ACCOUNT}`, credential: "session" }))]
     .filter((account) => !provider || account.provider === provider);
   const wanted = String(name).toLowerCase();
   const exact = known.filter((account) => [account.key, account.name].some((value) => value.toLowerCase() === wanted));
   const found = exact.length ? exact : known.filter((account) => account.name !== DEFAULT_ACCOUNT && account.name.toLowerCase().startsWith(wanted));
   if (found.length === 1) return found[0];
-  if (found.length) throw unnamed("ACCOUNT-AMBIGUOUS", `${name} puede ser ${found.map((account) => account.key).join(", ")}: escribe el nombre completo`);
+  if (found.length) throw unnamed("ACCOUNT-AMBIGUOUS", t`${name} puede ser ${found.map((account) => account.key).join(", ")}: escribe el nombre completo`);
   const named = known.filter((account) => account.name !== DEFAULT_ACCOUNT).map((account) => account.key);
-  throw unnamed("ACCOUNT-UNKNOWN", `no hay ninguna cuenta ${name} en esta máquina${named.length ? ` (están ${named.join(", ")})` : ""}: conéctala con nilo account:connect ${/^[\w.-]+$/.test(name) ? name : "NOMBRE"}`);
+  throw unnamed("ACCOUNT-UNKNOWN", t`no hay ninguna cuenta ${name} en esta máquina${named.length ? t` (están ${named.join(", ")})` : ""}: conéctala con nilo account:connect ${/^[\w.-]+$/.test(name) ? name : "NOMBRE"}`);
 }
 
 /**
@@ -275,7 +276,7 @@ export function canonicalAccount(registry, key) {
 }
 
 /** Lo que el propietario tiene que saber antes de que Nilo siga en otra cuenta suya de Claude (condiciones leídas para MC6, 1.7.3). */
-export const CLAUDE_LIMITS_NOTICE = "Anthropic prohíbe eludir sus medidas de protección y no aclara si un límite de uso lo es: lo activas tú, bajo tu criterio, y sólo con cuentas tuyas.";
+export const CLAUDE_LIMITS_NOTICE = t("Anthropic prohíbe eludir sus medidas de protección y no aclara si un límite de uso lo es: lo activas tú, bajo tu criterio, y sólo con cuentas tuyas.");
 
 /** Las cuentas que el propietario ofrece para repartir los agentes (CU2, 1.7.4), sin repetir ninguna; vacío si no lo activó. */
 export const sharedAccounts = (registry) => [...new Set((registry?.share?.accounts ?? []).map((key) => canonicalAccount(registry, key)))];
@@ -336,8 +337,8 @@ export async function assertInspectionAllowed(root, env, action) {
   if (!env?.[UNATTENDED_ENV]) return null;
   const inspection = await projectInspection(root, env);
   if (!inspection.enabled) {
-    throw new Error(`INSPECT-OFF: ${action} no corre en una sesión desatendida (${env[UNATTENDED_ENV]}) con la inspección de ${root} apagada; `
-      + "la enciende el propietario con nilo autonomy:inspect:on");
+    throw new Error(t(p`INSPECT-OFF: ${action} no corre en una sesión desatendida (${env[UNATTENDED_ENV]}) con la inspección de ${root} apagada; `,
+      "la enciende el propietario con nilo autonomy:inspect:on"));
   }
   return inspection;
 }
@@ -372,7 +373,7 @@ export async function machineEnvironment(env = process.env) {
 export async function wakeSwitch(env = process.env) {
   const machine = await machineEnvironment(env);
   const value = String(machine[WAKE_SWITCH] ?? "").trim().toLowerCase();
-  return { disabled: ["1", "true", "yes", "on"].includes(value), source: env[WAKE_SWITCH] !== undefined ? "entorno" : value ? machinePaths(env).environment : null };
+  return { disabled: ["1", "true", "yes", "on"].includes(value), source: env[WAKE_SWITCH] !== undefined ? t("entorno") : value ? machinePaths(env).environment : null };
 }
 
 /**
@@ -382,12 +383,12 @@ export async function wakeSwitch(env = process.env) {
  */
 export function assertAttended(env, action) {
   if (env?.[UNATTENDED_ENV]) {
-    throw new Error(`AUTONOMY-UNATTENDED-FORBIDDEN: ${action} es del propietario y esta es una sesión desatendida (${env[UNATTENDED_ENV]}); lo hace él cuando entre`);
+    throw new Error(t`AUTONOMY-UNATTENDED-FORBIDDEN: ${action} es del propietario y esta es una sesión desatendida (${env[UNATTENDED_ENV]}); lo hace él cuando entre`);
   }
 }
 
 /** Lo que decide el propietario, de lo que un agente sólo mira: cuentas y autonomía. Los hooks no son órdenes suyas. */
-const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?!:(?:status|hook)$)|chat|improve|view:(?:allow|revoke))(?:$|:)/;
+const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?!:(?:status|hook)$)|chat|improve|language|view:(?:allow|revoke))(?:$|:)/;
 
 /**
  * Un agente que trabaja para un turno de chat no contesta por el propietario ni toca
@@ -398,7 +399,7 @@ export function assertOwnerCommand(command, { env = process.env, walled = inside
   // Publicar desde el encierro es pedírselo por la puerta (DC1, 1.8.0): lo decide él.
   if (walled && command === "deploy") return;
   if ((walled || env?.[CHAT_ENV]) && OWNER_COMMAND.test(command)) {
-    throw new Error(`CHAT-OWNER-ONLY: nilo ${command} es del propietario, y lo está pidiendo un agente desde el chat; pregúntaselo en tu respuesta`);
+    throw new Error(t`CHAT-OWNER-ONLY: nilo ${command} es del propietario, y lo está pidiendo un agente desde el chat; pregúntaselo en tu respuesta`);
   }
 }
 
@@ -417,7 +418,7 @@ const DAY_MS = 86_400_000;
 export function assertTokenDate(value) {
   const parsed = DATE.test(String(value ?? "")) ? Date.parse(`${value}T00:00:00Z`) : NaN;
   if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value) {
-    throw new Error(`AUTONOMY-TOKEN-DATE: --token-created es la fecha AAAA-MM-DD en que generaste el token de la cuenta, no ${JSON.stringify(value ?? null)}`);
+    throw new Error(t`AUTONOMY-TOKEN-DATE: --token-created es la fecha AAAA-MM-DD en que generaste el token de la cuenta, no ${JSON.stringify(value ?? null)}`);
   }
   return value;
 }
@@ -431,8 +432,8 @@ export function tokenExpiry(machine, account, now = new Date()) {
   const daysLeft = Math.ceil((expires - now.getTime()) / DAY_MS);
   const warn = daysLeft <= TOKEN_WARN_DAYS;
   return { account, token_created_at: created, expires_at: day, days_left: daysLeft, warn,
-    why: daysLeft <= 0 ? `el token de ${account} caducó el ${day}: renuévalo`
-      : `el token de ${account} caduca el ${day} (en ${daysLeft} días)${warn ? `: renuévalo antes de esa fecha` : ""}`,
+    why: daysLeft <= 0 ? t`el token de ${account} caducó el ${day}: renuévalo`
+      : t`el token de ${account} caduca el ${day} (en ${daysLeft} días)${warn ? t`: renuévalo antes de esa fecha` : ""}`,
     ...(warn ? { command: `nilo account:connect ${parseAccount(account).name}` } : {}) };
 }
 

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { ownerHome, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { insideWall } from "#core/wall";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { readChatProject } from "#chat/projects";
@@ -52,12 +53,12 @@ const FILTER = { defaultAction: "SCMP_ACT_ALLOW", syscalls: [
   { names: ["socket"], action: "SCMP_ACT_ERRNO", errnoRet: 97, args: [{ index: 0, value: 40, op: "SCMP_CMP_EQ" }] },
   { names: ["io_uring_setup", "socketcall", "kexec_load", "kexec_file_load", "init_module", "finit_module", "delete_module", "perf_event_open", "userfaultfd"], action: "SCMP_ACT_ERRNO", errnoRet: 38 },
 ] };
-const COVER = "# Nilo tapa este fichero en el Docker del proyecto, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n";
+const COVER = t("# Nilo tapa este fichero en el Docker del proyecto, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n");
 const APPARMOR = "/etc/apparmor.d/rootlesskit";
 const APPARMOR_PROFILE = "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile rootlesskit /usr/bin/rootlesskit flags=(unconfined) {\n  userns,\n  include if exists <local/rootlesskit>\n}\n";
 
 const nameOf = (root) => `nilo-docker-${sha256(root).slice(0, 16)}`;
-const problem = (code, why, steps = []) => Object.assign(new Error(`${code}: ${why}${steps.length ? `\nPara arreglarlo, en ese equipo:\n${steps.join("\n")}` : ""}`), { code });
+const problem = (code, why, steps = []) => Object.assign(new Error(`${code}: ${why}${steps.length ? t`\nPara arreglarlo, en ese equipo:\n${steps.join("\n")}` : ""}`), { code });
 
 /** Una orden al Docker del equipo. */
 export const docker = (args, { env, timeout = 60_000, input, cwd } = {}) => new Promise((done) => {
@@ -68,26 +69,26 @@ export const docker = (args, { env, timeout = 60_000, input, cwd } = {}) => new 
 });
 async function must(args, options) {
   const result = await docker(args, options);
-  if (result.code !== 0) throw problem("PROJECT-DOCKER-FAILED", `docker ${args[0]} falló: ${result.stderr.split("\n").slice(-3).join(" ").slice(0, 400)}`);
+  if (result.code !== 0) throw problem("PROJECT-DOCKER-FAILED", t`docker ${args[0]} falló: ${result.stderr.split("\n").slice(-3).join(" ").slice(0, 400)}`);
   return result.stdout;
 }
 
 /** Lo que este equipo tiene para montarlo; falla diciendo qué falta y cómo se arregla. `root`: quien lo pide también vale como root. */
 export async function machineDocker(env, { root = false } = {}) {
-  if (!root && process.getuid?.() === 0) throw problem("PROJECT-DOCKER-ROOT", "corres como root, y el Docker de un proyecto trabaja con los permisos de quien lo enciende: enciéndelo con el usuario de tus agentes");
+  if (!root && process.getuid?.() === 0) throw problem("PROJECT-DOCKER-ROOT", t("corres como root, y el Docker de un proyecto trabaja con los permisos de quien lo enciende: enciéndelo con el usuario de tus agentes"));
   const { code, missing, stdout, stderr } = await docker(["info", "--format", "{{json .}}"], { env });
-  if (missing) throw problem("PROJECT-DOCKER-MISSING", "este equipo no tiene Docker", ["curl -fsSL https://get.docker.com | sh", "sudo usermod -aG docker $USER", "Después, sal y vuelve a entrar en el equipo."]);
-  if (/permission denied/i.test(stderr)) throw problem("PROJECT-DOCKER-DENIED", "tu usuario no puede usar el Docker de este equipo", ["sudo usermod -aG docker $USER", "Después, sal y vuelve a entrar en el equipo."]);
+  if (missing) throw problem("PROJECT-DOCKER-MISSING", t("este equipo no tiene Docker"), ["curl -fsSL https://get.docker.com | sh", "sudo usermod -aG docker $USER", t("Después, sal y vuelve a entrar en el equipo.")]);
+  if (/permission denied/i.test(stderr)) throw problem("PROJECT-DOCKER-DENIED", t("tu usuario no puede usar el Docker de este equipo"), ["sudo usermod -aG docker $USER", t("Después, sal y vuelve a entrar en el equipo.")]);
   const info = code === 0 ? JSON.parse(stdout) : null;
-  if (!info?.ServerVersion) throw problem("PROJECT-DOCKER-DOWN", `el Docker de este equipo no contesta (${(info?.ServerErrors?.[0] ?? stderr).split("\n").at(-1).slice(0, 200)})`);
+  if (!info?.ServerVersion) throw problem("PROJECT-DOCKER-DOWN", t`el Docker de este equipo no contesta (${(info?.ServerErrors?.[0] ?? stderr).split("\n").at(-1).slice(0, 200)})`);
   const security = (info.SecurityOptions ?? []).join(" ");
   return { apparmor: security.includes("name=apparmor"), selinux: security.includes("name=selinux") };
 }
 
 const attended = (env, does) => {
-  if (process.platform !== "linux") throw problem("PROJECT-DOCKER-PLATFORM", "el Docker de cada proyecto sólo funciona por ahora en Linux, que es donde está comprobado que aísla");
-  if (insideWall()) throw problem("PROJECT-DOCKER-OWNER", `desde el chat no se puede ${does} el Docker del proyecto: lo hace el propietario en ese equipo, en la carpeta del proyecto`);
-  if (env[UNATTENDED_ENV]) throw problem("PROJECT-DOCKER-OWNER", `una sesión desatendida no puede ${does} el Docker del proyecto: es del propietario`);
+  if (process.platform !== "linux") throw problem("PROJECT-DOCKER-PLATFORM", t("el Docker de cada proyecto sólo funciona por ahora en Linux, que es donde está comprobado que aísla"));
+  if (insideWall()) throw problem("PROJECT-DOCKER-OWNER", t`desde el chat no se puede ${does} el Docker del proyecto: lo hace el propietario en ese equipo, en la carpeta del proyecto`);
+  if (env[UNATTENDED_ENV]) throw problem("PROJECT-DOCKER-OWNER", t`una sesión desatendida no puede ${does} el Docker del proyecto: es del propietario`);
 };
 
 /** Un puerto libre de este equipo. Se guarda: lo que ya sabe la dirección sigue valiendo al volver a encenderlo. */
@@ -160,9 +161,9 @@ async function ready(root, env) {
   if (restricted() && !existsSync(APPARMOR)) {
     const profile = join(dockerFolder(root, env), "apparmor-rootlesskit");
     await writeFile(profile, APPARMOR_PROFILE);
-    throw problem("PROJECT-DOCKER-APPARMOR", "la protección de este Linux (AppArmor) no lo deja arrancar", [`sudo cp ${profile} ${APPARMOR}`, `sudo apparmor_parser -r ${APPARMOR}`, "Después, otra vez: nilo docker:on"]);
+    throw problem("PROJECT-DOCKER-APPARMOR", t("la protección de este Linux (AppArmor) no lo deja arrancar"), [`sudo cp ${profile} ${APPARMOR}`, `sudo apparmor_parser -r ${APPARMOR}`, t("Después, otra vez: nilo docker:on")]);
   }
-  throw problem("PROJECT-DOCKER-FAILED", `el Docker del proyecto no arrancó: ${said.split("\n").filter((line) => line.trim()).slice(-3).join(" ").slice(0, 600)}`);
+  throw problem("PROJECT-DOCKER-FAILED", t`el Docker del proyecto no arrancó: ${said.split("\n").filter((line) => line.trim()).slice(-3).join(" ").slice(0, 600)}`);
 }
 
 /** Lo enciende si está apagado, y lo monta otra vez si falta o si cambió lo que puede ver (`exact`). Lo que estaba en marcha dentro vuelve a arrancar. */
@@ -206,18 +207,18 @@ export async function useProjectDocker(root, { env = process.env, exact = false 
 }
 
 const LIMITS = Object.freeze([
-  "Lo que abra un contenedor se ve en address, no en localhost.",
-  "Los contenedores comparten el tope de memoria y procesador del proyecto: no lo hay para cada uno.",
-  "Sólo se puede montar la carpeta del proyecto; los ficheros con claves se ven tapados.",
+  t("Lo que abra un contenedor se ve en address, no en localhost."),
+  t("Los contenedores comparten el tope de memoria y procesador del proyecto: no lo hay para cada uno."),
+  t("Sólo se puede montar la carpeta del proyecto; los ficheros con claves se ven tapados."),
 ]);
 
 /** `nilo docker:on [--memory MB] [--cpus N]`: le pone su Docker al proyecto, o cambia sus topes. */
 export async function projectDockerOn({ project = ".", memory, cpus, env = process.env } = {}) {
   const root = await resolveProject(project);
-  attended(env, "encender");
+  attended(env, t("encender"));
   const total = Math.floor(totalmem() / 1024 / 1024);
   const cores = availableParallelism();
-  const within = (value, flag, least, most) => { const number = Number(value); if (!Number.isInteger(number) || number < least || number > most) throw problem("PROJECT-DOCKER-LIMIT", `${flag} es un número entero de ${least} a ${most}`); return number; };
+  const within = (value, flag, least, most) => { const number = Number(value); if (!Number.isInteger(number) || number < least || number > most) throw problem("PROJECT-DOCKER-LIMIT", t`${flag} es un número entero de ${least} a ${most}`); return number; };
   const before = readProjectDocker(root, env);
   const state = { schema_version: "1.0.0", root, port: before?.port ?? await freePort(), address: before?.address ?? null,
     memory_mb: memory === undefined ? before?.memory_mb ?? Math.min(2048, Math.max(512, Math.floor(total / 4))) : within(memory, "--memory", 256, total),
@@ -234,7 +235,7 @@ export async function projectDockerOn({ project = ".", memory, cpus, env = proce
     throw error;
   }
   return { ...await projectDockerStatus({ project: root, env }), use: exportedLines(dockerEnvironment(root, env)),
-    then: "las sesiones de Claude que abras, el chat y las pruebas que corre Nilo ya lo usan; en una sesión abierta, o en tu terminal, copia las líneas de use" };
+    then: t("las sesiones de Claude que abras, el chat y las pruebas que corre Nilo ya lo usan; en una sesión abierta, o en tu terminal, copia las líneas de use") };
 }
 
 /** `nilo docker:status`: si este proyecto tiene su Docker, qué gasta y qué hay dentro. No lo enciende. */
@@ -248,7 +249,7 @@ export async function projectDockerStatus({ project = ".", env = process.env } =
   const inside = async (...args) => (running ? (await docker(["exec", name, "docker", ...args], { env })).stdout.split("\n").filter(Boolean) : []);
   return { on: true, running, ...(running ? { using: (await docker(["stats", "--no-stream", "--format", "{{.MemUsage}} · {{.CPUPerc}}", name], { env })).stdout,
     containers: await inside("ps", "-a", "--format", "{{.Names}} ({{.Status}})"), volumes: await inside("volume", "ls", "--format", "{{.Name}}"), disk: await inside("system", "df", "--format", "{{.Type}}: {{.Size}}") }
-    : { why: `apagado: se enciende solo al usarlo, y se apaga tras ${IDLE_MINUTES} minutos sin contenedores` }),
+    : { why: t`apagado: se enciende solo al usarlo, y se apaga tras ${IDLE_MINUTES} minutos sin contenedores` }),
   address: state.address, memory_mb: state.memory_mb, cpus: state.cpus, limits: LIMITS };
 }
 
@@ -258,22 +259,22 @@ async function discard(root, env) {
   await docker(["rm", "-f", name], { env });
   const { code, stderr } = await docker(["volume", "rm", "-f", name], { env });
   await docker(["network", "rm", name], { env });
-  if (code !== 0) throw problem("PROJECT-DOCKER-FAILED", `no se pudo borrar lo que guardaba: ${stderr.slice(0, 200)}`);
+  if (code !== 0) throw problem("PROJECT-DOCKER-FAILED", t`no se pudo borrar lo que guardaba: ${stderr.slice(0, 200)}`);
   await rm(dockerFolder(root, env), { recursive: true, force: true });
 }
 
 /** `nilo docker:off [--yes]`: lo quita con todo lo que guarda. Antes dice qué se pierde, y sin `--yes` no borra nada. */
 export async function projectDockerOff({ project = ".", yes = false, env = process.env } = {}) {
   const root = await resolveProject(project);
-  attended(env, "quitar");
-  if (!readProjectDocker(root, env)) return { on: false, why: "este proyecto no tiene su propio Docker" };
+  attended(env, t("quitar"));
+  if (!readProjectDocker(root, env)) return { on: false, why: t("este proyecto no tiene su propio Docker") };
   if (!yes) {
     // Para saber qué hay dentro tiene que estar encendido.
     const failed = (await useProjectDocker(root, { env })).problem;
     const { containers = [], volumes = [], disk = [] } = await projectDockerStatus({ project: root, env });
     if (failed || containers.length || volumes.length) {
       return { on: true, removed: false, loses: { containers, volumes, disk }, ...(failed ? { problem: failed } : {}),
-        why: volumes.length ? "se borran sus contenedores, sus imágenes y los datos que guardan, como los de una base de datos: no se pueden recuperar" : "se borran sus contenedores y sus imágenes",
+        why: volumes.length ? t("se borran sus contenedores, sus imágenes y los datos que guardan, como los de una base de datos: no se pueden recuperar") : t("se borran sus contenedores y sus imágenes"),
         command: "nilo docker:off --yes" };
     }
   }

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { ownerHome } from "#core/paths";
+import { p, t } from "#core/texts";
 
 /**
  * Lo que enciende las protecciones de un proyecto (PX2, 1.8.0): los ajustes, los
@@ -30,7 +31,7 @@ export const isHostProtection = (path) => PROTECTED.some((pattern) => pattern.te
 export const PROTECTION_COMMANDS = Object.freeze(["agents:integration", "agents:hooks:sync", "upgrade", "uninstall"]);
 const PROTECTION_ORDER = new RegExp(`\\bnilo(?:\\.mjs|\\.cmd)?["']?\\s+(${PROTECTION_COMMANDS.join("|")})(?![\\w:-])`);
 export const protectionOrder = (command) => PROTECTION_ORDER.exec(command)?.[1] ?? null;
-export const protectionOrderProblem = (command) => `AGENT-PROTECTION: nilo ${command} cambia los hooks y permisos que vigilan a los agentes, y sólo lo corre la sesión del propietario. Si tu tarea lo necesita, dilo en tu entrega`;
+export const protectionOrderProblem = (command) => t`AGENT-PROTECTION: nilo ${command} cambia los hooks y permisos que vigilan a los agentes, y sólo lo corre la sesión del propietario. Si tu tarea lo necesita, dilo en tu entrega`;
 
 /** Los permisos que lo abren todo. Los demás los añade el propio anfitrión cada vez que el propietario responde «no volver a preguntar». */
 const OPENS_ALL = /^(\*|(Bash|PowerShell|Edit|Write|MultiEdit|WebFetch|Read|Agent|Task)(\(\s*[*:]*\s*\))?)$/;
@@ -98,7 +99,7 @@ export async function checkProtection(root, { seen, env = process.env } = {}) {
 
 /** La sesión principal va a editar `path`, que puede: su cambio se cuenta como suyo y no como venido de fuera. */
 export async function noteSessionEdit(root, path, sessionId, { env = process.env } = {}) {
-  await update(root, env, (record) => ({ record: record && { ...record, edits: { ...record.edits, [path]: sessionId ?? "sesión" } }, result: null }));
+  await update(root, env, (record) => ({ record: record && { ...record, edits: { ...record.edits, [path]: sessionId ?? t("sesión") } }, result: null }));
 }
 
 /**
@@ -106,7 +107,7 @@ export async function noteSessionEdit(root, path, sessionId, { env = process.env
  * que ya hubiera cambiado por fuera, para que reponer lo de Nilo no borre su rastro.
  */
 export async function changingProtection(root, write, { env = process.env } = {}) {
-  await checkProtection(root, { seen: "antes de que Nilo escribiera los suyos", env });
+  await checkProtection(root, { seen: t("antes de que Nilo escribiera los suyos"), env });
   const result = await write();
   const now = await fingerprints(root);
   await update(root, env, (record) => ({ record: { ...record, project: root, files: now, edits: {}, changes: record?.changes ?? [] }, result: null }));
@@ -125,13 +126,14 @@ export async function pendingProtection(root, { env = process.env } = {}) {
   return { outside: changes.filter((entry) => entry.seen), session: changes.filter((entry) => entry.session) };
 }
 
+const CHANGE = Object.freeze({ borrado: () => t("borrado"), cambiado: () => t("cambiado"), nuevo: () => t("nuevo") });
 export const PROTECTION_REMEDY = "nilo agents:hooks:sync --apply";
-export const describeProtection = (changes) => changes.map(({ path, change, seen, session, seen_at: at }) => `${path} (${change}, visto ${seen ?? `en la sesión ${session}`}, ${at.slice(0, 16).replace("T", " ")} UTC)`).join("; ");
+export const describeProtection = (changes) => changes.map(({ path, change, seen, session, seen_at: at }) => t`${path} (${CHANGE[change]?.() ?? change}, visto ${seen ?? t`en la sesión ${session}`}, ${at.slice(0, 16).replace("T", " ")} UTC)`).join("; ");
 
 /** Lo que se le dice a la sesión, o `null`. */
 export async function protectionNotice(root, options) {
   const { outside } = await pendingProtection(root, options);
   if (!outside.length) return null;
-  return `Algo cambió por fuera de Nilo los permisos o hooks que vigilan a los agentes de este proyecto: ${describeProtection(outside)}. Enséñaselo al propietario antes de seguir. `
-    + `Si lo reconoce, ${PROTECTION_REMEDY} lo da por bueno y repone los de Nilo; si no, hay que devolverlo a como estaba.`;
+  return t(p`Algo cambió por fuera de Nilo los permisos o hooks que vigilan a los agentes de este proyecto: ${describeProtection(outside)}. Enséñaselo al propietario antes de seguir. `,
+    p`Si lo reconoce, ${PROTECTION_REMEDY} lo da por bueno y repone los de Nilo; si no, hay que devolverlo a como estaba.`);
 }

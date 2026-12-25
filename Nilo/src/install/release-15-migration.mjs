@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson } from "#core/json";
 import { exists } from "#core/paths";
+import { t } from "#core/texts";
 import { archiveRetired } from "#install/release-13-migration";
 import { RETIRED_PATHS } from "#install/retired-paths";
 
@@ -63,9 +64,9 @@ export async function release15Archive(root) {
     harnessFiles: RETIRED.shipped });
   const report = {
     ...(open.length ? { open_flashes: open, archive: `${LEGACY_ARCHIVE_15}/work/flash`,
-      next: "lo que un flash abierto dejó sin auditar ni commitear se retoma como una unit: nilo work:add --from PATH con su documento como contexto" } : {}),
+      next: t("lo que un flash abierto dejó sin auditar ni commitear se retoma como una unit: nilo work:add --from PATH con su documento como contexto") } : {}),
     ...(held.prompts.length ? { held_prompts: held.prompts,
-      held_next: "son mensajes del propietario que el límite de contexto retuvo y no llegaron a ninguna sesión: atiéndelos" } : {}),
+      held_next: t("son mensajes del propietario que el límite de contexto retuvo y no llegaron a ninguna sesión: atiéndelos") } : {}),
   };
   return { ...archive, report: Object.keys(report).length ? report : null };
 }

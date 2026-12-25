@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { scmFor } from "#core/scm";
+import { t, toOwner } from "#core/texts";
 import { endSubagents } from "#runtime/live-subagents";
 import { riskyApprovals } from "#work/risky-approvals";
 import { measureUnownedChanges, recordUnownedMeasure } from "#work/unowned-changes";
@@ -59,9 +60,9 @@ export async function workSince(root, base) {
  */
 export function executableStep(payload) {
   const step = payload.next;
-  if (!payload?.open_units && step?.maintenance !== "memory") return { ok: false, reason: "no hay units abiertas" };
-  if (!step?.command) return { ok: false, reason: "next no da un comando" };
-  if (step.owner_decision) return { ok: false, reason: "el paso es una decisión del propietario" };
+  if (!payload?.open_units && step?.maintenance !== "memory") return { ok: false, reason: t("no hay units abiertas") };
+  if (!step?.command) return { ok: false, reason: t("next no da un comando") };
+  if (step.owner_decision) return { ok: false, reason: t("el paso es una decisión del propietario") };
   return { ok: true };
 }
 
@@ -97,10 +98,10 @@ async function continueSession(root, input, payload) {
   if (unchanged >= MAX_BLOCKS_WITHOUT_PROGRESS) return {};
   const step = payload.next;
   // Un paso con `actor` es de un subagente (S1, 9.0.0): el orchestrator no lo ejecuta, lo relanza si no está en marcha.
-  const actor = step.actor ? `Lo ejecuta el subagente ${step.actor.agent_id} (${step.actor.role}): si no está en marcha, relánzalo con su launch_prompt.` : null;
+  const actor = step.actor ? t`Lo ejecuta el subagente ${step.actor.agent_id} (${step.actor.role}): si no está en marcha, relánzalo con su launch_prompt.` : null;
   return { decision: "block",
-    reason: [`Nilo: sigue sin esperar al propietario. Paso: ${step.do} — \`${step.command}\``, step.why ? `(${step.why})` : null, actor,
-      unchanged ? "El estado no cambió desde el último aviso: si no puedes avanzar, dilo y para." : null].filter(Boolean).join(" ") };
+    reason: [t`Nilo: sigue sin esperar al propietario. Paso: ${step.do} — \`${step.command}\``, step.why ? `(${step.why})` : null, actor,
+      unchanged ? t("El estado no cambió desde el último aviso: si no puedes avanzar, dilo y para.") : null].filter(Boolean).join(" ") };
 }
 
 /**
@@ -114,8 +115,10 @@ async function workLeftOut(root, input, carried) {
   const named = left.map((initiative) => initiative.id).sort().join(",");
   if (!named || previous?.left_out === named) return {};
   await writeJsonAtomic(path, { ...previous, left_out: named, at: new Date().toISOString() });
-  const titles = left.slice(0, 3).map((initiative) => `«${initiative.title}»`).join(", ");
-  return { systemMessage: `Nilo: esta sesión no empieza sola otro trabajo. Queda pendiente ${titles}${left.length > 3 ? ` y ${left.length - 3} más` : ""}: pídelo si quieres que siga con ello.` };
+  return { systemMessage: toOwner(() => {
+    const titles = left.slice(0, 3).map((initiative) => t`«${initiative.title}»`).join(", ");
+    return t`Nilo: esta sesión no empieza sola otro trabajo. Queda pendiente ${titles}${left.length > 3 ? t` y ${left.length - 3} más` : ""}: pídelo si quieres que siga con ello.`;
+  }) };
 }
 
 /**

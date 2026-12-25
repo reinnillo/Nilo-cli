@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { TREE_PREFIX, ownTree } from "#core/owned-command";
 import { exists, harnessPaths } from "#core/paths";
 import { scmFor } from "#core/scm";
+import { p, t } from "#core/texts";
 import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
 
 /**
@@ -122,8 +123,8 @@ export async function mountBlockTree(root, { block, units, environment = true, i
     const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs, environment, inside });
     return { ...tree, base, changes: own };
   } catch (error) {
-    throw new Error(`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `
-      + `units): ${error.message}. El bloque no se juzga sobre el árbol compartido, que mezcla el trabajo a medias de otras units`);
+    throw new Error(t(p`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `,
+      p`units): ${error.message}. El bloque no se juzga sobre el árbol compartido, que mezcla el trabajo a medias de otras units`));
   }
 }
 

@@ -27,6 +27,7 @@
  */
 
 /** Los riesgos de una unit, de menor a mayor: la única fuente de su orden. */
+import { p, t } from "#core/texts";
 export const RISK_LEVELS = Object.freeze(["docs", "low", "medium", "high", "critical", "l5"]);
 
 /** El riesgo más alto de una lista, o `null` si no hay ninguno conocido: el de lo que se delega junto. */
@@ -49,19 +50,19 @@ const LEVEL = Object.freeze(Object.fromEntries(ORDER.map((value, index) => [valu
 function scopeRisk(path) {
   const value = String(path).toLowerCase();
   if (/\.(md|mdx|txt)$/.test(value) || /^docs(\/|$)/.test(value) || /^\.nilo\/docs(\/|$)/.test(value)) {
-    return { level: "docs", reason: "documentación" };
+    return { level: "docs", reason: t("documentación") };
   }
-  if (/^\.nilo\/work(\/|$)/.test(value)) return { level: "medium", reason: "estado de plan del arnés" };
+  if (/^\.nilo\/work(\/|$)/.test(value)) return { level: "medium", reason: t("estado de plan del arnés") };
   // La evidencia y los hallazgos de la exploración (18.0.0): estado del arnés, no su configuración.
-  if (/^\.nilo\/exploration(\/|$)/.test(value)) return { level: "medium", reason: "evidencia de la exploración" };
+  if (/^\.nilo\/exploration(\/|$)/.test(value)) return { level: "medium", reason: t("evidencia de la exploración") };
   if (/^(migrations?|database|infra|deploy|\.github\/workflows|harness|\.nilo)(\/|$)/.test(value)) {
-    return { level: "critical", reason: "datos, infraestructura o gobierno" };
+    return { level: "critical", reason: t("datos, infraestructura o gobierno") };
   }
   if (/(auth|permission|security|secret|payment|billing|tenant)/.test(value)) {
-    return { level: "high", reason: "seguridad, autorización o dinero" };
+    return { level: "high", reason: t("seguridad, autorización o dinero") };
   }
-  if (/(api|schema|contract|integration|webhook)/.test(value)) return { level: "high", reason: "contrato o integración" };
-  if (/\.(css|scss|sass|less)$/.test(value)) return { level: "low", reason: "presentación localizada" };
+  if (/(api|schema|contract|integration|webhook)/.test(value)) return { level: "high", reason: t("contrato o integración") };
+  if (/\.(css|scss|sass|less)$/.test(value)) return { level: "low", reason: t("presentación localizada") };
   // Código sin regla más específica no identifica ninguna superficie: es "no lo
   // sé", y no saber no puede endurecer. Devolver `medium` aquí convertía el caso
   // por defecto en un suelo y dejaba `low` inservible para cualquier cambio de
@@ -107,8 +108,8 @@ export function riskBelowScope(item) {
   const declared = item?.risk ?? "medium";
   const derived = deriveRiskFromScope(item?.write_set);
   if (derived.level === null || LEVEL[declared] >= LEVEL[derived.level]) return null;
-  return `riesgo declarado ${declared} por debajo de ${derived.level}, el mínimo que exige el alcance: ${derived.reason}. `
-    + `Declara risk "${derived.level}" (u omítelo y la unit lo toma) o acota el write-set.`;
+  return t(p`riesgo declarado ${declared} por debajo de ${derived.level}, el mínimo que exige el alcance: ${derived.reason}. `,
+    p`Declara risk "${derived.level}" (u omítelo y la unit lo toma) o acota el write-set.`);
 }
 
 /**
@@ -124,7 +125,7 @@ export function reviewUnitDefinition(item) {
   const below = riskBelowScope(item);
   if (below) blocking.push(below);
   else if (derived.level !== null && LEVEL[declared] > LEVEL[derived.level]) {
-    advisory.push(`riesgo declarado ${declared} por encima de ${derived.level}, que es lo que justifica el alcance: ${derived.reason}`);
+    advisory.push(t`riesgo declarado ${declared} por encima de ${derived.level}, que es lo que justifica el alcance: ${derived.reason}`);
   }
 
   // Una unit sin aceptación no deja a nadie con criterio para auditarla.
@@ -132,10 +133,10 @@ export function reviewUnitDefinition(item) {
   const tests = (item?.tests ?? []).filter((value) => typeof value === "string" && value.trim());
   const demanding = LEVEL[declared] >= LEVEL.high;
   if (!acceptance.length) {
-    (demanding ? blocking : advisory).push(`sin criterios de aceptación${demanding ? `; riesgo ${declared} los exige` : ""}`);
+    (demanding ? blocking : advisory).push(t`sin criterios de aceptación${demanding ? t`; riesgo ${declared} los exige` : ""}`);
   }
   if (!tests.length) {
-    (demanding ? blocking : advisory).push(`sin pruebas declaradas${demanding ? `; riesgo ${declared} las exige` : ""}`);
+    (demanding ? blocking : advisory).push(t`sin pruebas declaradas${demanding ? t`; riesgo ${declared} las exige` : ""}`);
   }
 
   return {

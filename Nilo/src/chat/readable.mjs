@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { redactUntrustedText } from "#core/untrusted-text";
 
 /**
@@ -18,11 +19,11 @@ const GAP = /[^\S\n]{40}|\n(?:[^\S\n]*\n){4}|`{20}/;
  * Por qué esa orden, o un fichero que nombra (`what`), no se puede enseñar entera, para
  * quien la pidió, o null. `clean` es la redacción por la que pasará al enviarse.
  */
-export function unreadable(text, clean = redactUntrustedText, what = "Esa orden") {
+export function unreadable(text, clean = redactUntrustedText, what = t("Esa orden")) {
   const shown = codeBlock(text);
-  if (clean(shown) !== shown) return `${what} lleva algo con forma de clave («token: …», «password=…»), y el propietario no la leería entera. Nunca pongas una clave en una orden; si es sólo texto que se le parece, escríbelo de otra forma o ponlo en un fichero (\`--body-file\`).`;
-  if (UNSEEN.test(text.replace(EMOJI, "").replace(/[\n\t]/g, ""))) return `${what} lleva caracteres que no se ven, y el propietario no leería lo que se ejecuta. Quítalos.`;
-  if (GAP.test(text)) return `${what} lleva un hueco muy largo, que esconde lo que viene detrás. Quítalo.`;
+  if (clean(shown) !== shown) return t`${what} lleva algo con forma de clave («token: …», «password=…»), y el propietario no la leería entera. Nunca pongas una clave en una orden; si es sólo texto que se le parece, escríbelo de otra forma o ponlo en un fichero (\`--body-file\`).`;
+  if (UNSEEN.test(text.replace(EMOJI, "").replace(/[\n\t]/g, ""))) return t`${what} lleva caracteres que no se ven, y el propietario no leería lo que se ejecuta. Quítalos.`;
+  if (GAP.test(text)) return t`${what} lleva un hueco muy largo, que esconde lo que viene detrás. Quítalo.`;
   return null;
 }
 

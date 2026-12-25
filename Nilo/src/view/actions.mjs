@@ -11,6 +11,7 @@ import { disconnectChannel } from "#chat/connect";
 import { ConnectSession } from "#chat/connect-session";
 import { configureNotices } from "#chat/notices";
 import { configureChatProject } from "#chat/projects";
+import { t } from "#core/texts";
 import { answerHumanGate } from "#work/human-gate";
 import { pauseStreams, resumeStream } from "#work/stream-pause";
 import { BROWSER_DAYS, pairBrowser, pairedBrowser, revokeBrowsers } from "#autonomy/browsers";
@@ -36,22 +37,22 @@ const CLOSE_MS = 3_000;
 
 const refused = httpFailure;
 const required = (value, what) => {
-  if (typeof value !== "string" || !value.trim()) throw refused(400, "VIEW-ACTION-INVALID", `Falta ${what}.`);
+  if (typeof value !== "string" || !value.trim()) throw refused(400, "VIEW-ACTION-INVALID", t`Falta ${what}.`);
   return value;
 };
 
 const choice = (value, what) => {
-  if (typeof value !== "boolean") throw refused(400, "VIEW-ACTION-INVALID", `Falta decir ${what}.`);
+  if (typeof value !== "boolean") throw refused(400, "VIEW-ACTION-INVALID", t`Falta decir ${what}.`);
   return value;
 };
 const names = (value, what) => {
-  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) throw refused(400, "VIEW-ACTION-INVALID", `Falta ${what}.`);
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) throw refused(400, "VIEW-ACTION-INVALID", t`Falta ${what}.`);
   return value;
 };
 
 /** La conexión que se está haciendo en esta página; otra que ya no es la suya no contesta por ella. */
 function connecting(chat, session) {
-  if (!chat.session || chat.session.id !== session) throw refused(409, "VIEW-CONNECT-GONE", "Esa conexión se dejó a medias y no se guardó nada: empieza otra vez.");
+  if (!chat.session || chat.session.id !== session) throw refused(409, "VIEW-CONNECT-GONE", t("Esa conexión se dejó a medias y no se guardó nada: empieza otra vez."));
   return chat.session;
 }
 
@@ -64,43 +65,43 @@ function connecting(chat, session) {
 export const ACTIONS = Object.freeze({
   /** Cómo está lo que se decide en «Ajustes» (IW4, 1.8.0). No cambia nada; se pide por aquí porque habla de la máquina, no sólo del proyecto. */
   settings: async ({ root, env, chat }) => ({ ...await ownerSettings(root, { env, ...chat.settings }), connecting: chat.session?.working ? chat.session.state() : null }),
-  "stream:pause": ({ root, env }, { stream }) => pauseStreams({ project: root, streams: [required(stream, "qué pausar")], env }),
-  "stream:resume": ({ root, env }, { stream }) => resumeStream({ project: root, stream: required(stream, "qué retomar"), env }),
-  "autonomy:on": ({ root, env }, { initiatives, preview }) => activateAutonomy({ project: root, initiatives: names(initiatives, "elegir en qué trabaja"), dryRun: preview === true, env }),
+  "stream:pause": ({ root, env }, { stream }) => pauseStreams({ project: root, streams: [required(stream, t("qué pausar"))], env }),
+  "stream:resume": ({ root, env }, { stream }) => resumeStream({ project: root, stream: required(stream, t("qué retomar")), env }),
+  "autonomy:on": ({ root, env }, { initiatives, preview }) => activateAutonomy({ project: root, initiatives: names(initiatives, t("elegir en qué trabaja")), dryRun: preview === true, env }),
   "autonomy:off": ({ root, env }) => deactivateAutonomy({ project: root, env }),
-  "autonomy:inspect": ({ root, env }, { on }) => setInspection({ project: root, enabled: choice(on, "si se enciende o se apaga"), env }),
-  resume: ({ root, env, system }, { on }) => setResume({ project: root, enabled: choice(on, "si se enciende o se apaga"), env, ...system }),
+  "autonomy:inspect": ({ root, env }, { on }) => setInspection({ project: root, enabled: choice(on, t("si se enciende o se apaga")), env }),
+  resume: ({ root, env, system }, { on }) => setResume({ project: root, enabled: choice(on, t("si se enciende o se apaga")), env, ...system }),
   /**
    * Conectar el chat paso a paso (CV1, 1.8.0): el mismo recorrido que `nilo chat:connect`,
    * que aquí espera a la página. Lo que se contesta va en el cuerpo y no se devuelve.
    */
   "chat:connect": ({ root, env, chat }, { channel }) => {
-    required(channel, "por dónde quieres hablar");
-    if (chat.session?.working) throw refused(409, "VIEW-CONNECT-BUSY", "Ya estás conectando el chat en esta página: termina o cancela antes.");
+    required(channel, t("por dónde quieres hablar"));
+    if (chat.session?.working) throw refused(409, "VIEW-CONNECT-BUSY", t("Ya estás conectando el chat en esta página: termina o cancela antes."));
     chat.session = new ConnectSession({ ...chat.connect, channel, project: root, env });
     return chat.session.state();
   },
   "chat:connecting": ({ chat }, { session }) => connecting(chat, session).state(),
   "chat:answer": ({ chat }, { session, turn, value }) => {
-    if (typeof value !== "boolean" && typeof value !== "string") throw refused(400, "VIEW-ACTION-INVALID", "Falta tu respuesta.");
+    if (typeof value !== "boolean" && typeof value !== "string") throw refused(400, "VIEW-ACTION-INVALID", t("Falta tu respuesta."));
     return connecting(chat, session).answer({ turn, value });
   },
   "chat:cancel": ({ chat }, { session }) => { connecting(chat, session).cancel(); chat.session = null; return { cancelled: true }; },
-  "chat:disconnect": ({ env, chat }, { channel }) => disconnectChannel({ ...chat.disconnect, channel: required(channel, "qué desconectar"), env }),
-  "chat:project": ({ root, env }, { open }) => configureChatProject({ project: root, open: choice(open, "si se abre o se cierra"), env }),
-  "chat:notify": ({ env }, { only, brief }) => configureNotices({ only: names(only, "elegir los avisos"), brief: choice(brief, "si van resumidos"), env }),
+  "chat:disconnect": ({ env, chat }, { channel }) => disconnectChannel({ ...chat.disconnect, channel: required(channel, t("qué desconectar")), env }),
+  "chat:project": ({ root, env }, { open }) => configureChatProject({ project: root, open: choice(open, t("si se abre o se cierra")), env }),
+  "chat:notify": ({ env }, { only, brief }) => configureNotices({ only: names(only, t("elegir los avisos")), brief: choice(brief, t("si van resumidos")), env }),
   "account:use": ({ root, env }, { account, everywhere, preview }) => {
-    const { provider, name } = parseAccount(required(account, "la cuenta"));
-    return useAccount({ name, provider, project: choice(everywhere, "dónde se usa") ? undefined : root, dryRun: preview === true, env });
+    const { provider, name } = parseAccount(required(account, t("la cuenta")));
+    return useAccount({ name, provider, project: choice(everywhere, t("dónde se usa")) ? undefined : root, dryRun: preview === true, env });
   },
-  "account:share": ({ root, env }, { accounts, preview }) => shareAndCheckAccounts({ names: names(accounts, "elegir las cuentas"), off: accounts.length === 0, project: root, dryRun: preview === true, env }),
+  "account:share": ({ root, env }, { accounts, preview }) => shareAndCheckAccounts({ names: names(accounts, t("elegir las cuentas")), off: accounts.length === 0, project: root, dryRun: preview === true, env }),
   /** Contestar una pregunta del Human-Gate: una opción, varias o texto propio, como `human-gate:answer` y `nilo top`. */
   "gate:answer": async ({ root, browser }, { initiative, question, choice, other, note }) => {
     if (other === undefined && !(typeof choice === "string" || Array.isArray(choice) && choice.length && choice.every((entry) => typeof entry === "string"))) {
-      throw refused(400, "VIEW-ACTION-INVALID", "Elige una opción o escribe tu respuesta.");
+      throw refused(400, "VIEW-ACTION-INVALID", t("Elige una opción o escribe tu respuesta."));
     }
-    return answerHumanGate({ project: root, initiative: required(initiative, "la initiative"), questionId: required(question, "la pregunta"),
-      ...(other === undefined ? { choice } : { other: required(other, "tu respuesta") }), note, via: "view", from: { browser: browser.id } });
+    return answerHumanGate({ project: root, initiative: required(initiative, t("la initiative")), questionId: required(question, t("la pregunta")),
+      ...(other === undefined ? { choice } : { other: required(other, t("tu respuesta")) }), note, via: "view", from: { browser: browser.id } });
   },
 });
 /** Las que sólo miran: el estado no cambió por pedirlas. */
@@ -125,9 +126,9 @@ export function actionHandler(root, { env = process.env, changed = () => {}, sys
   const talking = { ...chat, session: null };
   const handler = async (request, url, send) => {
     try {
-      if (request.method !== "POST") throw refused(405, "VIEW-ACTION-FORMAT", "Una acción se manda con POST.");
+      if (request.method !== "POST") throw refused(405, "VIEW-ACTION-FORMAT", t("Una acción se manda con POST."));
       // Otra página, aunque sea de este equipo, tiene otro origen; quien no es un navegador no lo manda.
-      if (request.headers.origin !== `http://${request.headers.host}`) throw refused(403, "VIEW-ORIGIN-REJECTED", "Esa petición no salió de esta página.");
+      if (request.headers.origin !== `http://${request.headers.host}`) throw refused(403, "VIEW-ORIGIN-REJECTED", t("Esa petición no salió de esta página."));
       const input = await jsonBody(request, MAX_BODY);
       const name = url.pathname.slice(PREFIX.length);
       if (name === "pair") {
@@ -136,12 +137,12 @@ export function actionHandler(root, { env = process.env, changed = () => {}, sys
       }
       const browser = await pairedBrowser(root, { cookie: cookieOf(request, cookieName(root)), key: request.headers[KEY_HEADER] }, { env });
       if (name === "status") return send(200, { ok: true, authorized: Boolean(browser), name: browser?.name ?? null });
-      if (!browser) throw refused(401, "VIEW-BROWSER-NOT-ALLOWED", "Este navegador no está autorizado para actuar. Autorízalo con el código que da nilo view:allow en tu terminal.");
+      if (!browser) throw refused(401, "VIEW-BROWSER-NOT-ALLOWED", t("Este navegador no está autorizado para actuar. Autorízalo con el código que da nilo view:allow en tu terminal."));
       if (name === "forget") {
         await revokeBrowsers(root, browser.id, { env });
         return send(200, { ok: true }, { "Set-Cookie": cookieHeader(root, "", 0) });
       }
-      if (!Object.hasOwn(ACTIONS, name)) throw refused(404, "VIEW-ACTION-UNKNOWN", "La página no puede hacer eso.");
+      if (!Object.hasOwn(ACTIONS, name)) throw refused(404, "VIEW-ACTION-UNKNOWN", t("La página no puede hacer eso."));
       const result = await ACTIONS[name]({ root, browser, env: owner, system: machine, chat: talking }, input);
       if (!READ_ONLY.has(name) && input.preview !== true) changed();
       return send(200, { ok: true, result });

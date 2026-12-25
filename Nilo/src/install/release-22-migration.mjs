@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { listProbes } from "#knowledge/probes";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { newProjectIdentity, readProjectIdentity } from "#autonomy/identity";
@@ -28,11 +29,11 @@ export async function release22Migration(root, { env = process.env } = {}) {
     ...(remote.length ? { remote_probes: {
       probes: remote.map((probe) => ({ id: probe.id, type: probe.type, host: probe.host, finished_at: probe.finished_at ?? null })),
       findings: findings.map((finding) => finding.id),
-      detail: "se tomaron por ssh, que ya no se usa, y se conservan como evidencia; desde aquí ya no se repiten (explore:probe --host ya no existe). "
-        + "Instala Nilo en cada una de esas máquinas, únela al hub (nilo hub:join --remote URL --project RUTA) y lo que necesites de ella pídelo con nilo initiative:share",
+      detail: t("se tomaron por ssh, que ya no se usa, y se conservan como evidencia; desde aquí ya no se repiten (explore:probe --host ya no existe). ",
+        "Instala Nilo en cada una de esas máquinas, únela al hub (nilo hub:join --remote URL --project RUTA) y lo que necesites de ella pídelo con nilo initiative:share"),
     } } : {}),
     hub: joined ? { status: "joined" } : { status: "not-joined",
-      next: `únete al hub para que las demás máquinas conozcan este proyecto: nilo hub:join --remote URL --project ${root} (o nilo hub:init --remote URL para crearlo)` },
+      next: t`únete al hub para que las demás máquinas conozcan este proyecto: nilo hub:join --remote URL --project ${root} (o nilo hub:init --remote URL para crearlo)` },
   };
   return { targets, report };
 }

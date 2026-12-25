@@ -3,13 +3,14 @@ import { sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
 import { agentPaths, memoryContextPath, readDirectory, readMemoryContextRecord } from "#agents/delegation-store";
+import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { MEMORY_RECALL, compactMemorySnapshot, memorySnapshot, recallMemory } from "#knowledge/memory";
 import { recallNotes } from "#knowledge/notes";
 
 /** Lo que dice la sesión cuando no hay recuerdo por un motivo que no es la falta de relación. */
-const unavailable = (reason) => `Memoria relacionada: no se buscó (${reason}). Búscalo con \`nilo memory:search "consulta"\` si lo necesitas.`;
-const notesUnavailable = (reason) => `Notas relacionadas: no se buscaron (${reason}). Búscalas con \`nilo note:search "consulta"\` si las necesitas.`;
+const unavailable = (reason) => t`Memoria relacionada: no se buscó (${reason}). Búscalo con \`nilo memory:search "consulta"\` si lo necesitas.`;
+const notesUnavailable = (reason) => t`Notas relacionadas: no se buscaron (${reason}). Búscalas con \`nilo note:search "consulta"\` si las necesitas.`;
 
 /**
  * Un solo recuerdo para un mensaje o un encargo (MEM3 y NT3, 1.4.0): primero las
@@ -47,7 +48,7 @@ const fullLinesInView = (record) => new Set(record?.kinds
  */
 export async function recallForPrompt(root, sessionId, prompt) {
   const record = sessionId ? await readMemoryContextRecord(root, sessionId).catch(() => null) : null;
-  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: "tu mensaje" });
+  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: t("tu mensaje") });
   if (sessionId && Object.keys(recall.delivered).length) {
     await withLock(harnessPaths(root).locks, "control", async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };
@@ -65,7 +66,7 @@ export async function recallForPrompt(root, sessionId, prompt) {
  */
 export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set() } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
-  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, inView, label: "tu encargo" });
+  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, inView, label: t("tu encargo") });
   return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
@@ -82,7 +83,7 @@ export async function launchMemory(root, { compact = false, objective = "", titl
   const snapshot = compact ? await compactMemorySnapshot(root, { cited }) : await memorySnapshot(root);
   const recall = await recallForLaunch(root, { objective, titles, writePaths, inView: new Set(snapshot.lines.map((line) => line.file)) });
   const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name)) : [];
-  const view = omitted.length ? `${snapshot.context}\nOmitidas de la vista: ${omitted.join(", ")}.\n` : snapshot.context;
+  const view = omitted.length ? t`${snapshot.context}\nOmitidas de la vista: ${omitted.join(", ")}.\n` : snapshot.context;
   return { context: [view, recall.context].filter(Boolean).join("\n\n"),
     delivery: { source: "launch-prompt", ...(compact ? { mode: "compact" } : {}), index_hash: view ? sha256(view) : null,
       ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),

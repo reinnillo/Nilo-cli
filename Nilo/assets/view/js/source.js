@@ -21,7 +21,7 @@ function createSource() {
       files: async () => data.files,
       file: async (path) => {
         if (data.contents[path]) return data.contents[path];
-        throw new NotIncluded("Este fichero no va en la copia: es grande o el total ya llegaba al límite. Ábrelo con nilo view.");
+        throw new NotIncluded(t("Este fichero no va en la copia: es grande o el total ya llegaba al límite. Ábrelo con nilo view."));
       },
       events: () => null,
       // La copia lleva el consumo agregado del modelo, sin el detalle: filtrar necesita nilo view.

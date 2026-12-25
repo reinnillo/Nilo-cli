@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { readHarnessConfig } from "#install/install";
 import { readUsage } from "#runtime/usage-ledger";
 import { totalTokens } from "#runtime/usage-formats";
@@ -31,17 +32,17 @@ const positiveInteger = (value) => Number.isInteger(value) && value > 0;
 /** Los problemas de `agent_runtime.budget` (vacío si es válido). */
 export function budgetProblems(budget) {
   if (budget === undefined) return [];
-  if (!budget || typeof budget !== "object" || Array.isArray(budget)) return ["budget es { <proveedor>: { tokens_per_window, window_hours?, stop_at_pct? } }"];
+  if (!budget || typeof budget !== "object" || Array.isArray(budget)) return [t("budget es { <proveedor>: { tokens_per_window, window_hours?, stop_at_pct? } }")];
   const problems = [];
   for (const [provider, entry] of Object.entries(budget)) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`budget.${provider} es { tokens_per_window, window_hours?, stop_at_pct? }`); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(t`budget.${provider} es { tokens_per_window, window_hours?, stop_at_pct? }`); continue; }
     for (const key of Object.keys(entry)) {
-      if (!["tokens_per_window", "window_hours", "stop_at_pct"].includes(key)) problems.push(`budget.${provider}.${key}: sólo tokens_per_window, window_hours y stop_at_pct`);
+      if (!["tokens_per_window", "window_hours", "stop_at_pct"].includes(key)) problems.push(t`budget.${provider}.${key}: sólo tokens_per_window, window_hours y stop_at_pct`);
     }
-    if (!positiveInteger(entry.tokens_per_window)) problems.push(`budget.${provider}.tokens_per_window es un entero mayor que 0`);
-    if (entry.window_hours !== undefined && !(Number.isFinite(entry.window_hours) && entry.window_hours > 0)) problems.push(`budget.${provider}.window_hours es un número de horas mayor que 0`);
+    if (!positiveInteger(entry.tokens_per_window)) problems.push(t`budget.${provider}.tokens_per_window es un entero mayor que 0`);
+    if (entry.window_hours !== undefined && !(Number.isFinite(entry.window_hours) && entry.window_hours > 0)) problems.push(t`budget.${provider}.window_hours es un número de horas mayor que 0`);
     if (entry.stop_at_pct !== undefined && !(Number.isFinite(entry.stop_at_pct) && entry.stop_at_pct > 0 && entry.stop_at_pct <= 100)) {
-      problems.push(`budget.${provider}.stop_at_pct es un porcentaje entre 1 y 100`);
+      problems.push(t`budget.${provider}.stop_at_pct es un porcentaje entre 1 y 100`);
     }
   }
   return problems;
@@ -97,10 +98,10 @@ export async function budgetStatus(root, provider, { now = Date.now(), live = 0 
 
 /** El porqué de un presupuesto alcanzado, como lo dicen el despertar y la admisión. */
 export function describeBudget(status) {
-  return `el automático de ${status.provider} gastó ${status.spent} tokens en las últimas ${status.window_hours} h`
-    + `${status.reserved ? ` y lo que corre reserva ${status.reserved}` : ""}: llega al corte de ${status.cutoff} `
-    + `(el ${status.stop_at_pct} % de ${status.tokens_per_window}, agent_runtime.budget.${status.provider})`
-    + `${status.reopens_at ? `; vuelve a lanzar desde ${status.reopens_at}` : ""}`;
+  return t(p`el automático de ${status.provider} gastó ${status.spent} tokens en las últimas ${status.window_hours} h`,
+    p`${status.reserved ? t` y lo que corre reserva ${status.reserved}` : ""}: llega al corte de ${status.cutoff} `,
+    p`(el ${status.stop_at_pct} % de ${status.tokens_per_window}, agent_runtime.budget.${status.provider})`,
+    p`${status.reopens_at ? t`; vuelve a lanzar desde ${status.reopens_at}` : ""}`);
 }
 
 /**
@@ -116,7 +117,7 @@ export async function budgetReport(root, { now = Date.now() } = {}) {
     const status = await budgetStatus(root, provider, { now });
     if (status) report.push({ provider, spent: status.spent, cache_read: status.cache_read, cutoff: status.cutoff, tokens_per_window: status.tokens_per_window,
       window_hours: status.window_hours, pct: status.pct, reached: status.reached, reopens_at: status.reopens_at,
-      note: "el presupuesto es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no está aquí" });
+      note: t("el presupuesto es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no está aquí") });
   }
   return report;
 }

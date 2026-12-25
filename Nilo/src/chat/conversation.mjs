@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists } from "#core/paths";
 import { machinePaths } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * Las conversaciones del propietario con Nilo (CH1, 1.7.5): lo que se habla desde
@@ -37,7 +38,7 @@ export const chatPaths = (env = process.env) => {
 };
 
 export function conversationDirectory(id, env = process.env) {
-  if (!CONVERSATION_ID.test(String(id))) throw new Error(`CHAT-CONVERSATION-UNKNOWN: ${JSON.stringify(id ?? null)} no es una conversación (chat-…)`);
+  if (!CONVERSATION_ID.test(String(id))) throw new Error(t`CHAT-CONVERSATION-UNKNOWN: ${JSON.stringify(id ?? null)} no es una conversación (chat-…)`);
   return join(chatPaths(env).conversations, id);
 }
 
@@ -45,7 +46,7 @@ const conversationPath = (id, env) => join(conversationDirectory(id, env), "conv
 
 export async function readConversation(id, env = process.env) {
   const path = conversationPath(id, env);
-  if (!(await exists(path))) throw new Error(`CHAT-CONVERSATION-UNKNOWN: no hay conversación ${id} en esta máquina`);
+  if (!(await exists(path))) throw new Error(t`CHAT-CONVERSATION-UNKNOWN: no hay conversación ${id} en esta máquina`);
   return readJson(path);
 }
 

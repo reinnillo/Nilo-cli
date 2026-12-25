@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { sha256, readJson, writeJsonAtomic } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 import { recordStages } from "#runtime/timing-ledger";
 
 /** Adaptadores de eventos nativos, sin buscar nombres de comandos en texto libre.
@@ -55,7 +56,7 @@ export function transcriptStages(lines, { provider, scope, state = {} }) {
         seen.add(key);
         if (cursor && !pending.size) {
           stages.push({ id: `${scope}:${key}`, kind: "model", source: `${provider}-transcript`,
-            started_at: cursor, ended_at: at, detail: "intervalo entre eventos del transcript; incluye latencia del proveedor" });
+            started_at: cursor, ended_at: at, detail: t("intervalo entre eventos del transcript; incluye latencia del proveedor") });
         }
         cursor = null;
       } else if (event.type === "call" && event.id) {

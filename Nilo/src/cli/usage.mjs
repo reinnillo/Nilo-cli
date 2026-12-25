@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { VERSION } from "#core/version";
 
 /**
@@ -878,6 +879,10 @@ Uso:
     Comprueba que la copia que dejo un upgrade esta entera.
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
     Vuelve al estado de esa copia. Sin --apply enseña que cambiaria.
+  nilo language [es|en]
+    En que idioma te habla Nilo en este equipo: español o ingles. Sin nada, el que usa y de donde sale; con uno, lo
+    cambia. Sin elegirlo es el del sistema, y un equipo que ya usaba Nilo antes de 1.8.0 sigue en español. A los agentes
+    se les habla siempre igual. NILO_LANG lo cambia para una sola orden.
   nilo improve [--yes|--decline|--later] [--send]
     Ayudar a mejorar Nilo, si tu quieres: enseña el envio exacto (que errores da, en que version y sistema; nunca un
     mensaje, una ruta ni nada de tu proyecto) y el ultimo que salio. --yes lo acepta, y solo puede el propietario;
@@ -1079,6 +1084,13 @@ Reglas de instalacion:
   - Git no es obligatorio para bootstrap;
   - el modo inicial es observe, sin gates sobre deuda preexistente.
 `;
+
+/**
+ * La ayuda en trozos, cada uno con su traducción: cada comando es uno, con su línea de uso, que en otro idioma sólo cambia
+ * los nombres de lo que se rellena (EN1, 1.8.0). Quien lee las opciones de un comando usa siempre `help`.
+ */
+export const helpBlocks = () => help.split(/(\n\n|\n(?= {2}nilo [a-z]))/);
+export const helpText = () => helpBlocks().map((block) => (/[a-z]/i.test(block) && !block.startsWith("Nilo ") ? t(block) : block)).join("");
 
 // Lo que puede aparecer en una línea de sintaxis: un flag, un marcador
 // (`PATH`, `CONTADOR=N`, `a|b`, `postgres:5432`) o el valor de un flag.

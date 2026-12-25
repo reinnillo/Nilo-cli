@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const invoke = (name, ...args) => ipcRenderer.invoke(name, ...args);
 contextBridge.exposeInMainWorld("nilo", Object.freeze({
+  texts: () => invoke("texts"),
   requirements: () => invoke("requirements"),
   installCli: () => invoke("install-cli"),
   installAgent: (provider) => invoke("install-agent", provider),

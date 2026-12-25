@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { redactSecrets } from "#execution/code-run";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
@@ -31,7 +32,7 @@ function redactValues(value) {
 const shareable = (view) => ({ ...view, usage: { ...view.usage, accounts: view.usage.accounts.filter((account) => account.executions).map((account) => ({ ...account, limits: null, limits_problem: undefined })) } });
 
 export async function exportView({ project = ".", out, now = new Date() } = {}) {
-  if (typeof out !== "string" || !out.trim()) throw new Error("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida");
+  if (typeof out !== "string" || !out.trim()) throw new Error(t("VIEW-EXPORT-OUT-REQUIRED: --export necesita el fichero de salida"));
   const root = await resolveProject(project);
   const [view, activity, files, bundle] = await Promise.all([projectView(root, { now }), projectActivity(root, { limit: ACTIVITY_LIMIT }),
     niloFiles(root), uiBundle()]);

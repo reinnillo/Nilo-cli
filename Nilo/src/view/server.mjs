@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { SECURITY_HEADERS } from "#core/http";
 import { resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { actionHandler, isAction } from "#view/actions";
 import { pairedPort } from "#autonomy/browsers";
 import { projectActivity } from "#view/activity";
@@ -107,7 +108,7 @@ async function listen(server, host, port) {
  * toma uno libre; con `port`, ése o falla. `watching` ajusta el observador (`startLive`).
  */
 export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild, watching = {}, env = process.env, system = {} } = {}) {
-  if (!LOOPBACK_HOSTS.has(host)) throw new Error(`VIEW-LOOPBACK-REQUIRED: la vista sólo escucha en 127.0.0.1 o ::1, no en ${host}`);
+  if (!LOOPBACK_HOSTS.has(host)) throw new Error(t`VIEW-LOOPBACK-REQUIRED: la vista sólo escucha en 127.0.0.1 o ::1, no en ${host}`);
   const root = await resolveProject(project);
   // Primero se escucha y después se construye el modelo (IW3, 1.8.0): en un proyecto grande, la página abre y dice que carga.
   let channel = null;

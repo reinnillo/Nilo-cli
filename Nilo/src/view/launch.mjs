@@ -1,6 +1,8 @@
+import { READER_MARK } from "#core/language";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { detachedEnvironment } from "#core/process-table";
+import { t } from "#core/texts";
 import { clearView, openView, processAlive, registerView } from "#runtime/view-registry";
 import { startViewServer } from "#view/server";
 
@@ -29,7 +31,7 @@ const BIN = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
 export function remoteHelp(url, env = process.env) {
   if (!env.SSH_CONNECTION && !env.SSH_TTY) return {};
   const { port } = new URL(url);
-  return { remote: `Estás conectado por SSH y esta dirección es del servidor. En tu equipo, en otra terminal: ssh -N -L ${port}:127.0.0.1:${port} USUARIO@SERVIDOR (lo mismo que escribes para conectarte), y abre http://127.0.0.1:${port}/. En VS Code o Cursor conectados por SSH, basta con reenviar el puerto ${port} en la pestaña «Puertos».` };
+  return { remote: t`Estás conectado por SSH y esta dirección es del servidor. En tu equipo, en otra terminal: ssh -N -L ${port}:127.0.0.1:${port} USUARIO@SERVIDOR (lo mismo que escribes para conectarte), y abre http://127.0.0.1:${port}/. En VS Code o Cursor conectados por SSH, basta con reenviar el puerto ${port} en la pestaña «Puertos».` };
 }
 
 /** Sirve la vista en este proceso. `report` recibe una vez lo que se imprime; vuelve cuando la vista se cierra. */
@@ -39,7 +41,7 @@ export async function foregroundView(root, { port = null, open, report }) {
   const view = await startViewServer({ project: root, port });
   await registerView(root, { url: view.url });
   const slow = view.live.watching();
-  report({ url: view.url, reused: false, pid: process.pid, stop: "Ctrl+C o nilo view --stop la cierran", ...(slow ? { notice: slow.message } : {}), ...remoteHelp(view.url), browser: await open(view.url) });
+  report({ url: view.url, reused: false, pid: process.pid, stop: t("Ctrl+C o nilo view --stop la cierran"), ...(slow ? { notice: slow.message } : {}), ...remoteHelp(view.url), browser: await open(view.url) });
   await new Promise((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   await view.close();
   await clearView(root);
@@ -58,7 +60,7 @@ function firstReport(child) {
     });
     child.stderr.on("data", (chunk) => { err += chunk; });
     child.once("error", reject);
-    child.once("exit", (code) => reject(new Error(`VIEW-LAUNCH-FAILED: la vista terminó (${code}) antes de escuchar${err.trim() ? `: ${err.trim()}` : ""}`)));
+    child.once("exit", (code) => reject(new Error(t`VIEW-LAUNCH-FAILED: la vista terminó (${code}) antes de escuchar${err.trim() ? `: ${err.trim()}` : ""}`)));
   });
 }
 
@@ -71,13 +73,13 @@ export async function launchView(root, { port = null, open, bin = BIN } = {}) {
   const existing = await openView(root);
   if (existing) return { url: existing.url, reused: true, pid: existing.pid, ...remoteHelp(existing.url), browser: await open(existing.url) };
   const args = [bin, "view", "--foreground", "--no-open", "--project", root, ...(Number.isInteger(port) ? ["--port", String(port)] : [])];
-  const child = spawn(process.execPath, args, { detached: true, env: detachedEnvironment(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(process.execPath, args, { detached: true, env: { ...detachedEnvironment(), [READER_MARK]: "owner" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const started = await firstReport(child);
   child.removeAllListeners("exit");
   child.stdout.destroy();
   child.stderr.destroy();
   child.unref();
-  return { url: started.url, reused: started.reused === true, pid: started.pid ?? child.pid, stop: "nilo view --stop la cierra", ...(started.notice ? { notice: started.notice } : {}), ...remoteHelp(started.url), browser: await open(started.url) };
+  return { url: started.url, reused: started.reused === true, pid: started.pid ?? child.pid, stop: t("nilo view --stop la cierra"), ...(started.notice ? { notice: started.notice } : {}), ...remoteHelp(started.url), browser: await open(started.url) };
 }
 
 const STOP_POLL_MS = 50;
@@ -91,7 +93,7 @@ const STOP_LIMIT_MS = 5_000;
  */
 export async function stopView(root, { limitMs = STOP_LIMIT_MS } = {}) {
   const existing = await openView(root);
-  if (!existing) return { stopped: false, reason: "no hay una vista abierta de este proyecto" };
+  if (!existing) return { stopped: false, reason: t("no hay una vista abierta de este proyecto") };
   try { process.kill(existing.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
   const deadline = Date.now() + limitMs;
   while (processAlive(existing.pid) && Date.now() < deadline) await new Promise((resolve) => { setTimeout(resolve, STOP_POLL_MS); });

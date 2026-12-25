@@ -1,5 +1,6 @@
 import { scmFor } from "#core/scm";
 import { sha256 } from "#core/json";
+import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
 
 /**
@@ -33,7 +34,7 @@ export async function workingTreeEntries(root, scopePaths = null) {
     .filter((path) => !isGeneratedBindingArtifact(path))
     .filter((path) => !scopePaths || scopePaths.some((pattern) => pathMatchesPattern(path, pattern)))
     .sort();
-  if (paths.length > 1000) throw new Error("working tree excede el límite de 1000 archivos sin commitear");
+  if (paths.length > 1000) throw new Error(t("working tree excede el límite de 1000 archivos sin commitear"));
   return paths.map((path) => ({ path, sha256: scm.hashWorkingFile(path) ?? "deleted" }));
 }
 
@@ -66,13 +67,13 @@ export async function bindingMatches(root, recorded) {
 export async function bindingDrift(root, recorded) {
   const current = await scmFor(root).candidate();
   if (current.commit_sha !== recorded?.commit_sha || current.tree_sha !== recorded?.tree_sha) {
-    return `el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
+    return t`el candidato pasó de ${recorded?.commit_sha} a ${current.commit_sha}`;
   }
   const scope = recorded?.working_tree_scope ?? null;
   const before = new Map((recorded?.working_tree_entries ?? []).map((entry) => [entry.path, entry.sha256]));
   const after = new Map((await workingTreeEntries(root, scope)).map((entry) => [entry.path, entry.sha256]));
   const moved = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
-  if (moved.length) return `cambió sin commitear ${moved.join(", ")}`;
-  return scope ? `cambió algo dentro de ${scope.join(", ")}` : "cambió el árbol de trabajo";
+  if (moved.length) return t`cambió sin commitear ${moved.join(", ")}`;
+  return scope ? t`cambió algo dentro de ${scope.join(", ")}` : t("cambió el árbol de trabajo");
 }
 

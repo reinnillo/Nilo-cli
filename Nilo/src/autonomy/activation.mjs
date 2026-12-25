@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { UNATTENDED_ENV, assertAttended, machinePaths, projectInspection, readMachine, sameRoot } from "#autonomy/machine";
 import { readUnattended } from "#autonomy/unattended-store";
+import { t } from "#core/texts";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
 import { unitLocations } from "#work/unit-storage";
@@ -24,7 +25,7 @@ async function registry(env) {
       || !Array.isArray(entry.initiatives) || !entry.initiatives.length
       || entry.initiatives.some((id) => typeof id !== "string" || !id.trim()) || new Set(entry.initiatives).size !== entry.initiatives.length)
     || value.projects.some((entry, index) => value.projects.slice(0, index).some((other) => sameRoot(entry.root, other.root)))) {
-    throw new Error("AUTONOMY-INVALID: registro de autonomía inválido");
+    throw new Error(t("AUTONOMY-INVALID: registro de autonomía inválido"));
   }
   return value;
 }
@@ -33,13 +34,13 @@ export async function projectAutonomy(root, { env = process.env } = {}) {
   const entry = (await registry(env)).projects.find((item) => sameRoot(item.root, root));
   const legacy = await exists(join(machinePaths(env).home, "autonomy-window.json"));
   if (!entry) return { state: "off", active: false, initiatives: [], legacy_schedule: legacy,
-    why: "autonomía apagada: enciéndela con nilo autonomy:on --initiatives ID[,ID…]" };
+    why: t("autonomía apagada: enciéndela con nilo autonomy:on --initiatives ID[,ID…]") };
   const locations = await exists(join(root, ".Nilo")) ? [...(await unitLocations(root)).values()] : [];
   const progress = entry.initiatives.map((id) => ({ initiative: id,
     open_units: locations.filter((item) => item.initiative_id === id && isOpenStatus(item.item.status)).length }));
   return { ...entry, state: entry.active ? "active" : entry.completed_at ? "completed" : "off", legacy_schedule: legacy,
     progress,
-    why: entry.active ? `autonomía activa para ${entry.initiatives.join(", ")}` : entry.completed_at ? "lista terminada: autonomía apagada" : "autonomía apagada" };
+    why: entry.active ? t`autonomía activa para ${entry.initiatives.join(", ")}` : entry.completed_at ? t("lista terminada: autonomía apagada") : t("autonomía apagada") };
 }
 
 /**
@@ -58,59 +59,59 @@ export async function unattendedAuthority(root, { env = process.env, session = n
   if (record?.motive === INSPECT_MOTIVE) {
     const inspection = await projectInspection(root, env);
     return { motive: INSPECT_MOTIVE, active: inspection.enabled, scope: [INSPECTION_INITIATIVE],
-      why: inspection.enabled ? "inspección encendida" : "el propietario apagó la inspección de este proyecto" };
+      why: inspection.enabled ? t("inspección encendida") : t("el propietario apagó la inspección de este proyecto") };
   }
   if (record?.motive === QUOTA_MOTIVE) {
     const enabled = await resumeEnabled(root, env);
-    return { motive: QUOTA_MOTIVE, active: enabled, scope: [record.step.initiative], why: enabled ? "el propietario pidió seguir al volver el cupo" : "el propietario apagó la reanudación en este proyecto" };
+    return { motive: QUOTA_MOTIVE, active: enabled, scope: [record.step.initiative], why: enabled ? t("el propietario pidió seguir al volver el cupo") : t("el propietario apagó la reanudación en este proyecto") };
   }
   const autonomy = await projectAutonomy(root, { env });
   return { motive: "work", active: autonomy.active, scope: autonomy.active ? autonomy.initiatives : [], why: autonomy.why };
 }
 
 export async function activateAutonomy({ project = ".", initiatives, daily, zone, positionals = [], env = process.env, now = new Date(), dryRun = false } = {}) {
-  assertAttended(env, "activar la autonomía");
-  if (daily || zone !== undefined || positionals.length) throw new Error("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:on --initiatives ID[,ID…]");
+  assertAttended(env, t("activar la autonomía"));
+  if (daily || zone !== undefined || positionals.length) throw new Error(t("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:on --initiatives ID[,ID…]"));
   const ids = Array.isArray(initiatives) ? initiatives : typeof initiatives === "string" ? initiatives.split(",") : [];
   if (!ids.length || ids.some((id) => typeof id !== "string" || !id.trim() || id !== id.trim()) || new Set(ids).size !== ids.length) {
-    throw new Error("AUTONOMY-INITIATIVES-INVALID: indica una lista de initiatives distintas con --initiatives ID[,ID…]");
+    throw new Error(t("AUTONOMY-INITIATIVES-INVALID: indica una lista de initiatives distintas con --initiatives ID[,ID…]"));
   }
   const root = await resolveProject(project);
   const machine = await readMachine(env);
   const registered = machine?.projects.find((entry) => sameRoot(entry.root, root));
-  if (!registered) throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina`);
+  if (!registered) throw new Error(t`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina`);
   const locations = [...(await unitLocations(root)).values()];
   for (const id of ids) if (!locations.some((entry) => entry.initiative_id === id && isOpenStatus(entry.item.status))) {
-    throw new Error(`AUTONOMY-INITIATIVE-NOT-OPEN: ${id} no es una initiative viva con trabajo abierto`);
+    throw new Error(t`AUTONOMY-INITIATIVE-NOT-OPEN: ${id} no es una initiative viva con trabajo abierto`);
   }
   // Lo que lanzará el primer despertar (CO3, 1.5.0), antes de encenderlo; con --dry-run, sólo eso.
   const { provider } = parseAccount(registered.account);
   const { autonomyPreview } = await import("#autonomy/preview");
   const preview = await autonomyPreview(root, { initiatives: ids, provider });
   const budget = await declaredBudget(root, provider);
-  const budgetAdvice = budget ? { budget } : { recommendation: `declara un presupuesto de consumo para que el automático deje de lanzar antes de agotar la cuenta: agent_runtime.budget.${provider}.tokens_per_window en .Nilo/config.json (corta al 70 % de una ventana de 5 h)` };
-  if (dryRun) return { status: "dry-run", initiatives: ids, preview, ...budgetAdvice, why: "no se encendió nada: es lo que lanzaría el primer despertar ahora" };
+  const budgetAdvice = budget ? { budget } : { recommendation: t`declara un presupuesto de consumo para que el automático deje de lanzar antes de agotar la cuenta: agent_runtime.budget.${provider}.tokens_per_window en .Nilo/config.json (corta al 70 % de una ventana de 5 h)` };
+  if (dryRun) return { status: "dry-run", initiatives: ids, preview, ...budgetAdvice, why: t("no se encendió nada: es lo que lanzaría el primer despertar ahora") };
   return withLock(machinePaths(env).locks, "autonomy", async () => {
     const data = await registry(env);
     const entry = { root, active: true, initiatives: ids, set_by: "owner", set_at: now.toISOString() };
     data.projects = [...data.projects.filter((item) => !sameRoot(item.root, root)), entry];
     await writeJsonAtomic(machinePaths(env).autonomy, data);
     // Sin presupuesto, el automático sólo frena al agotar la cuenta (CO2, 1.5.0): se recomienda declararlo.
-    return { status: "active", autonomy: entry, preview, why: "La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo.",
+    return { status: "active", autonomy: entry, preview, why: t("La autonomía trabaja la lista en orden hasta terminarla o apagarse; puede gastar el cupo disponible. Cada sesión tiene un límite de tiempo."),
       ...budgetAdvice };
   });
 }
 
 export async function deactivateAutonomy({ project = ".", env = process.env, now = new Date() } = {}) {
-  assertAttended(env, "apagar la autonomía");
+  assertAttended(env, t("apagar la autonomía"));
   const root = await resolveProject(project);
   return withLock(machinePaths(env).locks, "autonomy", async () => {
     const data = await registry(env);
     const entry = data.projects.find((item) => sameRoot(item.root, root));
-    if (!entry?.active) return { status: "off", why: "autonomía apagada" };
+    if (!entry?.active) return { status: "off", why: t("autonomía apagada") };
     entry.active = false; entry.stopped_at = now.toISOString();
     await writeJsonAtomic(machinePaths(env).autonomy, data);
-    return { status: "off", why: "autonomía apagada; la sesión en curso se detiene" };
+    return { status: "off", why: t("autonomía apagada; la sesión en curso se detiene") };
   });
 }
 

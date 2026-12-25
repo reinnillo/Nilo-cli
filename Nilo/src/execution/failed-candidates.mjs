@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
 import { RETENTION_MS } from "#work/runtime-areas";
 
@@ -54,7 +55,7 @@ export async function listFailedCandidates(root) {
 export async function failedContent(root, { path, sha256: digest }) {
   if (digest === null) return null;
   const bytes = await readFile(objectPath(root, digest)).catch(() => null);
-  if (!bytes || sha256(bytes) !== digest) throw new Error(`FAILED-CANDIDATE-CORRUPT: el contenido guardado de ${path} falta o no es el que reprobó`);
+  if (!bytes || sha256(bytes) !== digest) throw new Error(t`FAILED-CANDIDATE-CORRUPT: el contenido guardado de ${path} falta o no es el que reprobó`);
   return bytes;
 }
 

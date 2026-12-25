@@ -1,14 +1,14 @@
 // Arranque de la vista (I1, 18.1.0): cabecera, pestañas, rutas por hash, en vivo, tema y teclado.
 
 const ROUTES = [
-  { id: "ahora", label: "Ahora", icon: "home", view: () => NowView },
-  { id: "trabajo", label: "Trabajo", icon: "layers", view: () => WorkView },
-  { id: "agentes", label: "Agentes", icon: "users", view: () => AgentsView },
-  { id: "observatorio", label: "Observatorio", icon: "chart", view: () => ObservatoryView },
-  { id: "actividad", label: "Actividad", icon: "pulse", view: () => ActivityView },
-  { id: "decisiones", label: "Decisiones", icon: "scale", view: () => DecisionsView },
-  { id: "ficheros", label: "Ficheros", icon: "folder", view: () => FilesView },
-  { id: "ajustes", label: "Ajustes", icon: "gear", view: () => SettingsView },
+  { id: "ahora", label: t("Ahora"), icon: "home", view: () => NowView },
+  { id: "trabajo", label: t("Trabajo"), icon: "layers", view: () => WorkView },
+  { id: "agentes", label: t("Agentes"), icon: "users", view: () => AgentsView },
+  { id: "observatorio", label: t("Observatorio"), icon: "chart", view: () => ObservatoryView },
+  { id: "actividad", label: t("Actividad"), icon: "pulse", view: () => ActivityView },
+  { id: "decisiones", label: t("Decisiones"), icon: "scale", view: () => DecisionsView },
+  { id: "ficheros", label: t("Ficheros"), icon: "folder", view: () => FilesView },
+  { id: "ajustes", label: t("Ajustes"), icon: "gear", view: () => SettingsView },
 ];
 
 const app = document.getElementById("app");
@@ -65,28 +65,28 @@ function shell() {
   const current = route();
   const marks = badges();
   const live = source.live
-    ? { live: "En vivo", connecting: "Conectando…", error: "Sin conexión" }[state.liveState]
-    : `Copia · ${new Date(source.exportedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}`;
+    ? { live: t("En vivo"), connecting: t("Conectando…"), error: t("Sin conexión") }[state.liveState]
+    : t`Copia · ${new Date(source.exportedAt).toLocaleString(pageLocale, { dateStyle: "short", timeStyle: "short" })}`;
   return `<header class="topbar" data-key="topbar" data-keyed><div class="topbar-inner" data-keyed>
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">N</span>
         <span class="brand-name">${esc(view?.project.name ?? "Nilo")}</span>
-        <span class="brand-sub">${view ? `estado de ${timeTag(view.generated_at)}` : ""}</span>
+        <span class="brand-sub">${view ? t`estado de ${timeTag(view.generated_at)}` : ""}</span>
         <span class="brand-tools">
           <span class="live" data-state="${source.live ? state.liveState : "static"}"><span class="live-dot"></span>${esc(live)}</span>
-          ${source.live ? `<button class="icon-button" type="button" data-action="refresh" aria-label="Actualizar ahora" title="Actualizar ahora">${icon("refresh")}</button>` : ""}
-          <button class="icon-button" type="button" data-action="travel" aria-pressed="${state.travelling}" aria-controls="timebar" aria-label="Máquina del tiempo" title="Máquina del tiempo">${icon("clock")}</button>
-          <button class="icon-button" type="button" data-action="theme" aria-label="Cambiar tema claro u oscuro" title="Tema">${icon(darkTheme() ? "sun" : "moon")}</button>
+          ${source.live ? `<button class="icon-button" type="button" data-action="refresh" aria-label="${t("Actualizar ahora")}" title="${t("Actualizar ahora")}">${icon("refresh")}</button>` : ""}
+          <button class="icon-button" type="button" data-action="travel" aria-pressed="${state.travelling}" aria-controls="timebar" aria-label="${t("Máquina del tiempo")}" title="${t("Máquina del tiempo")}">${icon("clock")}</button>
+          <button class="icon-button" type="button" data-action="theme" aria-label="${t("Cambiar tema claro u oscuro")}" title="${t("Tema")}">${icon(darkTheme() ? "sun" : "moon")}</button>
         </span>
       </div>
-      <nav class="tabs" aria-label="Secciones">${ROUTES.map((entry, index) => {
+      <nav class="tabs" aria-label="${t("Secciones")}">${ROUTES.map((entry, index) => {
         const mark = marks[entry.id];
         const here = entry.id === current.id;
         return `<a class="tab" href="#/${entry.id}" ${here ? 'aria-current="page"' : ""} title="${esc(entry.label)} (${index + 1})">${icon(entry.icon)}${esc(entry.label)}${mark ? `<span class="badge tone-${mark.tone}">${mark.value}</span>` : ""}${here ? '<span class="tab-indicator" data-flip-id="tab-indicator" aria-hidden="true"></span>' : ""}</a>`;
       }).join("")}</nav>
-      ${past ? `<div class="past-banner">${icon("clock")}<span>Así estaba el proyecto el <b>${esc(fullDate(state.at))}</b>: las units, las delegaciones y las preguntas, como entonces; el siguiente paso y los totales son los de ahora.</span>
-        <button class="button" type="button" data-action="now">Volver a ahora</button></div>` : ""}
-      ${view && state.error ? `<div class="past-banner" data-notice="error">${icon("alert")}<span>No se pudo leer el estado nuevo, y ves el anterior: ${esc(state.error)}</span></div>` : ""}
+      ${past ? `<div class="past-banner">${icon("clock")}<span>${t("Así estaba el proyecto el")} <b>${esc(fullDate(state.at))}</b>${t(": las units, las delegaciones y las preguntas, como entonces; el siguiente paso y los totales son los de ahora.")}</span>
+        <button class="button" type="button" data-action="now">${t("Volver a ahora")}</button></div>` : ""}
+      ${view && state.error ? `<div class="past-banner" data-notice="error">${icon("alert")}<span>${t`No se pudo leer el estado nuevo, y ves el anterior: ${esc(state.error)}`}</span></div>` : ""}
       ${view && state.polling ? `<div class="past-banner" data-notice="polling">${icon("clock")}<span>${esc(state.polling.message)}</span></div>` : ""}
     </div></header>
     <main id="main" data-key="main" tabindex="-1"></main>`;
@@ -105,7 +105,7 @@ let mountedRoute = null;
 function render({ changed = [] } = {}) {
   if (!state.view) {
     mountedRoute = null;
-    setHtml(app, state.error ? `<main><div class="empty">${icon("alert")} No se pudo leer el estado: ${esc(state.error)}</div></main>` : '<p class="boot">Cargando el estado de Nilo…</p>');
+    setHtml(app, state.error ? `<main><div class="empty">${t`${icon("alert")} No se pudo leer el estado: ${esc(state.error)}`}</div></main>` : t('<p class="boot">Cargando el estado de Nilo…</p>'));
     return;
   }
   const open = new Set($$("details[data-key][open]").map((node) => node.dataset.key));
@@ -162,7 +162,7 @@ function changesBand() {
     band.id = "live-changes";
     band.className = "live-changes";
     band.setAttribute("aria-live", "polite");
-    band.setAttribute("aria-label", "Cambios en vivo");
+    band.setAttribute("aria-label", t("Cambios en vivo"));
     document.body.append(band);
   }
   return band;
@@ -171,8 +171,8 @@ function changesBand() {
 function renderChanges() {
   const band = changesBand();
   band.hidden = !state.changes.length;
-  setHtml(band, state.changes.length ? `<div class="live-changes-head">${icon("pulse")}<b>Último cambio</b> ${timeTag(state.changes[0].at)}
-      <button class="icon-button" type="button" data-action="dismiss-changes" aria-label="Ocultar los cambios" title="Ocultar">${icon("close")}</button></div>
+  setHtml(band, state.changes.length ? `<div class="live-changes-head">${icon("pulse")}<b>${t("Último cambio")}</b> ${timeTag(state.changes[0].at)}
+      <button class="icon-button" type="button" data-action="dismiss-changes" aria-label="${t("Ocultar los cambios")}" title="${t("Ocultar")}">${icon("close")}</button></div>
     <ul>${state.changes.map((change) => `<li><a href="${esc(changeHref(change))}">${esc(changeText(change))}</a></li>`).join("")}</ul>` : "");
 }
 
@@ -191,11 +191,11 @@ function timebar() {
     bar.id = "timebar";
     bar.className = "timebar";
     bar.hidden = true;
-    bar.setAttribute("aria-label", "Máquina del tiempo");
-    bar.innerHTML = `<label class="timebar-label" for="timebar-range">${icon("clock")}Máquina del tiempo</label>
+    bar.setAttribute("aria-label", t("Máquina del tiempo"));
+    bar.innerHTML = `<label class="timebar-label" for="timebar-range">${t`${icon("clock")}Máquina del tiempo`}</label>
       <input id="timebar-range" type="range" min="0" step="1">
       <output class="timebar-at" for="timebar-range"></output>
-      <button class="button" type="button" data-action="now">Ahora</button>`;
+      <button class="button" type="button" data-action="now">${t("Ahora")}</button>`;
     document.body.append(bar);
     $("input", bar).addEventListener("input", (event) => {
       const stops = instants();
@@ -215,7 +215,7 @@ function syncTimebar() {
   const input = $("input", bar);
   input.max = String(stops.length);
   input.value = String(state.at ? Math.max(0, stops.indexOf(state.at)) : stops.length);
-  const text = state.at ? fullDate(state.at) : "ahora";
+  const text = state.at ? fullDate(state.at) : t("ahora");
   input.setAttribute("aria-valuetext", text);
   $("output", bar).textContent = text;
 }

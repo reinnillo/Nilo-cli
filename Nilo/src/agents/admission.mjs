@@ -7,6 +7,7 @@ import { harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { describeTasks, heavyTasks, machineMemory, minFreeMemoryMb } from "#core/machine-load";
 import { noteDeadline } from "#core/operation-inputs";
+import { t } from "#core/texts";
 import { recordStage } from "#runtime/timing-ledger";
 import { readHarnessConfig } from "#install/install";
 import { DEFAULT_CLAIM_TTL_SECONDS } from "#work/claims";
@@ -85,23 +86,23 @@ const countLimit = (value) => Number.isInteger(value) && value >= 0;
 /** Los problemas de `agent_runtime.limits` (vacío si es válido). */
 export function limitsProblems(limits) {
   if (limits === undefined) return [];
-  const shape = `limits es { unattended_batch?, min_free_memory_mb?, <proveedor>: { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} } }`;
+  const shape = t`limits es { unattended_batch?, min_free_memory_mb?, <proveedor>: { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} } }`;
   if (!limits || typeof limits !== "object" || Array.isArray(limits)) return [shape];
   const problems = [];
   for (const [provider, entry] of Object.entries(limits)) {
     if (provider === "unattended_batch") {
-      if (!countLimit(entry)) problems.push("limits.unattended_batch es un entero mayor o igual que 0 (0 desactiva el tope)");
+      if (!countLimit(entry)) problems.push(t("limits.unattended_batch es un entero mayor o igual que 0 (0 desactiva el tope)"));
       continue;
     }
     if (provider === "min_free_memory_mb") {
-      if (!countLimit(entry)) problems.push("limits.min_free_memory_mb es un entero mayor o igual que 0, en MB (0 desactiva el mínimo)");
+      if (!countLimit(entry)) problems.push(t("limits.min_free_memory_mb es un entero mayor o igual que 0, en MB (0 desactiva el mínimo)"));
       continue;
     }
-    if (!PROVIDER_IDS.includes(provider) && provider !== "gemini") { problems.push(`limits.${provider}: no es un proveedor`); continue; }
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(`limits.${provider} es { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} }`); continue; }
+    if (!PROVIDER_IDS.includes(provider) && provider !== "gemini") { problems.push(t`limits.${provider}: no es un proveedor`); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { problems.push(t`limits.${provider} es { ${PROVIDER_LIMIT_KEYS.map((key) => `${key}?`).join(", ")} }`); continue; }
     for (const [key, value] of Object.entries(entry)) {
-      if (!Object.hasOwn(DEFAULT_LIMITS, key)) problems.push(`limits.${provider}.${key}: sólo ${PROVIDER_LIMIT_KEYS.join(", ")}`);
-      else if (!countLimit(value)) problems.push(`limits.${provider}.${key} es un entero mayor o igual que 0 (0 desactiva el límite)`);
+      if (!Object.hasOwn(DEFAULT_LIMITS, key)) problems.push(t`limits.${provider}.${key}: sólo ${PROVIDER_LIMIT_KEYS.join(", ")}`);
+      else if (!countLimit(value)) problems.push(t`limits.${provider}.${key} es un entero mayor o igual que 0 (0 desactiva el límite)`);
     }
   }
   return problems;
@@ -111,10 +112,10 @@ export function limitsProblems(limits) {
 async function projectLimits(root) {
   const config = await readHarnessConfig(root).catch(() => null);
   const limits = config?.agent_runtime?.limits;
-  const problems = config ? limitsProblems(limits) : ["no se pudo leer .Nilo/config.json"];
+  const problems = config ? limitsProblems(limits) : [t("no se pudo leer .Nilo/config.json")];
   const of = (provider, key) => (!problems.length && Number.isInteger(limits?.[provider]?.[key]) ? limits[provider][key] : DEFAULT_LIMITS[key]);
   const unattendedBatch = !problems.length && countLimit(limits?.unattended_batch) ? limits.unattended_batch : DEFAULT_UNATTENDED_BATCH;
-  return { of, unattendedBatch, minFreeMemory: minFreeMemoryMb(problems.length ? undefined : limits?.min_free_memory_mb), ...(problems.length ? { fallback: `límites seguros por defecto: ${problems.join("; ")}` } : {}) };
+  return { of, unattendedBatch, minFreeMemory: minFreeMemoryMb(problems.length ? undefined : limits?.min_free_memory_mb), ...(problems.length ? { fallback: t`límites seguros por defecto: ${problems.join("; ")}` } : {}) };
 }
 
 /** El mínimo de memoria que un proyecto deja libre, en MB; 0 si lo desactivó. */
@@ -155,7 +156,7 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
   const withRun = new Set(running.map((run) => run.role_run?.delegation_id).filter(Boolean));
   const preparedRoleRuns = (await listDelegations(root, { includeArchived: false })).filter((delegation) => delegation.executor?.surface === "external-cli" && preparationLive(delegation, at)
     && !withRun.has(delegation.delegation_id))
-    .map((delegation) => ({ run_id: `(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, account: delegation.executor.account ?? null, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
+    .map((delegation) => ({ run_id: t`(preparada ${delegation.delegation_id})`, provider: delegation.executor.provider, account: delegation.executor.account ?? null, role_run: { role: delegation.to_role }, work_item_id: delegation.work_item_id }));
   const runs = [...running, ...preparedRoleRuns];
   const pauses = await activePauses(root, { now: at });
   const bucketsOf = (map, key) => Object.fromEntries([...map.entries()].map(([provider, live]) => {
@@ -192,8 +193,8 @@ export async function admissionCapacity(root, at = Date.now(), { parallelism = a
 /** Los subagentes pesados vivos de un proveedor, como se nombran en un rechazo o en la espera de `next`. */
 export function describeLive(verdict) {
   return (verdict.live ?? []).map((entry) => entry.agent_id
-    ? `${entry.agent_id} (${entry.role} de ${entry.target}${entry.status === "PREPARED" ? ", preparada" : ""}${entry.unknown_model ? ", modelo sin clase: cuenta como pesado" : ""})`
-    : `${entry.run_id}${entry.role ? ` (${entry.role} de ${entry.unit})` : entry.unit ? ` (de ${entry.unit})` : ""}`).join(", ");
+    ? t`${entry.agent_id} (${entry.role} de ${entry.target}${entry.status === "PREPARED" ? t(", preparada") : ""}${entry.unknown_model ? t(", modelo sin clase: cuenta como pesado") : ""})`
+    : `${entry.run_id}${entry.role ? t` (${entry.role} de ${entry.unit})` : entry.unit ? t` (de ${entry.unit})` : ""}`).join(", ");
 }
 
 /** Por qué la máquina no tiene memoria para otro agente (RC2, 1.8.0), o `null`. Sin nada de Nilo en marcha, siempre cabe uno. */
@@ -204,9 +205,9 @@ function memoryShort({ machine, subagents = {}, local }, reserved) {
   // Un run de este proyecto ya está entre los turnos de la máquina: se cuenta por donde más haya.
   const others = Math.max(machine.running.length, local?.live ?? 0);
   if (!agents && !proposed && !others) return null;
-  const live = [...(agents ? [`${agents} subagentes de este proyecto`] : []), ...(proposed ? [`${proposed} que ya se proponen`] : []),
-    ...(machine.running.length ? [describeTasks(machine.running)] : others ? [`${others} runs externos`] : [])];
-  return `a la máquina le quedan ${machine.free_mb} MB de memoria y Nilo deja libres ${machine.minimum} (agent_runtime.limits.min_free_memory_mb). En marcha: ${live.join("; ")}`;
+  const live = [...(agents ? [t`${agents} subagentes de este proyecto`] : []), ...(proposed ? [t`${proposed} que ya se proponen`] : []),
+    ...(machine.running.length ? [describeTasks(machine.running)] : others ? [t`${others} runs externos`] : [])];
+  return t`a la máquina le quedan ${machine.free_mb} MB de memoria y Nilo deja libres ${machine.minimum} (agent_runtime.limits.min_free_memory_mb). En marcha: ${live.join("; ")}`;
 }
 
 /**
@@ -232,13 +233,13 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
     const live = account ? bucket.live.filter((entry) => entry.account === account) : bucket.live;
     const base = { kind, heavy: false, provider, account, limit: bucket.limit, live, ...fallback };
     const pause = waiting ?? bucket.pauses.find((entry) => !account || entry.account === account) ?? null;
-    if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: `${provider} (${pause.account ?? account}) está en pausa por ${pause.reason}${pause.until ? ` hasta ${pause.until}` : ""}` };
+    if (pause) return { ...base, admitted: false, free: 0, pause, until: pause.until ?? null, why: t`${provider} (${pause.account ?? account}) está en pausa por ${pause.reason}${pause.until ? t` hasta ${pause.until}` : ""}` };
     const reservedRuns = typeof reserved === "number" ? reserved : reserved.external ?? 0;
     const ownReserved = typeof reserved === "number" || !reserved.accounts ? reservedRuns : reserved.accounts[`${provider}:${account}`] ?? 0;
     const free = bucket.limit === 0 ? Infinity : Math.max(0, bucket.limit - live.length - ownReserved);
-    if (free <= 0) return { ...base, admitted: false, free, why: `hay ${live.length} runs de ${provider} vivos y el límite es ${bucket.limit}${account ? ` por cuenta, en ${account}` : ""} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
+    if (free <= 0) return { ...base, admitted: false, free, why: t`hay ${live.length} runs de ${provider} vivos y el límite es ${bucket.limit}${account ? t` por cuenta, en ${account}` : ""} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
     if (capacity.local.live + reservedRuns >= capacity.local.limit) {
-      return { ...base, cap: "machine", limit: capacity.local.limit, admitted: false, free: 0, why: `la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
+      return { ...base, cap: "machine", limit: capacity.local.limit, admitted: false, free: 0, why: t`la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
     }
     return { ...base, admitted: true, free, why: null };
   }
@@ -255,14 +256,14 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
   const freeAll = Math.max(0, all.free - reservedAll);
   if (freeAll <= 0) {
     return { ...base, cap: "subagents", limit: all.limit, live: all.live, admitted: false, free: 0,
-      why: `hay ${all.live.length} subagentes de ${provider} vivos y el límite es ${all.limit} (agent_runtime.limits.${provider}.subagents)${all.live.length ? `: ${describeLive({ live: all.live })}` : ""}` };
+      why: t`hay ${all.live.length} subagentes de ${provider} vivos y el límite es ${all.limit} (agent_runtime.limits.${provider}.subagents)${all.live.length ? `: ${describeLive({ live: all.live })}` : ""}` };
   }
   if (!counts) return { ...base, admitted: true, free: Math.min(freeAll, bucket.free), why: null };
   if (agentId && bucket.live.some((entry) => entry.agent_id === agentId)) return { ...base, admitted: true, free: bucket.free, why: null };
   const free = Math.max(0, bucket.free - reservedHeavy);
-  const unknown = modelClass(provider, model) === "unknown" ? `; el modelo ${model ?? "heredado"} no tiene clase y cuenta como pesado` : "";
+  const unknown = modelClass(provider, model) === "unknown" ? t`; el modelo ${model ?? t("heredado")} no tiene clase y cuenta como pesado` : "";
   return { ...base, ...(free > 0 ? {} : { cap: "heavy" }), admitted: free > 0, free,
-    why: free > 0 ? null : `hay ${bucket.live.length} subagentes pesados de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.heavy): ${describeLive(base)}${unknown}` };
+    why: free > 0 ? null : t`hay ${bucket.live.length} subagentes pesados de ${provider} vivos y el límite es ${bucket.limit} (agent_runtime.limits.${provider}.heavy): ${describeLive(base)}${unknown}` };
 }
 
 /** Intento real de admisión. Las decisiones de next siguen usando admission (sólo lectura). */

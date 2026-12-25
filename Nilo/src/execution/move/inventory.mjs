@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitPaths } from "#core/git";
 import { scmFor } from "#core/scm";
 import { secretFiles } from "#chat/secrets";
+import { t } from "#core/texts";
 
 /**
  * De qué está hecho un proyecto en marcha (MU1, 1.8.0): el compose que lo levantó, sus
@@ -55,11 +56,11 @@ const loose = async (root, path) => (await gitPaths(root, ["ls-files", "--others
  */
 export async function projectInventory(root, { docker, inspect, name: wanted = null, leave = [] }) {
   const running = await runningComposes(docker, root);
-  if (!running.size) throw new Error("MOVE-NOTHING-RUNNING: Docker no tiene nada de este proyecto levantado con compose. Para guardarlo tiene que estar funcionando en este equipo");
-  if (!wanted && running.size > 1) throw new Error(`MOVE-CHOOSE: este proyecto levanta varios (${[...running.keys()].join(", ")}): elige uno con --name`);
+  if (!running.size) throw new Error(t("MOVE-NOTHING-RUNNING: Docker no tiene nada de este proyecto levantado con compose. Para guardarlo tiene que estar funcionando en este equipo"));
+  if (!wanted && running.size > 1) throw new Error(t`MOVE-CHOOSE: este proyecto levanta varios (${[...running.keys()].join(", ")}): elige uno con --name`);
   const name = wanted ?? [...running.keys()][0];
   const boxes = running.get(name);
-  if (!boxes) throw new Error(`MOVE-NOTHING-RUNNING: ${name} no es de este proyecto; están ${[...running.keys()].join(", ")}`);
+  if (!boxes) throw new Error(t`MOVE-NOTHING-RUNNING: ${name} no es de este proyecto; están ${[...running.keys()].join(", ")}`);
 
   const [first] = boxes;
   const directory = label(first, "project.working_dir");
@@ -70,7 +71,7 @@ export async function projectInventory(root, { docker, inspect, name: wanted = n
   const refuse = (what, fix) => refused.push(fix ? `${what}: ${fix}` : what);
   const leaving = (what) => { const yes = leave.some((entry) => entry === what); if (yes) left.push(what); return yes; };
   const here = within(root, directory) ?? ".";
-  for (const file of [...files, ...environments]) if (within(root, file) === null) refuse(`${file} está fuera del proyecto`, "muévelo dentro y vuelve a levantarlo");
+  for (const file of [...files, ...environments]) if (within(root, file) === null) refuse(t`${file} está fuera del proyecto`, t("muévelo dentro y vuelve a levantarlo"));
   if (refused.length) return { name, refused };
 
   const from = (file) => slashes(relative(directory, file));
@@ -83,12 +84,12 @@ export async function projectInventory(root, { docker, inspect, name: wanted = n
   const images = new Set();
   for (const [service, { image: named }] of services) {
     const image = named ?? `${name}-${service}`;
-    if (image.includes("@sha256:")) { refuse(`el programa de ${service} está fijado por su huella (${image.split("@")[0]})`, "dale una etiqueta (nombre:versión)"); continue; }
+    if (image.includes("@sha256:")) { refuse(t`el programa de ${service} está fijado por su huella (${image.split("@")[0]})`, t("dale una etiqueta (nombre:versión)")); continue; }
     const id = (await docker(["image", "inspect", "-f", "{{.Id}}", image])).stdout.trim();
-    if (!id) { refuse(`el programa de ${service} (${image}) no está en este equipo`, "levántalo una vez"); continue; }
+    if (!id) { refuse(t`el programa de ${service} (${image}) no está en este equipo`, t("levántalo una vez")); continue; }
     images.add(image);
     const old = boxes.find((box) => label(box, "service") === service && box.Image !== id);
-    if (old) refuse(`${service} no usa la última versión que hay de su programa`, "publica antes, para guardar lo que de verdad funciona");
+    if (old) refuse(t`${service} no usa la última versión que hay de su programa`, t("publica antes, para guardar lo que de verdad funciona"));
   }
 
   // Cada sitio con datos una vez, con los servicios que lo usan.
@@ -96,19 +97,19 @@ export async function projectInventory(root, { docker, inspect, name: wanted = n
   for (const [service, { volumes = [] }] of services) {
     for (const { type, source, target } of volumes) {
       if (type === "tmpfs" || (type === "bind" && OF_THE_MACHINE.has(source))) continue;
-      if (type !== "volume" && type !== "bind") { refuse(`${service} guarda algo de un tipo que no conozco (${type})`); continue; }
-      if (type === "volume" && !source) { refuse(`${service} guarda datos sin nombre en ${target}`, "ponle nombre a ese volumen en el compose, o sus datos se pierden"); continue; }
+      if (type !== "volume" && type !== "bind") { refuse(t`${service} guarda algo de un tipo que no conozco (${type})`); continue; }
+      if (type === "volume" && !source) { refuse(t`${service} guarda datos sin nombre en ${target}`, t("ponle nombre a ese volumen en el compose, o sus datos se pierden")); continue; }
       const declared = type === "volume" ? config.volumes?.[source] : null;
       const place = type === "volume" ? declared?.name ?? `${name}_${source}` : within(root, source);
-      if (place === null) { if (!leaving(source)) refuse(`${service} usa ${source}, que está fuera del proyecto`, `si puede faltar en el otro equipo, añade --leave ${source}`); continue; }
-      if (declared?.driver_opts || (declared?.driver && declared.driver !== "local")) { if (!leaving(source)) refuse(`el volumen ${source} guarda sus datos en otro sitio (${declared.driver ?? "local"})`, `si puede faltar, añade --leave ${source}`); continue; }
+      if (place === null) { if (!leaving(source)) refuse(t`${service} usa ${source}, que está fuera del proyecto`, t`si puede faltar en el otro equipo, añade --leave ${source}`); continue; }
+      if (declared?.driver_opts || (declared?.driver && declared.driver !== "local")) { if (!leaving(source)) refuse(t`el volumen ${source} guarda sus datos en otro sitio (${declared.driver ?? "local"})`, t`si puede faltar, añade --leave ${source}`); continue; }
       const key = `${type}:${place}`;
       const entry = places.get(key) ?? { type, place, key: source, mount: type === "volume" ? place : resolve(root, place), services: new Set() };
       entry.services.add(service);
       places.set(key, entry);
     }
   }
-  for (const [kind, entries] of [["secreto", config.secrets], ["ajuste", config.configs]]) for (const [key, value] of Object.entries(entries ?? {})) if (value.file && within(root, value.file) === null) refuse(`el ${kind} ${key} se lee de ${value.file}, fuera del proyecto`, "muévelo dentro");
+  for (const [kind, entries] of [[t("secreto"), config.secrets], [t("ajuste"), config.configs]]) for (const [key, value] of Object.entries(entries ?? {})) if (value.file && within(root, value.file) === null) refuse(t`el ${kind} ${key} se lee de ${value.file}, fuera del proyecto`, t("muévelo dentro"));
 
   const stores = [];
   const [tracked, secrets] = [new Set(await kept(root, ".")), (await secretFiles(root)).map((path) => within(root, path))];
@@ -121,13 +122,13 @@ export async function projectInventory(root, { docker, inspect, name: wanted = n
     if (!isDirectory) { tracked.add(place); continue; }
     if (postgres) {
       const service = active.find((id) => box(id).Config.Env.some((value) => value.startsWith("PG_MAJOR=") || value.startsWith("POSTGRES_"))) ?? active[0];
-      if (!service) { refuse(`la base de datos de ${[...users].join(", ")} está parada`, "enciéndela: se copia preguntándole a ella"); continue; }
+      if (!service) { refuse(t`la base de datos de ${[...users].join(", ")} está parada`, t("enciéndela: se copia preguntándole a ella")); continue; }
       const user = box(service).Config.Env.find((value) => value.startsWith("POSTGRES_USER="))?.slice("POSTGRES_USER=".length) || "postgres";
       stores.push({ kind: "postgres", type, place, key, mount, service, container: box(service).Id, user });
       continue;
     }
     const other = base ?? [...users].map((id) => config.services[id].image).find((image) => OTHER_BASES.test(image ?? ""));
-    if (other && active.length) { refuse(`${place} es de una base que no sé copiar en marcha (${other})`, `párala un momento (docker compose -p ${name} stop ${active.join(" ")}) y repite; después vuelve a encenderla`); continue; }
+    if (other && active.length) { refuse(t`${place} es de una base que no sé copiar en marcha (${other})`, t`párala un momento (docker compose -p ${name} stop ${active.join(" ")}) y repite; después vuelve a encenderla`); continue; }
     if (type === "bind" && !extra.length) continue;
     stores.push({ kind: "files", type, place, key, mount });
   }
@@ -153,13 +154,13 @@ async function staysBehind(root, { config, networks, left, running }) {
     return host && !names.has(host) ? [host.toLowerCase()] : [];
   }));
   return [
-    "El dominio: hay que apuntarlo al equipo nuevo, y allí sacar su certificado y poner el servidor web que lo atiende.",
-    ...(ports.length ? [`Los puertos que abre (${ports.join(", ")}) tienen que estar libres allí.`] : []),
-    ...(networks.length ? [`La red ${networks.join(", ")} la comparte con otros programas de este equipo, que no van: allí se crea vacía.`] : []),
-    ...(outside.size ? [`Usa servicios de otros (${[...outside].slice(0, 15).join(", ")}): siguen donde están, y alguno puede pedir que apuntes la dirección nueva.`] : []),
-    ...(running.length ? [`Este proyecto también levanta ${running.join(", ")}: cada uno va en su paquete.`] : []),
-    ...left.map((what) => `Lo que dejaste atrás: ${what}.`),
-    "Las tareas programadas y las cuentas de este equipo, y las sesiones de Claude, Codex y Nilo.",
-    ...(scmFor(root).provider === "git" ? ["El historial de git: allí van los ficheros, no sus versiones."] : []),
+    t("El dominio: hay que apuntarlo al equipo nuevo, y allí sacar su certificado y poner el servidor web que lo atiende."),
+    ...(ports.length ? [t`Los puertos que abre (${ports.join(", ")}) tienen que estar libres allí.`] : []),
+    ...(networks.length ? [t`La red ${networks.join(", ")} la comparte con otros programas de este equipo, que no van: allí se crea vacía.`] : []),
+    ...(outside.size ? [t`Usa servicios de otros (${[...outside].slice(0, 15).join(", ")}): siguen donde están, y alguno puede pedir que apuntes la dirección nueva.`] : []),
+    ...(running.length ? [t`Este proyecto también levanta ${running.join(", ")}: cada uno va en su paquete.`] : []),
+    ...left.map((what) => t`Lo que dejaste atrás: ${what}.`),
+    t("Las tareas programadas y las cuentas de este equipo, y las sesiones de Claude, Codex y Nilo."),
+    ...(scmFor(root).provider === "git" ? [t("El historial de git: allí van los ficheros, no sus versiones.")] : []),
   ];
 }

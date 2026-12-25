@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { canonicalJson, sha256, writeTextAtomic } from "#core/json";
 import { exists, resolveProject } from "#core/paths";
 import { readFile } from "node:fs/promises";
+import { p, t, toOwner } from "#core/texts";
 import { unitLocation } from "#work/unit-storage";
 import { readHumanGate } from "#work/human-gate";
 import { EXPLORATION_GROUPS, FINDING_SEVERITIES, listExplorationFindings, ofMachine } from "#knowledge/findings-ledger";
@@ -28,7 +29,7 @@ const PROBLEM_CLASSES = new Set(["caida-o-exposicion", "duplicado"]);
 const isProblem = (finding) => PROBLEM_CLASSES.has(finding.class) || (finding.category === "seguridad" && !["falsa-alarma", "no-verificado"].includes(finding.class));
 const bySeverity = (left, right) => FINDING_SEVERITIES.indexOf(left.severity) - FINDING_SEVERITIES.indexOf(right.severity)
   || left.id.localeCompare(right.id);
-const SEVERITY = Object.freeze({ critica: "crítica", alta: "alta", media: "media", baja: "baja" });
+const SEVERITY = toOwner(() => Object.freeze({ critica: t("crítica"), alta: t("alta"), media: t("media"), baja: t("baja") }));
 const keyOf = (finding) => `${finding.category ?? finding.dimension}|${finding.subject.trim().toLowerCase()}`;
 
 /** El estado de un hallazgo para el propietario: de su pregunta, su respuesta y su unit de limpieza. */
@@ -44,18 +45,18 @@ async function stateOf(root, finding, gate) {
   return finding.decision ?? "open";
 }
 
-const STATE_TEXT = Object.freeze({ awaiting: "Espera tu decisión.", cleaning: "Autorizado: la limpieza está en curso.", cleaned: "Limpiado.",
-  denied: "No lo autorizaste: se queda como está.", approved: "Aprobada: entra como pedido al trabajo.", later: "Para más adelante.",
-  dropped: "Descartada.", authorized: "Autorizado.", open: "" });
+const STATE_TEXT = toOwner(() => Object.freeze({ awaiting: t("Espera tu decisión."), cleaning: t("Autorizado: la limpieza está en curso."), cleaned: t("Limpiado."),
+  denied: t("No lo autorizaste: se queda como está."), approved: t("Aprobada: entra como pedido al trabajo."), later: t("Para más adelante."),
+  dropped: t("Descartada."), authorized: t("Autorizado."), open: "" }));
 
 function line(finding, state) {
-  const consequence = finding.consequence && ["awaiting", "denied"].includes(state) ? ` Si se hace: ${finding.consequence.replace(/[.\s]+$/, "")}.` : "";
-  const request = finding.request ? ` Pedido: ${finding.request}.` : "";
+  const consequence = finding.consequence && ["awaiting", "denied"].includes(state) ? t` Si se hace: ${finding.consequence.replace(/[.\s]+$/, "")}.` : "";
+  const request = finding.request ? t` Pedido: ${finding.request}.` : "";
   return `- **${finding.title.replace(/[.\s]+$/, "")}**${finding.severity ? ` (${SEVERITY[finding.severity]})` : ""}. ${finding.proof.replace(/[.\s]+$/, "")}.${consequence} ${STATE_TEXT[state] ?? ""}${request}`
     .replace(/\s+$/, "");
 }
 
-const lacking = (finding) => (finding.missing ? ` Faltó: ${finding.missing.replace(/[.\s]+$/, "")}.` : "");
+const lacking = (finding) => (finding.missing ? t` Faltó: ${finding.missing.replace(/[.\s]+$/, "")}.` : "");
 
 function section(title, entries, empty) {
   return [`## ${title}`, "", ...(entries.length ? entries : [empty]), ""];
@@ -70,7 +71,7 @@ async function reportModel(root, run) {
   return { findings, previous };
 }
 
-export function renderReport(run, { findings, previous }, generatedAt = new Date().toISOString()) {
+export const renderReport = (run, { findings, previous }, generatedAt = new Date().toISOString()) => toOwner(() => {
   const placed = new Set();
   const take = (predicate) => findings.filter((entry) => !placed.has(entry.finding.id) && predicate(entry))
     .sort((left, right) => bySeverity(left.finding, right.finding)).map((entry) => { placed.add(entry.finding.id); return line(entry.finding, entry.state); });
@@ -83,28 +84,28 @@ export function renderReport(run, { findings, previous }, generatedAt = new Date
   const unverified = findings.filter((entry) => !placed.has(entry.finding.id) && entry.finding.class === "no-verificado").sort((left, right) => bySeverity(left.finding, right.finding))
     .map((entry) => { placed.add(entry.finding.id); return `${line(entry.finding, entry.state)}${lacking(entry.finding)}`; });
   const rest = take(() => true);
-  const skipped = (run.skipped ?? []).map(({ group, why }) => `- **${EXPLORATION_GROUPS[group].title}**: no se miró, ${why}.`);
-  const lines = ["# Exploración del proyecto", "",
-    `Lo genera Nilo de los hallazgos de la exploración ${run.id} (${generatedAt.slice(0, 10)}), cada uno con su prueba contra lo que corre. `
-      + "No se edita a mano: lo regenera nilo explore:report.", "",
-    ...section("Problemas reales", problems, "Ninguna caída, duplicado ni problema de seguridad probado."),
-    ...section("Lo limpiado", cleaned, "Nada todavía."),
-    ...section("Lo que espera decisión", awaiting, "Nada: el propietario respondió todo lo que se le preguntó."),
-    ...section("Lo no verificado", [...unverified, ...skipped], "Todo lo que se miró se pudo probar."),
-    ...section("Mejoras, por gravedad", improvements, "Ninguna."),
-    ...(rest.length ? section("Lo demás", rest, "") : []),
-    ...(machine.length ? section("En tu equipo, fuera del proyecto", ["Está en esta máquina y el proyecto no lo usa: es un dato, y Nilo no propone nada sobre ello.", "", ...machine], "") : [])];
+  const skipped = (run.skipped ?? []).map(({ group, why }) => t`- **${EXPLORATION_GROUPS[group].title}**: no se miró, ${why}.`);
+  const lines = [t("# Exploración del proyecto"), "",
+    t(p`Lo genera Nilo de los hallazgos de la exploración ${run.id} (${generatedAt.slice(0, 10)}), cada uno con su prueba contra lo que corre. `,
+      "No se edita a mano: lo regenera nilo explore:report."), "",
+    ...section(t("Problemas reales"), problems, t("Ninguna caída, duplicado ni problema de seguridad probado.")),
+    ...section(t("Lo limpiado"), cleaned, t("Nada todavía.")),
+    ...section(t("Lo que espera decisión"), awaiting, t("Nada: el propietario respondió todo lo que se le preguntó.")),
+    ...section(t("Lo no verificado"), [...unverified, ...skipped], t("Todo lo que se miró se pudo probar.")),
+    ...section(t("Mejoras, por gravedad"), improvements, t("Ninguna.")),
+    ...(rest.length ? section(t("Lo demás"), rest, "") : []),
+    ...(machine.length ? section(t("En tu equipo, fuera del proyecto"), [t("Está en esta máquina y el proyecto no lo usa: es un dato, y Nilo no propone nada sobre ello."), "", ...machine], "") : [])];
   if (previous) {
     const current = new Map(findings.map((entry) => [keyOf(entry.finding), entry]));
     const watched = previous.filter((finding) => finding.class !== "falsa-alarma" && !ofMachine(finding) && (finding.mutates || isProblem(finding) || finding.class === "mejora"));
     const resolved = watched.filter((finding) => !current.has(keyOf(finding)) || current.get(keyOf(finding)).state === "cleaned");
     const still = watched.filter((finding) => !resolved.includes(finding));
-    lines.push(`## Frente a la exploración anterior (${run.previous})`, "",
-      ...(resolved.length ? resolved.map((finding) => `- Resuelto: ${finding.title.replace(/[.\s]+$/, "")}.`) : ["- Nada de lo anterior se resolvió todavía."]),
-      ...still.map((finding) => `- Sigue: ${finding.title.replace(/[.\s]+$/, "")}.`), "");
+    lines.push(t`## Frente a la exploración anterior (${run.previous})`, "",
+      ...(resolved.length ? resolved.map((finding) => t`- Resuelto: ${finding.title.replace(/[.\s]+$/, "")}.`) : [t("- Nada de lo anterior se resolvió todavía.")]),
+      ...still.map((finding) => t`- Sigue: ${finding.title.replace(/[.\s]+$/, "")}.`), "");
   }
   return `${lines.join("\n").replace(/\n+$/, "")}\n`;
-}
+});
 
 /** La huella de lo que el informe dice: si cambia, el informe quedó viejo. */
 const digestOf = (run, { findings, previous }) => sha256(canonicalJson({ run: run.id, findings, previous: previous?.map((finding) => finding.id) ?? null }));
@@ -113,7 +114,7 @@ const digestOf = (run, { findings, previous }) => sha256(canonicalJson({ run: ru
 export async function writeExplorationReport({ project = "." } = {}) {
   const root = await resolveProject(project);
   const run = await currentRun(root);
-  if (!run) throw new Error("EXPLORE-NO-RUN: no hay exploración; ábrela con nilo explore");
+  if (!run) throw new Error(t("EXPLORE-NO-RUN: no hay exploración; ábrela con nilo explore"));
   const model = await reportModel(root, run);
   const text = renderReport(run, model);
   await writeTextAtomic(join(root, REPORT_FILE), text);

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 
 /**
  * Las pasadas de la inspección (21.7.0): `.Nilo/exploration/inspections.json`,
@@ -31,7 +32,7 @@ export async function writeInspection(root, { build = null, id = null, patch = n
     let run;
     if (build) { run = build(runs); runs.push(run); } else {
       const index = runs.findIndex((entry) => entry.id === id);
-      if (index < 0) throw new Error(`INSPECT-RUN-UNKNOWN: no hay pasada de inspección ${id}`);
+      if (index < 0) throw new Error(t`INSPECT-RUN-UNKNOWN: no hay pasada de inspección ${id}`);
       run = runs[index] = { ...runs[index], ...(typeof patch === "function" ? patch(runs[index]) : patch) };
     }
     await writeJsonAtomic(inspectionsPath(root), { schema_version: "1.0.0", runs });

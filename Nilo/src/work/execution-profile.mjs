@@ -28,6 +28,7 @@
 
 import { usageError } from "#core/error-class";
 import { canonicalJson } from "#core/json";
+import { t } from "#core/texts";
 
 /**
  * 1.1.0: las rutas de prueba no cuentan como módulo. 1.0.0 contaba todas las
@@ -94,7 +95,7 @@ function asBoolean(value, label) {
   if (typeof value === "boolean") return value;
   if (value === "true") return true;
   if (value === "false") return false;
-  throw new Error(`EXECUTION-PROFILE-INVALID: ${label} debe ser true o false`);
+  throw new Error(t`EXECUTION-PROFILE-INVALID: ${label} debe ser true o false`);
 }
 
 /**
@@ -104,19 +105,19 @@ function asBoolean(value, label) {
  */
 export function normalizeSemanticProfile(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("EXECUTION-PROFILE-REQUIRED: una unit kind=code exige declarar deterministic, ambiguity, "
-      + "architecture_dependency y justification (work:add --deterministic true|false --ambiguity low|medium|high "
-      + "--architecture-dependency true|false --profile-justification TEXT)");
+    throw new Error(t("EXECUTION-PROFILE-REQUIRED: una unit kind=code exige declarar deterministic, ambiguity, ",
+      "architecture_dependency y justification (work:add --deterministic true|false --ambiguity low|medium|high ",
+      "--architecture-dependency true|false --profile-justification TEXT)"));
   }
   const unknown = Object.keys(input).filter((key) => !SEMANTIC_KEYS.includes(key) && !PLAN_KEYS.includes(key));
-  if (unknown.length) throw new Error(`EXECUTION-PROFILE-INVALID: claves desconocidas: ${unknown.join(", ")}`);
+  if (unknown.length) throw new Error(t`EXECUTION-PROFILE-INVALID: claves desconocidas: ${unknown.join(", ")}`);
   const missing = SEMANTIC_KEYS.filter((key) => input[key] === undefined || input[key] === null || input[key] === "");
-  if (missing.length) throw new Error(`EXECUTION-PROFILE-INCOMPLETE: falta ${missing.join(", ")}`);
+  if (missing.length) throw new Error(t`EXECUTION-PROFILE-INCOMPLETE: falta ${missing.join(", ")}`);
   if (!AMBIGUITY_LEVELS.includes(input.ambiguity)) {
-    throw new Error(`EXECUTION-PROFILE-INVALID: ambiguity debe ser ${AMBIGUITY_LEVELS.join("|")}`);
+    throw new Error(t`EXECUTION-PROFILE-INVALID: ambiguity debe ser ${AMBIGUITY_LEVELS.join("|")}`);
   }
   if (typeof input.justification !== "string" || input.justification.trim().length < 12) {
-    throw new Error("EXECUTION-PROFILE-INVALID: justification debe explicar la declaración en al menos 12 caracteres");
+    throw new Error(t("EXECUTION-PROFILE-INVALID: justification debe explicar la declaración en al menos 12 caracteres"));
   }
   return {
     deterministic: asBoolean(input.deterministic, "deterministic"),
@@ -132,14 +133,14 @@ function planJustifications({ acceptance_isolated: isolated, independent_of: ind
   const result = {};
   if (isolated !== undefined && isolated !== null) {
     if (typeof isolated !== "string" || isolated.trim().length < MIN_REASON) {
-      throw new Error(`EXECUTION-PROFILE-INVALID: acceptance_isolated es el motivo por el que la aceptación no lee lo que cambian las demás units, en al menos ${MIN_REASON} caracteres`);
+      throw new Error(t`EXECUTION-PROFILE-INVALID: acceptance_isolated es el motivo por el que la aceptación no lee lo que cambian las demás units, en al menos ${MIN_REASON} caracteres`);
     }
     result.acceptance_isolated = isolated.trim();
   }
   if (independent !== undefined && independent !== null) {
     if (!Array.isArray(independent) || independent.some((entry) => typeof entry?.unit !== "string" || !entry.unit.trim()
       || typeof entry?.reason !== "string" || entry.reason.trim().length < MIN_REASON)) {
-      throw new Error(`EXECUTION-PROFILE-INVALID: independent_of es una lista de { unit, reason }, con el motivo en al menos ${MIN_REASON} caracteres`);
+      throw new Error(t`EXECUTION-PROFILE-INVALID: independent_of es una lista de { unit, reason }, con el motivo en al menos ${MIN_REASON} caracteres`);
     }
     const units = new Map(independent.map((entry) => [entry.unit.trim(), entry.reason.trim()]));
     if (units.size) result.independent_of = [...units].sort(([left], [right]) => left.localeCompare(right)).map(([unit, reason]) => ({ unit, reason }));
@@ -162,29 +163,29 @@ function controlSignals({ scope, acceptance, ambiguity, architecture_dependency:
     signals.push(`scope-wide: max_files_changed ${scope.max_files_changed} supera ${ROUTINE_LIMITS.max_files_changed}`);
   }
   if (scope.modules.length > ROUTINE_LIMITS.modules) {
-    signals.push(`multi-module: toca ${scope.modules.length} módulos (${scope.modules.join(", ")})`);
+    signals.push(t`multi-module: toca ${scope.modules.length} módulos (${scope.modules.join(", ")})`);
   }
-  if (!acceptance.commands.length) signals.push("acceptance-without-command: no hay comando de aceptación");
-  if (!acceptance.deterministic) signals.push("acceptance-not-deterministic: el planner no la declara verificable por comando");
-  if (ambiguity !== "low") signals.push(`ambiguity-${ambiguity}: la especificación no es inequívoca`);
-  if (architecture) signals.push("architecture-dependency: depende de una decisión de arquitectura");
-  for (const file of scope.heavy_files ?? []) signals.push(`heavy-file: ${file.path} ${file.lines} líneas`);
+  if (!acceptance.commands.length) signals.push(t("acceptance-without-command: no hay comando de aceptación"));
+  if (!acceptance.deterministic) signals.push(t("acceptance-not-deterministic: el planner no la declara verificable por comando"));
+  if (ambiguity !== "low") signals.push(t`ambiguity-${ambiguity}: la especificación no es inequívoca`);
+  if (architecture) signals.push(t("architecture-dependency: depende de una decisión de arquitectura"));
+  for (const file of scope.heavy_files ?? []) signals.push(t`heavy-file: ${file.path} ${file.lines} líneas`);
   return signals;
 }
 
 /** Los archivos pesados medidos al planificar, en orden y sólo con ruta y líneas. */
 function normalizeHeavyFiles(files) {
   if (!Array.isArray(files) || files.some((file) => typeof file?.path !== "string" || !Number.isInteger(file?.lines))) {
-    throw usageError("EXECUTION-PROFILE-INVALID: scope.heavy_files debe ser una lista de { path, lines }");
+    throw usageError(t("EXECUTION-PROFILE-INVALID: scope.heavy_files debe ser una lista de { path, lines }"));
   }
   return files.map(({ path, lines }) => ({ path, lines })).sort((left, right) => left.path.localeCompare(right.path));
 }
 
 const ROUTINE_REASONS = Object.freeze([
-  "bounded-scope: escritura acotada a un módulo y pocos archivos",
-  "deterministic-acceptance: la aceptación se decide ejecutando un comando",
-  "explicit-spec: ambigüedad baja",
-  "no-architecture-dependency: no depende de una decisión de arquitectura",
+  t("bounded-scope: escritura acotada a un módulo y pocos archivos"),
+  t("deterministic-acceptance: la aceptación se decide ejecutando un comando"),
+  t("explicit-spec: ambigüedad baja"),
+  t("no-architecture-dependency: no depende de una decisión de arquitectura"),
 ]);
 
 /**
@@ -193,10 +194,10 @@ const ROUTINE_REASONS = Object.freeze([
  */
 export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION_PROFILE_SCHEMA_VERSION, heavyFiles = [] } = {}) {
   if (!SUPPORTED_PROFILE_VERSIONS.includes(version)) {
-    throw new Error(`EXECUTION-PROFILE-INVALID: schema_version desconocida ${JSON.stringify(version)}`);
+    throw new Error(t`EXECUTION-PROFILE-INVALID: schema_version desconocida ${JSON.stringify(version)}`);
   }
   if (!codeUnit?.scope || !codeUnit?.acceptance) {
-    throw new Error("EXECUTION-PROFILE-INVALID: el perfil se deriva de un code_unit persistido");
+    throw new Error(t("EXECUTION-PROFILE-INVALID: el perfil se deriva de un code_unit persistido"));
   }
   const declared = normalizeSemanticProfile(semantic);
   const unique = (paths) => [...new Set(paths.map(moduleOf))].sort();
@@ -238,13 +239,13 @@ export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION
  */
 export function assertExecutionProfile(profile, codeUnit) {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
-    throw usageError("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto");
+    throw usageError(t("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto"));
   }
   // La regla es la de la versión con la que se declaró el perfil.
   const expected = deriveExecutionProfile(codeUnit, semanticOf(profile), { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });
   if (canonicalJson(expected) !== canonicalJson(profile)) {
-    throw new Error("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; "
-      + "los valores observables y la ruta no se escriben a mano");
+    throw new Error(t("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; ",
+      "los valores observables y la ruta no se escriben a mano"));
   }
   return profile;
 }
@@ -260,7 +261,7 @@ export function assertExecutionProfile(profile, codeUnit) {
 export function resolveExecutionRoute(item) {
   if (item?.kind !== "code") return null;
   if (!item.execution_profile) {
-    return { route: "control", source: "legacy-conservative", reasons: ["legacy-unit-without-profile: ningún planner declaró su perfil"] };
+    return { route: "control", source: "legacy-conservative", reasons: [t("legacy-unit-without-profile: ningún planner declaró su perfil")] };
   }
   return { route: item.execution_profile.route, source: "declared", reasons: item.execution_profile.reasons };
 }

@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { WINDOWS_BUSY, sha256 } from "#core/json";
 import { porcelainEntries } from "#core/git";
 import { installationRepositories, scmFor } from "#core/scm";
+import { either, t } from "#core/texts";
 import { deployEnvironment, deployReady, planText, publish } from "#execution/deploy";
 import { chatPaths } from "#chat/conversation";
 import { execute, noAnswer, orderEnvironment, quoted } from "#chat/gate";
@@ -32,7 +33,7 @@ const READS = [[/\b(?:npm|pnpm|yarn|bun)\b/, "package.json"], [/\bmake\b/, "Make
 const refuse = (text) => ({ refuse: text });
 const folderOf = (root, env) => join(chatPaths(env).home, "deploy", sha256(root).slice(0, 16));
 const plain = (text) => text.replace(/[^\p{L}\p{N}\p{P}\p{S} ]/gu, " ").replaceAll("`", "'").replace(/ {2,}/g, " ").trim().slice(0, 100);
-const list = (names, most = 5) => `${names.slice(0, most).map((name) => `\`${plain(name)}\``).join(", ")}${names.length > most ? ` y ${names.length - most} más` : ""}`;
+const list = (names, most = 5) => `${names.slice(0, most).map((name) => `\`${plain(name)}\``).join(", ")}${names.length > most ? t` y ${names.length - most} más` : ""}`;
 
 /** git en el repositorio de Nilo: con la configuración del propietario, nunca con la del proyecto. */
 async function ours(store, args, env) {
@@ -54,8 +55,8 @@ async function bringCommit(root, { store, wall, env }) {
 async function carried(root, name) {
   const path = join(await realpath(root), name);
   const at = await realpath(path).catch(() => null);
-  if (!at) return refuse(`Este proyecto dice que para publicarse necesita \`${name}\`, y no está.`);
-  if (at !== path || !(await lstat(path)).isFile()) return refuse(`\`${name}\` es un enlace o no es un fichero, y no se publica con él.`);
+  if (!at) return refuse(t`Este proyecto dice que para publicarse necesita \`${name}\`, y no está.`);
+  if (at !== path || !(await lstat(path)).isFile()) return refuse(t`\`${name}\` es un enlace o no es un fichero, y no se publica con él.`);
   const bytes = await readFile(path);
   return { name, bytes, sha256: sha256(bytes) };
 }
@@ -92,7 +93,7 @@ async function copyOf(root, { store, commit, files, env }) {
     const target = join(copy, name);
     await mkdir(dirname(target), { recursive: true });
     // Una carpeta que en el commit es un enlace lo dejaría en otro sitio.
-    if (await realpath(dirname(target)) !== join(await realpath(copy), dirname(name))) throw new Error(`la carpeta de ${name} es un enlace`);
+    if (await realpath(dirname(target)) !== join(await realpath(copy), dirname(name))) throw new Error(t`la carpeta de ${name} es un enlace`);
     await rm(target, { force: true });
     await writeFile(target, bytes, { mode: 0o600, flag: "wx" });
   }
@@ -114,19 +115,19 @@ export const deployOrder = Object.freeze({
   programs: ["nilo"],
 
   async prepare(asked, { root, env, wall }) {
-    if (asked.args.length !== 1 || asked.args[0] !== "deploy") return refuse("De Nilo, por aquí sólo se pide `nilo deploy`.");
-    if (scmFor(root).name !== "git") return refuse("Este proyecto no está en git, así que no hay una versión exacta que enseñarle al propietario. Desde el chat no se publica.");
-    if (installationRepositories(root).length > 1) return refuse("Este proyecto reparte su código en varios repositorios, y desde el chat sólo se publica uno. Lo hace el propietario en ese equipo, con `nilo deploy`.");
+    if (asked.args.length !== 1 || asked.args[0] !== "deploy") return refuse(t("De Nilo, por aquí sólo se pide `nilo deploy`."));
+    if (scmFor(root).name !== "git") return refuse(t("Este proyecto no está en git, así que no hay una versión exacta que enseñarle al propietario. Desde el chat no se publica."));
+    if (installationRepositories(root).length > 1) return refuse(t("Este proyecto reparte su código en varios repositorios, y desde el chat sólo se publica uno. Lo hace el propietario en ese equipo, con `nilo deploy`."));
     let ready;
     try { ready = await deployReady(root, { env }); } catch (error) { return refuse(error.message); }
     const { plan, pending } = ready;
     const store = join(folderOf(root, env), "repo.git");
     let commit;
-    try { commit = await bringCommit(root, { store, wall, env }); } catch (error) { return refuse(`No pude leer la versión que saldría: ${error.message}`); }
-    if ((await ours(store, ["ls-tree", "--name-only", commit, ".gitmodules"], env)).trim()) return refuse("Este proyecto usa submódulos de git, y desde el chat saldría sin ellos. Lo publica el propietario en ese equipo, con `nilo deploy`.");
+    try { commit = await bringCommit(root, { store, wall, env }); } catch (error) { return refuse(t`No pude leer la versión que saldría: ${error.message}`); }
+    if ((await ours(store, ["ls-tree", "--name-only", commit, ".gitmodules"], env)).trim()) return refuse(t("Este proyecto usa submódulos de git, y desde el chat saldría sin ellos. Lo publica el propietario en ese equipo, con `nilo deploy`."));
     for (const { block, commits } of pending) for (const approved of commits) {
       const inside = await ours(store, ["merge-base", "--is-ancestor", approved, commit], env).then(() => true, () => false);
-      if (!inside) return refuse(`Lo aprobado de ${block} no está en la versión que saldría (${commit.slice(0, 8)}). ¿Está el proyecto en otra rama?`);
+      if (!inside) return refuse(t`Lo aprobado de ${block} no está en la versión que saldría (${commit.slice(0, 8)}). ¿Está el proyecto en otra rama?`);
     }
     const files = [];
     for (const name of plan.files) {
@@ -139,20 +140,20 @@ export const deployOrder = Object.freeze({
     const subjects = (await ours(store, ["log", "--no-show-signature", "--format=%s", "-z", ...(before ? [`${before}..${commit}`] : ["-1", commit])], env)).split("\0").filter(Boolean).map(plain);
     const changed = await deployFiles({ store, commit, before, plan, env });
     const loose = await unsaved(root, { wall, env });
-    return { title: "PUBLICAR TU PROYECTO", command: planText(plan), files: changed.files,
+    return { title: t("PUBLICAR TU PROYECTO"), command: planText(plan), files: changed.files,
       order: { commit, plan: planText(plan), blocks: pending.map(({ block }) => block), files: files.map(({ name, sha256: digest }) => ({ name, sha256: digest })) },
       details: [
-        before === commit ? `Sale otra vez la versión ${commit.slice(0, 8)}, la misma de la última vez.`
-          : before ? [`Sale la versión ${commit.slice(0, 8)}. Cambios desde la última vez (${subjects.length}):`, ...subjects.slice(0, COMMITS_SHOWN).map((subject) => `- ${subject}`), ...(subjects.length > COMMITS_SHOWN ? [`- y ${subjects.length - COMMITS_SHOWN} más`] : [])].join("\n")
-            : `Sale la versión ${commit.slice(0, 8)}: ${subjects[0] ?? "sin título"}. Es la primera que se publica desde el chat: no sé qué hay publicado ahora.`,
-        `Aprobado por el revisor: ${list(pending.map(({ block }) => block))}.`,
-        ...(loose.length ? [`Sin guardar en git, y no sale: ${list(loose)}.`] : []),
-        ...(files.length ? [`Lleva también, sin guardar en git: ${list(files.map(({ name }) => name), 20)}.`] : []),
-        ...(changed.hidden.length ? [`Cambia cómo se publica y no te lo enseño (es largo, son demasiados o guarda claves): ${list(changed.hidden, 20)}.`] : []),
-        ...(before && !changed.files.length && !changed.hidden.length ? ["Cómo se publica no cambió desde la última vez."] : []),
-        ...(plan.verify ? [] : ["Nadie comprobará que responde: este proyecto no dice cómo."]),
-        plan.rollback ? "Si falla, vuelve a lo anterior; lo que haya cambiado en una base de datos no se deshace." : "Si falla, se queda como quede: este proyecto no dice cómo volver atrás.",
-        "Corre en tu equipo, fuera del encierro y con todos tus permisos."] };
+        before === commit ? t`Sale otra vez la versión ${commit.slice(0, 8)}, la misma de la última vez.`
+          : before ? [t`Sale la versión ${commit.slice(0, 8)}. Cambios desde la última vez (${subjects.length}):`, ...subjects.slice(0, COMMITS_SHOWN).map((subject) => `- ${subject}`), ...(subjects.length > COMMITS_SHOWN ? [t`- y ${subjects.length - COMMITS_SHOWN} más`] : [])].join("\n")
+            : t`Sale la versión ${commit.slice(0, 8)}: ${subjects[0] ?? t("sin título")}. Es la primera que se publica desde el chat: no sé qué hay publicado ahora.`,
+        t`Aprobado por el revisor: ${list(pending.map(({ block }) => block))}.`,
+        ...(loose.length ? [t`Sin guardar en git, y no sale: ${list(loose)}.`] : []),
+        ...(files.length ? [t`Lleva también, sin guardar en git: ${list(files.map(({ name }) => name), 20)}.`] : []),
+        ...(changed.hidden.length ? [t`Cambia cómo se publica y no te lo enseño (es largo, son demasiados o guarda claves): ${list(changed.hidden, 20)}.`] : []),
+        ...(before && !changed.files.length && !changed.hidden.length ? [t("Cómo se publica no cambió desde la última vez.")] : []),
+        ...(plan.verify ? [] : [t("Nadie comprobará que responde: este proyecto no dice cómo.")]),
+        plan.rollback ? t("Si falla, vuelve a lo anterior; lo que haya cambiado en una base de datos no se deshace.") : t("Si falla, se queda como quede: este proyecto no dice cómo volver atrás."),
+        t("Corre en tu equipo, fuera del encierro y con todos tus permisos.")] };
   },
 
   // Una publicación empezada no se corta: termina, o vuelve atrás. Por eso no mira `signal`.
@@ -160,12 +161,12 @@ export const deployOrder = Object.freeze({
     let ready;
     try { ready = await deployReady(root, { env }); } catch (error) { return noAnswer(error.message); }
     const pending = ready.pending.filter(({ block }) => order.blocks.includes(block));
-    if (planText(ready.plan) !== order.plan) return noAnswer("La forma de publicar cambió después de pedir el permiso. Pídelo otra vez.");
-    if (pending.length !== order.blocks.length) return noAnswer("Lo que esperaba publicarse cambió después de pedir el permiso. Pídelo otra vez.");
+    if (planText(ready.plan) !== order.plan) return noAnswer(t("La forma de publicar cambió después de pedir el permiso. Pídelo otra vez."));
+    if (pending.length !== order.blocks.length) return noAnswer(t("Lo que esperaba publicarse cambió después de pedir el permiso. Pídelo otra vez."));
     const files = [];
     for (const { name, sha256: digest } of order.files) {
       const file = await carried(root, name);
-      if (file.sha256 !== digest) return noAnswer(`${name} cambió después de pedir el permiso. Pídelo otra vez.`);
+      if (file.sha256 !== digest) return noAnswer(t`${name} cambió después de pedir el permiso. Pídelo otra vez.`);
       files.push(file);
     }
     const store = join(folderOf(root, env), "repo.git");
@@ -182,11 +183,11 @@ export const deployOrder = Object.freeze({
       await prune(store, [published.copy, published.previous], env);
     }
     const { rollback, verify } = ready.plan;
-    const how = result.passed ? `Publicada la versión ${order.commit.slice(0, 8)}${verify ? ", y responde" : ""}.`
-      : [`No se publicó la versión ${order.commit.slice(0, 8)}: ${result.reason || "falló sin decir por qué"}.`,
-        !rollback ? "Este proyecto no dice cómo volver atrás: mira cómo quedó." : !result.rolled_back ? "Tampoco se pudo volver a lo anterior." : result.restored === null ? "Volví a lo anterior, sin comprobar si responde." : result.restored ? "Volví a lo anterior, y responde." : "Volví a lo anterior, pero NO responde."].join(" ");
+    const how = result.passed ? t`Publicada la versión ${order.commit.slice(0, 8)}${either(verify, ", y responde", "")}.`
+      : [t`No se publicó la versión ${order.commit.slice(0, 8)}: ${result.reason || t("falló sin decir por qué")}.`,
+        !rollback ? t("Este proyecto no dice cómo volver atrás: mira cómo quedó.") : !result.rolled_back ? t("Tampoco se pudo volver a lo anterior.") : result.restored === null ? t("Volví a lo anterior, sin comprobar si responde.") : result.restored ? t("Volví a lo anterior, y responde.") : t("Volví a lo anterior, pero NO responde.")].join(" ");
     return { code: result.passed ? 0 : 1, how: await maskSecrets(root, how), stdout: `${await maskSecrets(root, `${how}\n${result.output}`)}\n`, stderr: "" };
   },
 
-  report: ({ code, how, stdout, stderr }) => [how ?? "No se publicó nada.", ...(code === 0 ? [] : [saidOutput(how ? stdout.slice(how.length) : stderr)])].filter(Boolean).join("\n"),
+  report: ({ code, how, stdout, stderr }) => [how ?? t("No se publicó nada."), ...(code === 0 ? [] : [saidOutput(how ? stdout.slice(how.length) : stderr)])].filter(Boolean).join("\n"),
 });

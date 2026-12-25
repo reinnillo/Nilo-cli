@@ -4,6 +4,7 @@ import { archivedIds } from "#core/archive-marks";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { summarizeStages } from "#runtime/timing-ledger";
 import { compactUsage } from "#runtime/usage-ledger";
 import { KEEP_RULES, RETENTION_DAYS, RETENTION_MS, runtimeArea, sizeOf, sizeText } from "#work/runtime-areas";
@@ -133,7 +134,7 @@ async function oldBackups(root, known) {
   return Promise.all(old.map(async ({ path }) => ({ path, bytes: await sizeOf(join(runtime, path)), auto: false })));
 }
 
-const WHY = Object.freeze({ days: `nadie lo toca desde hace más de ${RETENTION_DAYS} días y su trabajo está cerrado`, last: "copias anteriores a la última, que se conserva y permite volver atrás" });
+const WHY = Object.freeze({ days: t`nadie lo toca desde hace más de ${RETENTION_DAYS} días y su trabajo está cerrado`, last: t("copias anteriores a la última, que se conserva y permite volver atrás") });
 
 /** Qué ocupa cada cosa y qué sobra. No escribe nada. */
 async function plan(root, { now, only = null }) {
@@ -144,7 +145,7 @@ async function plan(root, { now, only = null }) {
     if (only && !only.includes(area?.name)) continue;
     const bytes = await sizeOf(join(runtime, entry.name));
     if (!area || area.keep === "named") {
-      named.push({ name: entry.name, bytes, why: area ? area.label : "no es de Nilo: alguien lo dejó ahí", cited: known.isCited(entry.name) });
+      named.push({ name: entry.name, bytes, why: area ? area.label : t("no es de Nilo: alguien lo dejó ahí"), cited: known.isCited(entry.name) });
       continue;
     }
     const removes = ["days", "summary"].includes(area.keep) && entry.isDirectory() ? await expiredEntries(root, area, known) : area.keep === "last" ? await oldBackups(root, known) : [];
@@ -179,8 +180,8 @@ export async function cleanRuntime({ project = ".", apply = false, names = [], n
     const { areas, named } = await plan(root, { now });
     for (const name of names) {
       const entry = named.find((candidate) => candidate.name === name);
-      if (!entry) throw new Error(`RUNTIME-CLEAN-NAME: ${name} no está entre lo que se borra nombrándolo${named.length ? ` (${named.map((candidate) => candidate.name).join(", ")})` : ": no hay nada así"}`);
-      if (entry.cited) throw new Error(`RUNTIME-CLEAN-CITED: ${name} lo nombra un hallazgo, una nota o el plan abierto y puede ser su única copia; no se borra`);
+      if (!entry) throw new Error(t`RUNTIME-CLEAN-NAME: ${name} no está entre lo que se borra nombrándolo${named.length ? ` (${named.map((candidate) => candidate.name).join(", ")})` : t(": no hay nada así")}`);
+      if (entry.cited) throw new Error(t`RUNTIME-CLEAN-CITED: ${name} lo nombra un hallazgo, una nota o el plan abierto y puede ser su única copia; no se borra`);
     }
     const chosen = named.filter((entry) => names.includes(entry.name));
     const metrics = { usage: await compactUsage(root, { apply }), stages: await summarizeStages(root, { before: now - RETENTION_MS, apply }) };
@@ -193,14 +194,14 @@ export async function cleanRuntime({ project = ".", apply = false, names = [], n
         const own = entry.area.name === "metrics" ? { count: metrics.usage.lines + metrics.stages.lines + entry.removes.length, bytes: freedMetrics + entry.removes.reduce((sum, item) => sum + item.bytes, 0) } : { count: entry.removes.length, bytes: entry.removes.reduce((sum, item) => sum + item.bytes, 0) };
         return { name: entry.name, what: entry.area.label, type: entry.area.type, size: sizeText(entry.bytes), bytes: entry.bytes, keep: KEEP_RULES[entry.area.keep],
           ...(own.count ? { removes: { count: own.count, size: sizeText(own.bytes), bytes: own.bytes,
-            why: WHY[entry.area.keep] ?? `medidas repetidas, lo que leyó cada agente hace más de ${RETENTION_DAYS} días y los tiempos de entonces, que quedan resumidos por mes`,
+            why: WHY[entry.area.keep] ?? t`medidas repetidas, lo que leyó cada agente hace más de ${RETENTION_DAYS} días y los tiempos de entonces, que quedan resumidos por mes`,
             ...(entry.removes.length ? { first: entry.removes.slice(0, 3).map((item) => `.Nilo/runtime/${item.path}`) } : {}) } } : {}) };
       }),
-      ...(named.length ? { only_if_named: named.sort((left, right) => right.bytes - left.bytes).map(({ name, bytes: size, why, cited }) => ({ name, size: sizeText(size), bytes: size, why, ...(cited ? { kept: "lo nombra un hallazgo, una nota o el plan abierto" } : {}) })) } : {}) };
+      ...(named.length ? { only_if_named: named.sort((left, right) => right.bytes - left.bytes).map(({ name, bytes: size, why, cited }) => ({ name, size: sizeText(size), bytes: size, why, ...(cited ? { kept: t("lo nombra un hallazgo, una nota o el plan abierto") } : {}) })) } : {}) };
     if (!apply) {
       const deletable = named.filter((entry) => !entry.cited).map((entry) => entry.name);
       return { ...report, would_free: sizeText(bytes), would_free_bytes: bytes,
-        next: bytes ? "nilo runtime:clean --apply borra lo de «removes»; no se deshace" : "no sobra nada que se borre sin nombrarlo",
+        next: bytes ? t("nilo runtime:clean --apply borra lo de «removes»; no se deshace") : t("no sobra nada que se borre sin nombrarlo"),
         ...(deletable.length && !names.length ? { to_delete_named: `nilo runtime:clean --apply --delete ${deletable.join(",")}` } : {}) };
     }
     const { count, bytes: freed, failed } = await remove(root, [...expired, ...chosen.map((entry) => ({ path: entry.name, bytes: entry.bytes }))]);

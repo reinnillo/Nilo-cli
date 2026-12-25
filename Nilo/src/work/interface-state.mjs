@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { interfaceHash, interfaceMark, unitInterfaces } from "#work/interface-shape";
 import { readInitiativeTree } from "#work/unit-placement";
 
@@ -33,8 +34,8 @@ export function deliveryStamps(interfaces, { opened, acknowledged, briefCommand 
   const named = new Set(Array.isArray(acknowledged) ? acknowledged : []);
   const unseen = changedInterfaces(interfaces, opened).filter((entry) => !named.has(interfaceMark(entry)));
   if (unseen.length) {
-    throw new Error(`CODE-DELIVERY-INTERFACE-CHANGED: ${unseen.map((entry) => entry.id).join(", ")} cambió mientras trabajabas; relee sus campos con ${briefCommand}, `
-      + "ajusta tu código y entrega con \"interfaces\": [las marcas id@huella que da ese brief]. No se escribió nada");
+    throw new Error(t(p`CODE-DELIVERY-INTERFACE-CHANGED: ${unseen.map((entry) => entry.id).join(", ")} cambió mientras trabajabas; relee sus campos con ${briefCommand}, `,
+      "ajusta tu código y entrega con \"interfaces\": [las marcas id@huella que da ese brief]. No se escribió nada"));
   }
   return interfaceStamps(interfaces);
 }

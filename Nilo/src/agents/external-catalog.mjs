@@ -1,4 +1,5 @@
 import { EXTERNAL_CAPABILITIES } from "#agents/external-capabilities";
+import { t } from "#core/texts";
 
 /**
  * Los agentes de otro proveedor que el orchestrator puede encargar (E1, 21.2.0).
@@ -55,7 +56,7 @@ import { EXTERNAL_CAPABILITIES } from "#agents/external-capabilities";
  *   sus subagentes lo tienen. `strengths` es su lectura para el orchestrator.
  */
 const agentEntry = ({ vendor, capabilities, ...entry }) => Object.freeze({ ...entry, vendor, capabilities: Object.freeze(capabilities),
-  strengths: `modelos de ${vendor}: ${capabilities.map((capability) => EXTERNAL_CAPABILITIES[capability].label).join("; ")}` });
+  strengths: t`modelos de ${vendor}: ${capabilities.map((capability) => EXTERNAL_CAPABILITIES[capability].label).join("; ")}` });
 
 /**
  * Lo que el run de un rol apaga de Codex al lanzarse (RD7, 1.6.0): funciones que
@@ -159,7 +160,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
       write: Object.freeze({ args: (paths) => ["--approval-mode", "auto_edit", "--include-directories", paths.root], confinement: "instructed" }),
     }), lastMessage: "stdout", resume: null,
     output: null, auth: null,
-    roleRuns: Object.freeze({ verified: null, protection: Object.freeze([]), why: "la invocación de Gemini no está contrastada" }),
+    roleRuns: Object.freeze({ verified: null, protection: Object.freeze([]), why: t("la invocación de Gemini no está contrastada") }),
     endings: Object.freeze({ verified: null, patterns: Object.freeze({
       EXHAUSTED: /RESOURCE_EXHAUSTED|quota|429/i, AUTH: /UNAUTHENTICATED|login required|\b401\b/i, UNAVAILABLE: /\bUNAVAILABLE\b|\b503\b/i }) }) }),
 });
@@ -192,6 +193,6 @@ export const CUT_ENDINGS = Object.freeze(["INTERRUPTED", "TIMED_OUT", "EXHAUSTED
 
 export function externalAgent(provider) {
   const agent = Object.hasOwn(EXTERNAL_AGENTS, provider) ? EXTERNAL_AGENTS[provider] : null;
-  if (!agent) throw new Error(`EXTERNAL-AGENT-UNKNOWN: ${provider} no es un agente externo de Nilo (${EXTERNAL_PROVIDERS.join(", ")})`);
+  if (!agent) throw new Error(t`EXTERNAL-AGENT-UNKNOWN: ${provider} no es un agente externo de Nilo (${EXTERNAL_PROVIDERS.join(", ")})`);
   return agent;
 }

@@ -1,4 +1,5 @@
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, retiredRoleError } from "#agents/roles";
+import { p, t } from "#core/texts";
 import { isWholeProjectPattern } from "#execution/code-unit";
 import { scopedRelativePath } from "#core/paths";
 
@@ -27,16 +28,16 @@ import { scopedRelativePath } from "#core/paths";
  * desarrollo después de una verificación.
  */
 export const PHASE_KINDS = Object.freeze({
-  exploracion: phaseKind("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue",
+  exploracion: phaseKind(t("entender un proyecto existente: stack, estructura, convenciones, pruebas y despliegue"),
     ["explorer", "orchestrator"], ["general"], ["report"]),
-  planeacion: phaseKind("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, "
-    + "y llevar al Human-Gate lo que es del propietario", ["orchestrator"], ["general"], ["report"]),
-  diseno: phaseKind("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)",
+  planeacion: phaseKind(t("decidir arquitectura, lenguaje, framework, librerías, datos, integraciones y validaciones, ",
+    "y llevar al Human-Gate lo que es del propietario"), ["orchestrator"], ["general"], ["report"]),
+  diseno: phaseKind(t("UI, UX, estilo visual, organización de las partes y recursos (imágenes, video)"),
     ["ui-ux", "orchestrator"], ["general"], ["report"]),
-  desarrollo: phaseKind("construir el producto", [...CODE_ROLES], ["code"], ["code"]),
-  verificacion: phaseKind("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5",
+  desarrollo: phaseKind(t("construir el producto"), [...CODE_ROLES], ["code"], ["code"]),
+  verificacion: phaseKind(t("validar lo integrado: e2e entre bloques, rendimiento y seguridad L5"),
     ["auditor", "hack", "debugger"], ["general"], ["report"]),
-  entrega: phaseKind("despliegue, documentación de usuario, notas y migración", ["orchestrator"], ["general"], ["report"]),
+  entrega: phaseKind(t("despliegue, documentación de usuario, notas y migración"), ["orchestrator"], ["general"], ["report"]),
 });
 
 /** Tipos de fase que 9.0.0 renombró, con el que los sustituye: los migra `upgrade`. */
@@ -49,7 +50,7 @@ function phaseKind(purpose, roles, kinds, deliverables) {
 export const PHASE_KIND_IDS = Object.freeze(Object.keys(PHASE_KINDS));
 
 const unclassified = ASSIGNABLE_ROLE_IDS.filter((role) => !PHASE_KIND_IDS.some((id) => PHASE_KINDS[id].roles.includes(role)));
-if (unclassified.length) throw new Error(`PHASE-KIND-CATALOG: roles asignables sin tipo de fase: ${unclassified.join(", ")}`);
+if (unclassified.length) throw new Error(t`PHASE-KIND-CATALOG: roles asignables sin tipo de fase: ${unclassified.join(", ")}`);
 
 export function isPhaseKind(value) {
   return typeof value === "string" && Object.hasOwn(PHASE_KINDS, value);
@@ -57,7 +58,7 @@ export function isPhaseKind(value) {
 
 export function assertPhaseKind(value, label = "phase.kind") {
   if (!isPhaseKind(value)) {
-    throw new Error(`PHASE-KIND-UNKNOWN: ${label} ${JSON.stringify(value ?? null)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})`);
+    throw new Error(t`PHASE-KIND-UNKNOWN: ${label} ${JSON.stringify(value ?? null)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})`);
   }
   return value;
 }
@@ -72,8 +73,8 @@ export function phaseKindMismatches(kind, unit) {
   const mismatches = [];
   const unitKind = unit?.kind ?? "general";
   if (!catalog.kinds.includes(unitKind)) mismatches.push(`kind=${unitKind}`);
-  if (unit?.assigned_role === undefined || unit?.assigned_role === null) mismatches.push(`una unit sin rol asignado (declara uno de ${catalog.roles.join(", ")})`);
-  else if (!catalog.roles.includes(unit.assigned_role)) mismatches.push(retiredRoleError(unit.assigned_role)?.message ?? `el rol ${unit.assigned_role}`);
+  if (unit?.assigned_role === undefined || unit?.assigned_role === null) mismatches.push(t`una unit sin rol asignado (declara uno de ${catalog.roles.join(", ")})`);
+  else if (!catalog.roles.includes(unit.assigned_role)) mismatches.push(retiredRoleError(unit.assigned_role)?.message ?? t`el rol ${unit.assigned_role}`);
   if (unit?.deliverable !== undefined && unit?.deliverable !== null && !catalog.deliverables.includes(unit.deliverable)) {
     mismatches.push(`deliverable=${unit.deliverable}`);
   }
@@ -98,12 +99,12 @@ export function phaseKindError(tree, phase, unit, mismatches = phaseKindMismatch
   const kinds = phaseKindsFor(unit);
   const fitting = (tree?.phases ?? []).filter((candidate) => candidate !== phase && candidate.id && kinds.includes(candidate.kind));
   const where = fitting.length
-    ? `va en ${fitting.map((candidate) => `${candidate.id} (${candidate.kind}, --phase ${candidate.id})`).join(" o ")}`
+    ? t`va en ${fitting.map((candidate) => `${candidate.id} (${candidate.kind}, --phase ${candidate.id})`).join(t(" o "))}`
     : kinds.length
-      ? `abre una fase ${kinds.join(" o ")} con --phase-title TEXT --phase-kind ${kinds[0]}`
-      : "ningún tipo de fase la admite tal como está declarada: revisa su rol, kind y deliverable";
-  const label = phase.id ? `${phase.id} «${phase.title}»` : `la fase nueva «${phase.title}»`;
-  return new Error(`PHASE-KIND-MISMATCH: ${phase.kind} no admite ${mismatches.join(", ")} (${label} en ${tree?.id ?? "la initiative"}); ${where}`);
+      ? t`abre una fase ${kinds.join(t(" o "))} con --phase-title TEXT --phase-kind ${kinds[0]}`
+      : t("ningún tipo de fase la admite tal como está declarada: revisa su rol, kind y deliverable");
+  const label = phase.id ? t`${phase.id} «${phase.title}»` : t`la fase nueva «${phase.title}»`;
+  return new Error(t`PHASE-KIND-MISMATCH: ${phase.kind} no admite ${mismatches.join(", ")} (${label} en ${tree?.id ?? t("la initiative")}); ${where}`);
 }
 
 /**
@@ -136,11 +137,11 @@ export function declarationFlag(level, field) {
 export function normalizeScope(value) {
   const list = typeof value === "string" ? [value] : value;
   if (!Array.isArray(list) || !list.length || list.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error("scope es una lista de rutas del proyecto, al menos una");
+    throw new Error(t("scope es una lista de rutas del proyecto, al menos una"));
   }
   const paths = [...new Set(list.map((entry) => scopedRelativePath(entry.trim(), "scope")))].sort();
   const whole = paths.filter(isWholeProjectPattern);
-  if (whole.length) throw new Error(`scope ${whole.join(", ")} nombra el proyecto entero: el ámbito de un bloque acota rutas`);
+  if (whole.length) throw new Error(t`scope ${whole.join(", ")} nombra el proyecto entero: el ámbito de un bloque acota rutas`);
   return paths;
 }
 
@@ -155,12 +156,12 @@ export function declarationErrors(level, node) {
     const value = node?.[field];
     const flag = declarationFlag(level, field);
     if (field === "kind") {
-      if (value === undefined || value === null) errors.push({ field, problem: `no declara su tipo (${flag})` });
-      else if (!isPhaseKind(value)) errors.push({ field, problem: `PHASE-KIND-UNKNOWN: ${JSON.stringify(value)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})` });
+      if (value === undefined || value === null) errors.push({ field, problem: t`no declara su tipo (${flag})` });
+      else if (!isPhaseKind(value)) errors.push({ field, problem: t`PHASE-KIND-UNKNOWN: ${JSON.stringify(value)} no es un tipo de fase (${PHASE_KIND_IDS.join("|")})` });
     } else if (field === "scope") {
-      try { normalizeScope(value); } catch (error) { errors.push({ field, problem: `${error.message} (${flag}, repetible)` }); }
+      try { normalizeScope(value); } catch (error) { errors.push({ field, problem: t`${error.message} (${flag}, repetible)` }); }
     } else if (typeof value !== "string" || value.trim().length < 3) {
-      errors.push({ field, problem: `no declara ${field} (${flag}, al menos 3 caracteres)` });
+      errors.push({ field, problem: t`no declara ${field} (${flag}, al menos 3 caracteres)` });
     }
   }
   return errors;
@@ -186,10 +187,10 @@ export function isMarkedForRestructure(tree) {
 /** Lo que se exige para colgar trabajo de un árbol: que no esté marcado. */
 export function assertTreeWritable(tree) {
   if (!isMarkedForRestructure(tree)) return;
-  throw new Error(`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar vigente (${tree[RESTRUCTURE_MARK].reason}); `
-    + `sus units se siguen trabajando, pero no admite units nuevas ni reubicaciones hasta reestructurarlo: `
-    + `nilo work:plan:write con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}`);
+  throw new Error(t(p`WORK-TREE-RESTRUCTURE-REQUIRED: ${tree.id} es un árbol anterior al estándar vigente (${tree[RESTRUCTURE_MARK].reason}); `,
+    `sus units se siguen trabajando, pero no admite units nuevas ni reubicaciones hasta reestructurarlo: `,
+    p`nilo work:plan:write con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}`));
 }
 
 /** Lo que un árbol reestructurado declara: lo nombran el rechazo de arriba y el paso de `next`. */
-export const RESTRUCTURE_REMEDY = `el propósito y la publicación de la initiative (purpose, release) y cada fase tipada (kind ${PHASE_KIND_IDS.join("|")})`;
+export const RESTRUCTURE_REMEDY = t`el propósito y la publicación de la initiative (purpose, release) y cada fase tipada (kind ${PHASE_KIND_IDS.join("|")})`;

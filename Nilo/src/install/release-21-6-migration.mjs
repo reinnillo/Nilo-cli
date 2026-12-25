@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { exists } from "#core/paths";
 import { DEFAULT_ACCOUNT, providersDirectory } from "#agents/external-providers";
+import { t } from "#core/texts";
 
 /**
  * Lo que `upgrade` hace al llevar un proyecto a 21.6.0 (R1): el estado de cada
@@ -19,7 +20,7 @@ export async function providerAccountMigration(root) {
     if (!entry.isFile() || !match) continue;
     const path = join(directory, entry.name);
     const next = `${match[1]}@${DEFAULT_ACCOUNT}.json`;
-    if (await exists(join(directory, next))) throw new Error(`PROVIDER-ACCOUNT-MIGRATION-CONFLICT: .Nilo/runtime/external/providers tiene ${entry.name} y ${next}; quita el que sobra`);
+    if (await exists(join(directory, next))) throw new Error(t`PROVIDER-ACCOUNT-MIGRATION-CONFLICT: .Nilo/runtime/external/providers tiene ${entry.name} y ${next}; quita el que sobra`);
     const state = JSON.parse(await readFile(path, "utf8"));
     targets.push({ relative_path: `.Nilo/runtime/external/providers/${next}`, content: `${JSON.stringify({ ...state, account: DEFAULT_ACCOUNT }, null, 2)}\n` });
     retirements.push({ relative_path: `.Nilo/runtime/external/providers/${entry.name}`, path });

@@ -4,6 +4,7 @@ import { exists, containingProject } from "#core/paths";
 import { readMachine, sameRoot } from "#autonomy/machine";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
 import { wakeRuns } from "#autonomy/wake-records";
+import { t } from "#core/texts";
 import { listProbes } from "#knowledge/probes";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
 import { projectStack } from "#knowledge/inspection";
@@ -110,10 +111,10 @@ export async function publishCards({ env = process.env, now = new Date(), extra 
   const projects = [], skipped = [];
   for (const root of await hubProjects(env)) {
     const installed = await containingProject(root).catch(() => null);
-    if (!installed || !sameRoot(installed, root)) { skipped.push({ root, why: "ya no es un proyecto de Nilo" }); continue; }
+    if (!installed || !sameRoot(installed, root)) { skipped.push({ root, why: t("ya no es un proyecto de Nilo") }); continue; }
     const { project_id: projectId, name } = await projectIdentity(root);
     const owner = await projectOwner(hubPaths(env).clone, projectId);
-    if (owner && owner !== machineId) { skipped.push({ root, project_id: projectId, why: `su casa en el hub es ${owner}: sólo esa máquina publica su ficha` }); continue; }
+    if (owner && owner !== machineId) { skipped.push({ root, project_id: projectId, why: t`su casa en el hub es ${owner}: sólo esa máquina publica su ficha` }); continue; }
     await writeHubFile(env, `projects/${projectId}/card.json`, await projectCard(root, { env, machineId, now }));
     projects.push({ root, project_id: projectId, name });
   }

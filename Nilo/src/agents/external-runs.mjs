@@ -7,6 +7,7 @@ import { exists, harnessPaths } from "#core/paths";
 import { forgetScopedRead, scopedList, scopedRead, scopedText } from "#core/read-scope";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { closeLostAgents } from "#core/lost-agents";
+import { t } from "#core/texts";
 import { recordStage } from "#runtime/timing-ledger";
 
 /**
@@ -27,7 +28,7 @@ export const newExternalRunId = () => `ext-${Date.now().toString(36)}-${randomBy
 const RUN_ID = /^ext-[a-z0-9]+-[a-f0-9]+$/;
 
 export function externalRunDirectory(root, runId) {
-  if (typeof runId !== "string" || !RUN_ID.test(runId)) throw new Error(`EXTERNAL-RUN-UNKNOWN: ${JSON.stringify(runId)} no es un id de run externo (ext-…)`);
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) throw new Error(t`EXTERNAL-RUN-UNKNOWN: ${JSON.stringify(runId)} no es un id de run externo (ext-…)`);
   return join(externalRunsDirectory(root), runId);
 }
 
@@ -55,7 +56,7 @@ export async function writeExternalRun(root, record) {
       ended_at: record.status === "RUNNING" ? null : record.finished_at ?? null, outcome: record.status,
       observed_at: record.status === "RUNNING" ? record.heartbeat_at ?? record.started_at : record.finished_at ?? null,
       end_source: record.status === "RUNNING" ? null : record.interrupted?.by === "heartbeat" ? "heartbeat-detection" : "run-finish",
-      detail: "total del run externo; modelo y herramientas sin separar" });
+      detail: t("total del run externo; modelo y herramientas sin separar") });
   }
   return record;
 }
@@ -63,7 +64,7 @@ export async function writeExternalRun(root, record) {
 /** El run, o un error que dice que no existe. */
 export async function readExternalRun(root, runId) {
   const path = externalRunPath(root, runId);
-  if (!(await exists(path))) throw new Error(`EXTERNAL-RUN-UNKNOWN: no hay run ${runId} en .Nilo/runtime/external`);
+  if (!(await exists(path))) throw new Error(t`EXTERNAL-RUN-UNKNOWN: no hay run ${runId} en .Nilo/runtime/external`);
   return readJson(path);
 }
 

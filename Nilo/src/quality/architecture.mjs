@@ -4,6 +4,7 @@ import { join, posix } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { ecosystemDirectories } from "#core/project-stack";
+import { p, t, wordings } from "#core/texts";
 import { pathMatchesPattern, patternContains } from "#execution/code-unit";
 import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
 
@@ -46,21 +47,21 @@ const TOOLS = Object.freeze({
   steiger: Object.freeze({ name: "Steiger", ecosystems: ["npm"], install: "npm i -D steiger @feature-sliced/steiger-plugin", packages: ["steiger", "@feature-sliced/steiger-plugin"],
     binary: "steiger", check: () => "npx steiger ./src", adopt: null, config: ["steiger.config.ts", "steiger.config.js", "steiger.config.mjs"], baseline: null,
     enforces: null, generic: false,
-    note: "está en beta; no registra lo existente: lo que hoy no cumple se desactiva por carpeta en su configuración, que queda protegida" }),
+    note: t("está en beta; no registra lo existente: lo que hoy no cumple se desactiva por carpeta en su configuración, que queda protegida") }),
   eslint: Object.freeze({ name: "ESLint (import/no-restricted-paths)", ecosystems: ["npm"], install: "npm i -D eslint eslint-plugin-import", packages: ["eslint", "eslint-plugin-import"],
     binary: "eslint",
     check: ({ baseline }) => `npx eslint src${baseline === "eslint-suppressions.json" ? "" : ` --suppressions-location ${baseline}`}`,
     adopt: ({ baseline }) => `npx eslint src --suppress-all${baseline === "eslint-suppressions.json" ? "" : ` --suppressions-location ${baseline}`}`,
     config: ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs"], baseline: "eslint-suppressions.json",
     enforces: /import\/no-restricted-paths|["']boundaries\/[\w-]+["']/, generic: true,
-    note: "lo existente queda en su registro de supresiones, que sólo puede encoger" }),
+    note: t("lo existente queda en su registro de supresiones, que sólo puede encoger") }),
   "dependency-cruiser": Object.freeze({ name: "dependency-cruiser", ecosystems: ["npm"], install: "npm i -D dependency-cruiser", packages: ["dependency-cruiser"],
     binary: "depcruise",
     check: ({ config, baseline }) => `npx depcruise src --config ${config} --ignore-known${baseline === ".dependency-cruiser-known-violations.json" ? "" : ` ${baseline}`}`,
     adopt: ({ config, baseline }) => `npx depcruise src --config ${config} --output-type baseline --output-to ${baseline}`,
     config: [".dependency-cruiser.cjs", ".dependency-cruiser.js", ".dependency-cruiser.json"], baseline: ".dependency-cruiser-known-violations.json",
     enforces: null, generic: true,
-    note: "lo existente queda en su registro de violaciones conocidas" }),
+    note: t("lo existente queda en su registro de violaciones conocidas") }),
 });
 
 /**
@@ -69,7 +70,7 @@ const TOOLS = Object.freeze({
  */
 const FOREIGN_CHECKS = Object.freeze([
   Object.freeze({ name: "Nx (enforce-module-boundaries)", files: TOOLS.eslint.config, rule: /enforce-module-boundaries/ }),
-  Object.freeze({ name: "Nx (etiquetas de proyecto)", files: ["project.json"], rule: /"tags"\s*:\s*\[\s*"/ }),
+  Object.freeze({ name: t("Nx (etiquetas de proyecto)"), files: ["project.json"], rule: /"tags"\s*:\s*\[\s*"/ }),
   Object.freeze({ name: "Turborepo (boundaries)", files: ["turbo.json"], rule: /"boundaries"\s*:/ }),
   Object.freeze({ name: "Turborepo (boundaries)", files: ["package.json"], rule: /\bturbo\s+boundaries\b/ }),
 ]);
@@ -83,60 +84,60 @@ const FOREIGN_CHECKS = Object.freeze([
  */
 export const ARCHITECTURES = Object.freeze({
   "fsd@2.1": Object.freeze({ title: "Feature-Sliced Design", level: "web", tool: "steiger", known_as: [/feature[- ]sliced/i, /\bFSD\b/],
-    change: "El código se ordena en capas fijas, de la app a lo compartido, y cada parte sólo usa lo de las capas de debajo.",
+    get change() { return t("El código se ordena en capas fijas, de la app a lo compartido, y cada parte sólo usa lo de las capas de debajo."); },
     units: (d) => ["app", "pages", "widgets", "features", "entities", "shared"].map((name) => ({ name, path: at(d, `src/${name}`) })),
     placement: (d) => ({ arranque: [at(d, "src/app/**")], pantalla: [at(d, "src/pages/**")], bloque: [at(d, "src/widgets/**")],
       accion: [at(d, "src/features/**")], dominio: [at(d, "src/entities/**")], compartido: [at(d, "src/shared/**")], prueba: TESTS(d) }),
-    rules: ["una capa sólo importa de las de debajo: app, pages, widgets, features, entities, shared", "un slice no importa de otro slice de su capa"],
-    public_api: "cada slice se usa desde fuera por su API pública (su index), no por sus archivos internos" }),
+    get rules() { return [t("una capa sólo importa de las de debajo: app, pages, widgets, features, entities, shared"), t("un slice no importa de otro slice de su capa")]; },
+    get public_api() { return t("cada slice se usa desde fuera por su API pública (su index), no por sus archivos internos"); } }),
   "bulletproof-react": Object.freeze({ title: "Bulletproof React", level: "web", tool: "eslint", known_as: [/\bbulletproof\b/i],
-    change: "Cada funcionalidad vive en su carpeta, no usa el código de otra y la app las compone; lo compartido va aparte.",
+    get change() { return t("Cada funcionalidad vive en su carpeta, no usa el código de otra y la app las compone; lo compartido va aparte."); },
     units: (d) => ["app", "features", "components", "hooks", "lib", "stores", "types", "utils", "config", "testing", "assets"].map((name) => ({ name, path: at(d, `src/${name}`) })),
     placement: (d) => ({ "app y rutas": [at(d, "src/app/**")], funcionalidad: [at(d, "src/features/**")], "componente compartido": [at(d, "src/components/**")],
       "hook compartido": [at(d, "src/hooks/**")], "librería configurada": [at(d, "src/lib/**")], "estado global": [at(d, "src/stores/**")],
       tipos: [at(d, "src/types/**")], utilidad: [at(d, "src/utils/**")], configuración: [at(d, "src/config/**")], recursos: [at(d, "src/assets/**")],
       prueba: [at(d, "src/testing/**"), ...TESTS(d)] }),
-    rules: ["el código fluye de lo compartido a las funcionalidades y a la app", "una funcionalidad no importa de otra: se componen en app",
-      "lo compartido no importa de features ni de app"],
-    public_api: "cada archivo se importa directamente; sin un archivo índice por funcionalidad" }),
-  hexagonal: Object.freeze({ title: "Hexagonal", level: "servicio", tool: "dependency-cruiser", known_as: [/hexagonal/i, /puertos y adaptadores/i, /ports\s*(?:and|&)\s*adapters/i],
-    change: "Las reglas del negocio quedan aparte, sin depender de la base de datos ni de la web; lo de fuera entra por adaptadores.",
+    get rules() { return [t("el código fluye de lo compartido a las funcionalidades y a la app"), t("una funcionalidad no importa de otra: se componen en app"),
+      t("lo compartido no importa de features ni de app")]; },
+    get public_api() { return t("cada archivo se importa directamente; sin un archivo índice por funcionalidad"); } }),
+  hexagonal: Object.freeze({ title: "Hexagonal", get level() { return t("servicio"); }, tool: "dependency-cruiser", known_as: [/hexagonal/i, /puertos y adaptadores/i, /ports\s*(?:and|&)\s*adapters/i],
+    get change() { return t("Las reglas del negocio quedan aparte, sin depender de la base de datos ni de la web; lo de fuera entra por adaptadores."); },
     units: (d) => [["dominio", "src/domain"], ["aplicacion", "src/application"], ["adaptadores", "src/adapters"]].map(([name, path]) => ({ name, path: at(d, path) })),
     placement: (d) => ({ "regla de negocio": [at(d, "src/domain/**")], "caso de uso y puertos": [at(d, "src/application/**")],
       "adaptador (web, base de datos, colas)": [at(d, "src/adapters/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*"), at(d, "src/server.*")], prueba: TESTS(d) }),
-    rules: ["el dominio no importa de la aplicación ni de los adaptadores", "la aplicación sólo importa del dominio", "los adaptadores implementan los puertos de la aplicación"],
-    public_api: "lo de fuera entra por los puertos que declara la aplicación" }),
-  onion: Object.freeze({ title: "Onion", level: "servicio", tool: "dependency-cruiser", known_as: [/\bonion\b/i, /\bcebolla\b/i],
-    change: "El código se ordena en anillos: el modelo del negocio en el centro y la infraestructura fuera; las dependencias van hacia dentro.",
+    get rules() { return [t("el dominio no importa de la aplicación ni de los adaptadores"), t("la aplicación sólo importa del dominio"), t("los adaptadores implementan los puertos de la aplicación")]; },
+    get public_api() { return t("lo de fuera entra por los puertos que declara la aplicación"); } }),
+  onion: Object.freeze({ title: "Onion", get level() { return t("servicio"); }, tool: "dependency-cruiser", known_as: [/\bonion\b/i, /\bcebolla\b/i],
+    get change() { return t("El código se ordena en anillos: el modelo del negocio en el centro y la infraestructura fuera; las dependencias van hacia dentro."); },
     units: (d) => [["modelo", "src/domain/model"], ["servicios de dominio", "src/domain/services"], ["aplicacion", "src/application"], ["infraestructura", "src/infrastructure"]]
       .map(([name, path]) => ({ name, path: at(d, path) })),
     placement: (d) => ({ "modelo del negocio": [at(d, "src/domain/**")], "caso de uso": [at(d, "src/application/**")], infraestructura: [at(d, "src/infrastructure/**")],
       arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
-    rules: ["cada anillo sólo importa de los de dentro", "el dominio no importa de la aplicación ni de la infraestructura"],
-    public_api: "la infraestructura implementa las interfaces que declara el dominio" }),
-  clean: Object.freeze({ title: "Clean Architecture", level: "servicio", tool: "dependency-cruiser", known_as: [/clean architecture/i, /arquitectura limpia/i],
-    change: "Las reglas del negocio y los casos de uso quedan en el centro; la web, la base de datos y los frameworks, fuera.",
+    get rules() { return [t("cada anillo sólo importa de los de dentro"), t("el dominio no importa de la aplicación ni de la infraestructura")]; },
+    get public_api() { return t("la infraestructura implementa las interfaces que declara el dominio"); } }),
+  clean: Object.freeze({ title: "Clean Architecture", get level() { return t("servicio"); }, tool: "dependency-cruiser", known_as: [/clean architecture/i, /arquitectura limpia/i],
+    get change() { return t("Las reglas del negocio y los casos de uso quedan en el centro; la web, la base de datos y los frameworks, fuera."); },
     units: (d) => [["entidades", "src/entities"], ["casos de uso", "src/use-cases"], ["adaptadores de interfaz", "src/interface-adapters"], ["frameworks", "src/frameworks"]]
       .map(([name, path]) => ({ name, path: at(d, path) })),
     placement: (d) => ({ "regla de negocio": [at(d, "src/entities/**")], "caso de uso": [at(d, "src/use-cases/**")], "adaptador de interfaz": [at(d, "src/interface-adapters/**")],
       "framework y arranque": [at(d, "src/frameworks/**"), at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
-    rules: ["las dependencias del código apuntan hacia dentro: frameworks, adaptadores, casos de uso, entidades", "las entidades no importan de nada de fuera"],
-    public_api: "cada círculo expone lo que usa el de fuera; el de dentro no conoce al de fuera" }),
-  "vertical-slice": Object.freeze({ title: "Vertical Slice", level: "servicio", tool: "dependency-cruiser", known_as: [/vertical[- ]slices?/i, /cortes? verticales?/i],
-    change: "Cada funcionalidad lleva todo lo suyo en su carpeta, de la petición a la base de datos; lo común se extrae al repetirse.",
+    get rules() { return [t("las dependencias del código apuntan hacia dentro: frameworks, adaptadores, casos de uso, entidades"), t("las entidades no importan de nada de fuera")]; },
+    get public_api() { return t("cada círculo expone lo que usa el de fuera; el de dentro no conoce al de fuera"); } }),
+  "vertical-slice": Object.freeze({ title: "Vertical Slice", get level() { return t("servicio"); }, tool: "dependency-cruiser", known_as: [/vertical[- ]slices?/i, /cortes? verticales?/i],
+    get change() { return t("Cada funcionalidad lleva todo lo suyo en su carpeta, de la petición a la base de datos; lo común se extrae al repetirse."); },
     units: (d) => [{ name: "funcionalidades", path: at(d, "src/features") }, { name: "compartido", path: at(d, "src/shared") }],
     placement: (d) => ({ funcionalidad: [at(d, "src/features/**")], compartido: [at(d, "src/shared/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
-    rules: ["una funcionalidad no importa de otra", "lo compartido no importa de ninguna funcionalidad"],
-    public_api: "cada funcionalidad se expone por su punto de entrada (su ruta o su comando)" }),
-  "modular-monolith": Object.freeze({ title: "Monolito modular", level: "servicio", tool: "dependency-cruiser", known_as: [/modular monolith/i, /monolito modular/i],
-    change: "El servicio se parte en módulos por área del negocio; un módulo sólo usa de otro lo que ese otro publica.",
+    get rules() { return [t("una funcionalidad no importa de otra"), t("lo compartido no importa de ninguna funcionalidad")]; },
+    get public_api() { return t("cada funcionalidad se expone por su punto de entrada (su ruta o su comando)"); } }),
+  "modular-monolith": Object.freeze({ get title() { return t("Monolito modular"); }, get level() { return t("servicio"); }, tool: "dependency-cruiser", known_as: [/modular monolith/i, /monolito modular/i],
+    get change() { return t("El servicio se parte en módulos por área del negocio; un módulo sólo usa de otro lo que ese otro publica."); },
     units: (d) => [{ name: "módulos", path: at(d, "src/modules") }, { name: "compartido", path: at(d, "src/shared") }],
     placement: (d) => ({ módulo: [at(d, "src/modules/**")], compartido: [at(d, "src/shared/**")], arranque: [at(d, "src/main.*"), at(d, "src/index.*")], prueba: TESTS(d) }),
-    rules: ["un módulo sólo importa de otro su API pública", "lo compartido no importa de ningún módulo"],
-    public_api: "cada módulo publica su API en su index; su interior es privado" }),
-  current: Object.freeze({ title: "Fijar la actual", level: "cualquiera", tool: null, known_as: [],
-    change: "Se conserva la organización de hoy y desde ahora cada archivo nuevo va en una de las carpetas que ya tiene.",
-    units: null, placement: null, rules: [], public_api: "la de hoy" }),
+    get rules() { return [t("un módulo sólo importa de otro su API pública"), t("lo compartido no importa de ningún módulo")]; },
+    get public_api() { return t("cada módulo publica su API en su index; su interior es privado"); } }),
+  current: Object.freeze({ get title() { return t("Fijar la actual"); }, get level() { return t("cualquiera"); }, tool: null, known_as: [],
+    get change() { return t("Se conserva la organización de hoy y desde ahora cada archivo nuevo va en una de las carpetas que ya tiene."); },
+    units: null, placement: null, rules: [], get public_api() { return t("la de hoy"); } }),
 });
 export const ARCHITECTURE_IDS = Object.freeze(Object.keys(ARCHITECTURES));
 
@@ -255,7 +256,9 @@ export async function readArchitectureContract(root, directory) {
 export const architectureQuestionKey = (directory, { change = false } = {}) => `${change ? "architecture-change" : "architecture"}:${directory === ECOSYSTEM_CONTRACT ? ECOSYSTEM_CONTRACT : appKey(directory)}`;
 
 /** La arquitectura del catálogo que nombra una opción de su pregunta, por su título, o null. */
-export const architectureOfChoice = (choice) => Object.entries(ARCHITECTURES).find(([, entry]) => entry.title === choice)?.[0] ?? null;
+/** Los nombres con que Nilo pudo escribir una arquitectura, uno por idioma. */
+export const titlesOf = (id) => ({ current: wordings("Fijar la actual"), "modular-monolith": wordings("Monolito modular") })[id] ?? [ARCHITECTURES[id].title];
+export const architectureOfChoice = (choice) => Object.entries(ARCHITECTURES).find(([id]) => titlesOf(id).includes(choice))?.[0] ?? null;
 
 /**
  * La colocación de la app mientras su pregunta espera (AQ2, 1.4.1): por cada
@@ -290,8 +293,8 @@ export function misplacedPaths(contracts, paths, { initiativeId = null } = {}) {
 
 /** El aviso de una ruta nueva que no cae donde la pondría la arquitectura que aún no se eligió (AQ2, 1.4.1). */
 export function placementAdvisory({ path, contract }) {
-  return `ARCHITECTURE-PLACEMENT-ADVISORY: ${path} no cae donde lo pondría ${ARCHITECTURES[contract.architecture].title}, la que la pregunta de arquitectura `
-    + `de la app ${contract.app} propone; sus lugares: ${describePlacement(contract)}. Aún no se exige: pasa a exigirse cuando el propietario la elija`;
+  return t(p`ARCHITECTURE-PLACEMENT-ADVISORY: ${path} no cae donde lo pondría ${ARCHITECTURES[contract.architecture].title}, la que la pregunta de arquitectura `,
+    p`de la app ${contract.app} propone; sus lugares: ${describePlacement(contract)}. Aún no se exige: pasa a exigirse cuando el propietario la elija`);
 }
 
 /** Todos los contratos de apps guardados, por directorio. */
@@ -315,7 +318,7 @@ export function contractFor(contracts, path) {
 /** Lo que compone el contrato de `architecture` para la app de `directory`: lo que el propietario elige es esto. */
 export function composeContract(root, { directory, ecosystem, architecture }) {
   const entry = ARCHITECTURES[architecture];
-  if (!entry) throw new Error(`ARCHITECTURE-UNKNOWN: ${architecture} no está en el catálogo (${ARCHITECTURE_IDS.join(", ")})`);
+  if (!entry) throw new Error(t`ARCHITECTURE-UNKNOWN: ${architecture} no está en el catálogo (${ARCHITECTURE_IDS.join(", ")})`);
   // La comprobación que el proyecto ya tiene, si la hay (P2, 1.0.23); si no, la del catálogo.
   const resolved = resolveContractTool(architecture, ecosystem, toolConfigs(root, directory));
   const tool = resolved?.tool ?? null;
@@ -342,8 +345,8 @@ export function composeEcosystemContract(root, { choice, crossings = [] }) {
   const apps = ecosystemApps(root).map(({ directory, ecosystem }) => ({ directory, ecosystem,
     depends_on: choice === "current" ? [...new Set(crossings.filter((entry) => entry.from === directory).map((entry) => entry.to))].sort() : [] }));
   return { schema_version: ARCHITECTURE_CONTRACT_SCHEMA_VERSION, scope: "ecosystem", app: null, architecture: choice === "current" ? "current" : "independent-apps",
-    apps, shared: ["packages/**"], rules: choice === "current" ? ["sólo las relaciones entre apps de hoy; ninguna nueva"]
-      : ["ninguna app importa el código de otra: lo común va en un paquete compartido"],
+    apps, shared: ["packages/**"], rules: choice === "current" ? [t("sólo las relaciones entre apps de hoy; ninguna nueva")]
+      : [t("ninguna app importa el código de otra: lo común va en un paquete compartido")],
     check: null, baseline: null, protected_paths: [`${ARCHITECTURE_DIRECTORY}/**`] };
 }
 
@@ -353,28 +356,28 @@ const CONTRACT_KEYS = ["$schema", "schema_version", "scope", "app", "ecosystem",
 /** Lo que está mal en un contrato, contra su forma y contra el árbol de ahora. Vacío es válido. */
 export function contractProblems(root, contract) {
   const problems = [];
-  if (!contract || typeof contract !== "object") return ["el contrato es un objeto"];
-  for (const key of Object.keys(contract)) if (!CONTRACT_KEYS.includes(key)) problems.push(`${key} es una clave desconocida`);
+  if (!contract || typeof contract !== "object") return [t("el contrato es un objeto")];
+  for (const key of Object.keys(contract)) if (!CONTRACT_KEYS.includes(key)) problems.push(t`${key} es una clave desconocida`);
   if (contract.schema_version !== ARCHITECTURE_CONTRACT_SCHEMA_VERSION) problems.push(`schema_version es ${ARCHITECTURE_CONTRACT_SCHEMA_VERSION}`);
-  if (!["app", "ecosystem"].includes(contract.scope)) problems.push("scope es app o ecosystem");
-  if (!contract.decided_by?.question_id || !contract.decided_by?.answered_at) problems.push("decided_by lleva la pregunta del Human-Gate que lo decidió y su fecha");
+  if (!["app", "ecosystem"].includes(contract.scope)) problems.push(t("scope es app o ecosystem"));
+  if (!contract.decided_by?.question_id || !contract.decided_by?.answered_at) problems.push(t("decided_by lleva la pregunta del Human-Gate que lo decidió y su fecha"));
   if (contract.scope === "ecosystem") {
-    if (!Array.isArray(contract.apps)) problems.push("apps es la lista de apps del ecosistema");
+    if (!Array.isArray(contract.apps)) problems.push(t("apps es la lista de apps del ecosistema"));
     return problems;
   }
-  if (!ARCHITECTURE_IDS.includes(contract.architecture)) problems.push(`architecture es una de ${ARCHITECTURE_IDS.join(", ")}`);
-  if (typeof contract.app !== "string" || !contract.app) problems.push("app es el directorio de la app");
-  else if (!existsSync(join(root, contract.app)) || !statSync(join(root, contract.app)).isDirectory()) problems.push(`la app ${contract.app} no existe en el proyecto`);
+  if (!ARCHITECTURE_IDS.includes(contract.architecture)) problems.push(t`architecture es una de ${ARCHITECTURE_IDS.join(", ")}`);
+  if (typeof contract.app !== "string" || !contract.app) problems.push(t("app es el directorio de la app"));
+  else if (!existsSync(join(root, contract.app)) || !statSync(join(root, contract.app)).isDirectory()) problems.push(t`la app ${contract.app} no existe en el proyecto`);
   const inside = (pattern) => contract.app === "." || pattern === contract.app || pattern.startsWith(`${contract.app}/`);
-  if (!contract.placement || typeof contract.placement !== "object" || !Object.keys(contract.placement).length) problems.push("placement dice dónde va cada tipo de código nuevo");
+  if (!contract.placement || typeof contract.placement !== "object" || !Object.keys(contract.placement).length) problems.push(t("placement dice dónde va cada tipo de código nuevo"));
   else {
     for (const [kind, globs] of Object.entries(contract.placement)) {
-      if (!Array.isArray(globs) || !globs.length) problems.push(`placement.${kind} es una lista de rutas`);
-      else for (const glob of globs) if (typeof glob !== "string" || !inside(glob)) problems.push(`placement.${kind}: ${glob} está fuera de la app ${contract.app}`);
+      if (!Array.isArray(globs) || !globs.length) problems.push(t`placement.${kind} es una lista de rutas`);
+      else for (const glob of globs) if (typeof glob !== "string" || !inside(glob)) problems.push(t`placement.${kind}: ${glob} está fuera de la app ${contract.app}`);
     }
   }
-  if (!Array.isArray(contract.protected_paths)) problems.push("protected_paths es una lista de rutas");
-  if (contract.check !== null && (typeof contract.check?.command !== "string" || !contract.check.command.trim())) problems.push("check es null o lleva su command");
+  if (!Array.isArray(contract.protected_paths)) problems.push(t("protected_paths es una lista de rutas"));
+  if (contract.check !== null && (typeof contract.check?.command !== "string" || !contract.check.command.trim())) problems.push(t("check es null o lleva su command"));
   return problems;
 }
 

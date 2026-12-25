@@ -3,6 +3,7 @@ import { usageError } from "#core/error-class";
 import { INITIATIVE_ID, NODE_SEQ_ID, UNIT_REF, canonicalJson, describePattern } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
+import { either, p, t } from "#core/texts";
 import { NODE_DECLARATIONS, assertTreeWritable, declarationErrors, declarationFlag, declarationFlagName,
   isMarkedForRestructure, isPhaseKind, normalizeScope, phaseKindError, phaseKindMismatches } from "#work/phase-kinds";
 import { scopeFitsWorkSet } from "#execution/code-unit";
@@ -128,7 +129,7 @@ export function normalizePlacement({ initiativePurpose, initiativeRelease, initi
   const declared = KINDS.filter(given);
   if (!declared.length) return null;
   if (declared.length !== KINDS.length) {
-    throw new Error(`UNIT-PLACEMENT-INCOMPLETE: una ubicación declara fase y bloque; falta ${KINDS.filter((kind) => !declared.includes(kind)).join(", ")}`);
+    throw new Error(t`UNIT-PLACEMENT-INCOMPLETE: una ubicación declara fase y bloque; falta ${KINDS.filter((kind) => !declared.includes(kind)).join(", ")}`);
   }
   const placement = {};
   for (const kind of KINDS) {
@@ -140,17 +141,17 @@ export function normalizePlacement({ initiativePurpose, initiativeRelease, initi
     }
     if (reference !== undefined && reference !== null) {
       if (title !== undefined && title !== null) {
-        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${FLAG_NAMES[kind]}-title declara una nueva; usa uno de los dos`);
+        throw new Error(t`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${FLAG_NAMES[kind]}-title declara una nueva; usa uno de los dos`);
       }
       // Lo que declara un nodo (tipo, entregable, objetivo, ámbito) es de un
       // nodo nuevo; el existente ya lo tiene y no se redefine al colgarle una unit.
       const declared = Object.keys(fields);
       if (declared.length) {
-        throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => declarationFlagName(kind, field)).join(", ")} declara una nueva; usa uno de los dos`);
+        throw new Error(t`UNIT-PLACEMENT-AMBIGUOUS: ${FLAG_NAMES[kind]} ${reference} referencia una ${kind} existente y ${declared.map((field) => declarationFlagName(kind, field)).join(", ")} declara una nueva; usa uno de los dos`);
       }
       if (!isNodeNumber(String(reference), kind)) {
-        throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `
-          + `Para referenciar una ${kind} existente usa su número; para una nueva omite ${FLAG_NAMES[kind]} y declárala con ${newNodeFlags(kind)}: Nilo le asigna el número`);
+        throw new Error(t(p`UNIT-PLACEMENT-ID-ASSIGNED: ${reference} no es un número de ${kind} asignado por Nilo (${NODE_LEVELS[kind]}-000). `,
+          p`Para referenciar una ${kind} existente usa su número; para una nueva omite ${FLAG_NAMES[kind]} y declárala con ${newNodeFlags(kind)}: Nilo le asigna el número`));
       }
       placement[kind] = { id: String(reference) };
       continue;
@@ -160,7 +161,7 @@ export function normalizePlacement({ initiativePurpose, initiativeRelease, initi
   // Un nodo nuevo no tiene hijos todavía: referenciar uno existente debajo de él
   // sería colgarlo de dos padres.
   if (placement.phase.id === null && placement.block.id !== null) {
-    throw new Error(`UNIT-PLACEMENT-PARENT-NEW: el bloque ${placement.block.id} ya existe bajo otra fase; una fase nueva sólo admite un bloque nuevo`);
+    throw new Error(t`UNIT-PLACEMENT-PARENT-NEW: el bloque ${placement.block.id} ya existe bajo otra fase; una fase nueva sólo admite un bloque nuevo`);
   }
   // Lo que declara una initiative nueva (19.0.0). Si existe o no lo sabe quien lee el árbol (`initiativeTreeFor`).
   const initiative = Object.fromEntries(Object.entries({ purpose: initiativePurpose, release: initiativeRelease, signals: initiativeSignals }).filter(([, value]) => present(value))
@@ -179,35 +180,35 @@ export function initiativeTreeFor(id, current, archived, placement) {
   const declared = placement?.initiative ?? null;
   if (current) {
     if (declared) {
-      throw new Error(`UNIT-PLACEMENT-AMBIGUOUS: la initiative ${id} ya existe y declara su propósito y su publicación; `
-        + `${Object.keys(declared).map((field) => declarationFlagName("initiative", field) ?? `--initiative-${field}`).join(", ")} sólo declara una nueva. `
-        + "Para cambiarlas, reescribe su árbol con nilo work:plan:write");
+      throw new Error(t(p`UNIT-PLACEMENT-AMBIGUOUS: la initiative ${id} ya existe y declara su propósito y su publicación; `,
+        p`${Object.keys(declared).map((field) => declarationFlagName("initiative", field) ?? `--initiative-${field}`).join(", ")} sólo declara una nueva. `,
+        "Para cambiarlas, reescribe su árbol con nilo work:plan:write"));
     }
     return current;
   }
   const inherited = Object.fromEntries([...Object.keys(NODE_DECLARATIONS.initiative), "interfaces", "signals"].filter((field) => archived?.[field] !== undefined)
     .map((field) => [field, archived[field]]));
-  return { id, title: archived?.title ?? `Iniciativa ${id}`, ...inherited, ...(declared ?? {}),
+  return { id, title: archived?.title ?? t`Iniciativa ${id}`, ...inherited, ...(declared ?? {}),
     ...(archived?.stream || placement?.stream ? { stream: archived?.stream ?? placement.stream } : {}), status: "READY", sequences: emptySequences(), phases: [] };
 }
 
 function declaredNode(kind, fields) {
   const title = fields.title === undefined || fields.title === null ? "" : String(fields.title).trim();
   if (title.length < 3) {
-    throw new Error(`UNIT-PLACEMENT-INVALID-TITLE: una ${kind} nueva declara su título (${FLAG_NAMES[kind]}-title TEXT, al menos 3 caracteres)`);
+    throw new Error(t`UNIT-PLACEMENT-INVALID-TITLE: una ${kind} nueva declara su título (${FLAG_NAMES[kind]}-title TEXT, al menos 3 caracteres)`);
   }
   const { id, title: _title, ...rest } = fields;
   if (id !== undefined && id !== null) {
-    throw new Error(`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
+    throw new Error(t`UNIT-PLACEMENT-ID-ASSIGNED: una ${kind} nueva no trae id; Nilo le asigna el número`);
   }
   // Cada nivel nace con lo que lo define (7.0.0): la fase, su tipo, lo que
   // produce y cuándo termina; el bloque, su ámbito.
   // Y sólo con eso: un campo que su nivel no declara no se guarda en el árbol como si decidiera algo.
   const unknown = Object.keys(rest).filter((field) => !Object.hasOwn(NODE_DECLARATIONS[kind], field))
-    .map((field) => ({ field, problem: `${field} no es un campo que ${LEVEL_NAMES[kind]} declare (declara ${Object.keys(NODE_DECLARATIONS[kind]).join(", ")})` }));
+    .map((field) => ({ field, problem: t`${field} no es un campo que ${LEVEL_NAMES[kind]} declare (declara ${Object.keys(NODE_DECLARATIONS[kind]).join(", ")})` }));
   const missing = [...declarationErrors(kind, rest), ...unknown];
   if (missing.length) {
-    throw new Error(`UNIT-PLACEMENT-DECLARATION: ${LEVEL_NAMES[kind]} ${kind === "block" ? "nuevo" : "nueva"} «${title}» ${missing.map((entry) => entry.problem).join("; ")}`);
+    throw new Error(t`UNIT-PLACEMENT-DECLARATION: ${LEVEL_NAMES[kind]} ${either(kind === "block", "nuevo", "nueva")} «${title}» ${missing.map((entry) => entry.problem).join("; ")}`);
   }
   for (const field of Object.keys(NODE_DECLARATIONS[kind])) {
     if (field === "scope") rest.scope = normalizeScope(rest.scope);
@@ -221,9 +222,9 @@ function findOrCreate(tree, parent, plural, node, kind, archived) {
   if (node.id !== null) {
     const existing = children.find((entry) => entry.id === node.id);
     if (!existing) {
-      const known = children.map((entry) => entry.id).join(", ") || "ninguna";
-      throw new Error(`UNIT-PLACEMENT-UNKNOWN-NUMBER: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `
-        + `referencia una existente o declara una nueva con ${newNodeFlags(kind)}`);
+      const known = children.map((entry) => entry.id).join(", ") || t("ninguna");
+      throw new Error(t(p`UNIT-PLACEMENT-UNKNOWN-NUMBER: ${kind} ${node.id} no existe en ${tree.id} bajo ese padre (existen: ${known}); `,
+        p`referencia una existente o declara una nueva con ${newNodeFlags(kind)}`));
     }
     return existing;
   }
@@ -261,8 +262,8 @@ export function placeUnitInTree(initiative, item, placement, { archived = null }
   return node;
 }
 
-const LEVEL_NAMES = Object.freeze({ initiative: "la initiative", phase: "la fase", block: "el bloque" });
-const nodeLabel = (level, node) => `${LEVEL_NAMES[level]} ${node.id ?? "nueva"} «${node.title}»`;
+const LEVEL_NAMES = Object.freeze({ initiative: t("la initiative"), phase: t("la fase"), block: t("el bloque") });
+const nodeLabel = (level, node) => t`${LEVEL_NAMES[level]} ${node.id ?? t("nueva")} «${node.title}»`;
 
 const TREE_STATUS_SET = new Set(TREE_STATUSES);
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -289,7 +290,7 @@ const listOf = (value) => (Array.isArray(value) ? value.filter(isRecord) : []);
  * una fase con tipo lo tenga válido y admita sus units.
  */
 export function initiativeTreeErrors(tree, items = new Map()) {
-  if (!isRecord(tree)) return ["WORK-TREE-SHAPE: el árbol de una initiative es un objeto"];
+  if (!isRecord(tree)) return [t("WORK-TREE-SHAPE: el árbol de una initiative es un objeto")];
   const errors = [];
   const marked = isMarkedForRestructure(tree);
   const numbers = new Map(); const refs = new Map();
@@ -297,19 +298,19 @@ export function initiativeTreeErrors(tree, items = new Map()) {
   const shape = (level, node, label, plural) => {
     if (level !== "initiative" && !isNodeNumber(node.id, level)) {
       // Un árbol anterior a 7.0.0 nombra sus nodos a mano; el upgrade los numera.
-      errors.push(`WORK-TREE-UNNUMBERED: ${level} ${JSON.stringify(node.id ?? null)} no es un número asignado por Nilo (${NODE_LEVELS[level]}-000); `
-        + "un árbol de una versión vieja se renumera con nilo upgrade --apply");
+      errors.push(t(p`WORK-TREE-UNNUMBERED: ${level} ${JSON.stringify(node.id ?? null)} no es un número asignado por Nilo (${NODE_LEVELS[level]}-000); `,
+        "un árbol de una versión vieja se renumera con nilo upgrade --apply"));
     } else if (level !== "initiative") count(numbers, node.id);
-    if (typeof node.title !== "string" || node.title.trim().length < 3) errors.push(`WORK-TREE-SHAPE: ${label} no tiene título (al menos 3 caracteres)`);
-    if (!TREE_STATUS_SET.has(node.status)) errors.push(`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
-    if (plural && !listOf(node[plural]).length) errors.push(`WORK-TREE-SHAPE: ${label} no tiene ${plural}`);
-    if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
+    if (typeof node.title !== "string" || node.title.trim().length < 3) errors.push(t`WORK-TREE-SHAPE: ${label} no tiene título (al menos 3 caracteres)`);
+    if (!TREE_STATUS_SET.has(node.status)) errors.push(t`WORK-TREE-SHAPE: ${label} tiene un status desconocido: ${JSON.stringify(node.status ?? null)}`);
+    if (plural && !listOf(node[plural]).length) errors.push(t`WORK-TREE-SHAPE: ${label} no tiene ${plural}`);
+    if (plural && Array.isArray(node[plural]) && listOf(node[plural]).length !== node[plural].length) errors.push(t`WORK-TREE-SHAPE: ${label} tiene ${plural} que no son objetos`);
   };
-  if (tree.priority !== undefined && !isPriority(tree.priority)) errors.push(`WORK-TREE-SHAPE: la prioridad de la initiative ${tree.id} es un entero de ${PRIORITY_RANGE.min} a ${PRIORITY_RANGE.max}`);
-  if (tree.signals !== undefined && signalsProblem(tree.signals)) errors.push(`WORK-TREE-SHAPE: en la initiative ${tree.id}, ${signalsProblem(tree.signals)}`);
-  if (tree.stream !== undefined && (typeof tree.stream !== "string" || !INITIATIVE_ID.test(tree.stream))) errors.push(`WORK-TREE-SHAPE: el frente de ${tree.id} no tiene un id válido`);
-  if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
-  shape("initiative", tree, `la initiative ${tree.id}`, "phases");
+  if (tree.priority !== undefined && !isPriority(tree.priority)) errors.push(t`WORK-TREE-SHAPE: la prioridad de la initiative ${tree.id} es un entero de ${PRIORITY_RANGE.min} a ${PRIORITY_RANGE.max}`);
+  if (tree.signals !== undefined && signalsProblem(tree.signals)) errors.push(t`WORK-TREE-SHAPE: en la initiative ${tree.id}, ${signalsProblem(tree.signals)}`);
+  if (tree.stream !== undefined && (typeof tree.stream !== "string" || !INITIATIVE_ID.test(tree.stream))) errors.push(t`WORK-TREE-SHAPE: el frente de ${tree.id} no tiene un id válido`);
+  if (typeof tree.id !== "string" || !INITIATIVE_ID.test(tree.id)) errors.push(t`WORK-TREE-SHAPE: la initiative ${JSON.stringify(tree.id ?? null)} no tiene un id válido (${describePattern(INITIATIVE_ID)})`);
+  shape("initiative", tree, t`la initiative ${tree.id}`, "phases");
   const declarations = (level, node) => {
     if (marked) return;
     for (const { problem } of declarationErrors(level, node)) errors.push(`WORK-TREE-DECLARATION: ${nodeLabel(level, node)} ${problem}`);
@@ -319,8 +320,8 @@ export function initiativeTreeErrors(tree, items = new Map()) {
     // Un árbol anterior a 9.0.0 cuelga sus bloques de sesiones: se aplana con el
     // upgrade, y leerlo a medias daría una lista de errores que no dice por qué.
     if (Object.hasOwn(phase, "sessions")) {
-      errors.push(`WORK-TREE-SESSION-RETIRED: ${nodeLabel("phase", phase)} tiene sesiones, y los bloques cuelgan de su fase. `
-        + "Un árbol de una versión vieja se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]");
+      errors.push(t(p`WORK-TREE-SESSION-RETIRED: ${nodeLabel("phase", phase)} tiene sesiones, y los bloques cuelgan de su fase. `,
+        "Un árbol de una versión vieja se aplana con nilo upgrade --apply; uno que escribes declara phases[].blocks[]"));
       continue;
     }
     shape("phase", phase, nodeLabel("phase", phase), "blocks");
@@ -333,29 +334,29 @@ export function initiativeTreeErrors(tree, items = new Map()) {
       let scope = null;
       try { scope = marked ? null : normalizeScope(block.scope); } catch { /* ya es un WORK-TREE-DECLARATION */ }
       for (const unit of units) {
-        shape("unit", unit, `la unit ${unit.id} (${unit.work_item_id})`, null);
+        shape("unit", unit, t`la unit ${unit.id} (${unit.work_item_id})`, null);
         if (typeof unit.work_item_id !== "string" || !UNIT_REF.test(unit.work_item_id)) {
-          errors.push(`WORK-TREE-SHAPE: la unit ${unit.id} no referencia una unit (work_item_id ${JSON.stringify(unit.work_item_id ?? null)})`);
+          errors.push(t`WORK-TREE-SHAPE: la unit ${unit.id} no referencia una unit (work_item_id ${JSON.stringify(unit.work_item_id ?? null)})`);
           continue;
         }
         count(refs, unit.work_item_id);
         const item = items.get(unit.work_item_id);
-        if (!item) { errors.push(`WORK-TREE-UNKNOWN-UNIT: la unit ${unit.id} referencia ${unit.work_item_id}, que no existe en la initiative`); continue; }
+        if (!item) { errors.push(t`WORK-TREE-UNKNOWN-UNIT: la unit ${unit.id} referencia ${unit.work_item_id}, que no existe en la initiative`); continue; }
         if (isPhaseKind(phase.kind) && phaseKindMismatches(phase.kind, item).length) errors.push(phaseKindError(tree, phase, item).message);
         const outside = scope ? (item.write_set ?? []).filter((path) => !scopeFitsWorkSet(scope, [path])) : [];
         if (outside.length) {
-          errors.push(`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `
-            + `va en un bloque cuyo ámbito lo cubra, amplía este con nilo work:block:scope --block ${tree.id}/${block.id} --add PATH --reason TEXT `
-            + `--session-id ID, o abre uno con ${newNodeFlags("block")}`);
+          errors.push(t(p`WORK-TREE-SCOPE: ${unit.work_item_id} escribe ${outside.join(", ")} fuera del ámbito del bloque ${block.id} «${block.title}» (${scope.join(", ")}); `,
+            p`va en un bloque cuyo ámbito lo cubra, amplía este con nilo work:block:scope --block ${tree.id}/${block.id} --add PATH --reason TEXT `,
+            p`--session-id ID, o abre uno con ${newNodeFlags("block")}`));
         }
       }
     }
   }
   // Los números son únicos en toda la initiative, no sólo entre hermanos.
   const repeated = [...numbers].filter(([, times]) => times > 1).map(([id]) => id);
-  if (repeated.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} repite números: ${repeated.join(", ")}`);
+  if (repeated.length) errors.push(t`WORK-TREE-SHAPE: la initiative ${tree.id} repite números: ${repeated.join(", ")}`);
   const twice = [...refs].filter(([, times]) => times > 1).map(([ref]) => ref);
-  if (twice.length) errors.push(`WORK-TREE-SHAPE: la initiative ${tree.id} tiene en más de un bloque: ${twice.join(", ")}`);
+  if (twice.length) errors.push(t`WORK-TREE-SHAPE: la initiative ${tree.id} tiene en más de un bloque: ${twice.join(", ")}`);
   errors.push(...interfaceErrors(tree, { placed: new Set(refs.keys()), nextUnit: mergedSequences(tree).unit, items,
     phaseOf: (ref) => (tree.phases ?? []).findIndex((phase) => (phase.blocks ?? []).some((block) => (block.units ?? []).some((unit) => unit.work_item_id === ref))) }));
   return errors;
@@ -377,7 +378,7 @@ function assertTreeTraversable(tree) {
 
 function throwTreeErrors(tree, errors) {
   if (!errors.length) return tree;
-  const error = usageError(`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
+  const error = usageError(t`WORK-TREE-INVALID: ${errors.length} error(es) en ${tree.id}; no se escribió nada:\n${errors.map((entry) => `  - ${entry}`).join("\n")}`);
   error.code = "WORK-TREE-INVALID";
   error.errors = errors;
   throw error;
@@ -427,14 +428,14 @@ function pruneEmpty(initiative) {
 export function numberInitiativeTree(incoming, current = null, archived = null) {
   // La prioridad es del propietario (P1, 21.6.0): quien reescribe el árbol la conserva y no la cambia.
   if (incoming?.priority !== undefined && incoming.priority !== current?.priority) {
-    throw new Error(`INITIATIVE-PRIORITY-OWNER: la prioridad de ${incoming.id} la fija el propietario con nilo initiative:priority; `
-      + "omítela del árbol: se conserva la que tenga. Si crees que debe cambiar, pregúntaselo en el Human-Gate");
+    throw new Error(t(p`INITIATIVE-PRIORITY-OWNER: la prioridad de ${incoming.id} la fija el propietario con nilo initiative:priority; `,
+      "omítela del árbol: se conserva la que tenga. Si crees que debe cambiar, pregúntaselo en el Human-Gate"));
   }
   // Una interfaz se declara y se cambia con su comando, que mira sus dos lados (CT1, 1.8.0); aquí se conserva.
   const interfaces = (current ?? archived)?.interfaces;
   if (incoming?.interfaces !== undefined && canonicalJson(incoming.interfaces) !== canonicalJson(interfaces ?? [])) {
-    throw new Error(`INTERFACE-VIA-COMMAND: las interfaces de ${incoming.id} se declaran, cambian y quitan con nilo work:interface --initiative ${incoming.id}; `
-      + "omítelas del árbol: se conservan las que tenga");
+    throw new Error(t(p`INTERFACE-VIA-COMMAND: las interfaces de ${incoming.id} se declaran, cambian y quitan con nilo work:interface --initiative ${incoming.id}; `,
+      "omítelas del árbol: se conservan las que tenga"));
   }
   const { priority: _ignored, interfaces: _declared, ...rest } = incoming ?? {};
   incoming = { ...rest, ...(current?.priority !== undefined ? { priority: current.priority } : {}), ...(interfaces !== undefined ? { interfaces } : {}) };
@@ -446,20 +447,20 @@ export function numberInitiativeTree(incoming, current = null, archived = null) 
   const number = (node, level) => {
     if (node.id === undefined || node.id === null) return { ...node, id: nextNodeNumber(tree, level, archived), status: node.status ?? "READY" };
     if (!assigned[level].has(node.id)) {
-      throw new Error(`WORK-PLAN-ID-FOREIGN: ${level} ${node.id} no es un número que Nilo haya asignado en ${incoming.id}; `
-        + "quita el id de un nodo nuevo y Nilo lo numera");
+      throw new Error(t(p`WORK-PLAN-ID-FOREIGN: ${level} ${node.id} no es un número que Nilo haya asignado en ${incoming.id}; `,
+        "quita el id de un nodo nuevo y Nilo lo numera"));
     }
-    if (seen[level].has(node.id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: ${level} ${node.id} aparece dos veces en ${incoming.id}`);
+    if (seen[level].has(node.id)) throw new Error(t`WORK-PLAN-ID-DUPLICATE: ${level} ${node.id} aparece dos veces en ${incoming.id}`);
     seen[level].add(node.id);
     return { ...node, status: node.status ?? "READY" };
   };
   const unitNode = (node) => {
     const kept = assigned.unit.get(node.work_item_id) ?? unitNumberOf(node.work_item_id, incoming.id);
     if (node.id !== undefined && node.id !== null && node.id !== kept) {
-      throw new Error(`WORK-PLAN-ID-FOREIGN: la unit ${node.work_item_id} tiene el número ${kept ?? "(ninguno)"}, no ${node.id}; omite el id de la unit`);
+      throw new Error(t`WORK-PLAN-ID-FOREIGN: la unit ${node.work_item_id} tiene el número ${kept ?? t("(ninguno)")}, no ${node.id}; omite el id de la unit`);
     }
     const id = kept ?? nextNodeNumber(tree, "unit", archived);
-    if (seen.unit.has(id)) throw new Error(`WORK-PLAN-ID-DUPLICATE: unit ${id} aparece dos veces en ${incoming.id}`);
+    if (seen.unit.has(id)) throw new Error(t`WORK-PLAN-ID-DUPLICATE: unit ${id} aparece dos veces en ${incoming.id}`);
     seen.unit.add(id);
     return { ...node, id, status: node.status ?? "READY" };
   };
@@ -536,12 +537,12 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
   const found = await readInitiativeTree(root, initiativeId);
   if (!found) {
     return { ok: false, code: "UNIT-PLACEMENT-TREE-MISSING", placement: null,
-      reason: `la initiative ${initiativeId} no tiene initiative.json` };
+      reason: t`la initiative ${initiativeId} no tiene initiative.json` };
   }
   const placement = locateUnitInTree(found.tree, workItemId);
   if (!placement) {
     return { ok: false, code: "UNIT-PLACEMENT-ABSENT", placement: null,
-      reason: `la unit no aparece en ningún bloque de ${initiativeId}` };
+      reason: t`la unit no aparece en ningún bloque de ${initiativeId}` };
   }
   return { ok: true, code: null, placement, reason: null };
 }
@@ -554,10 +555,10 @@ export async function reviewUnitPlacement(root, initiativeId, workItemId) {
  */
 export function requiredPlacementError(initiativeId = null) {
   const initiative = initiativeId ?? "INITIATIVE";
-  return "UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. "
-    + `Anade: --initiative ${initiative} (una nueva declara ${NEW_INITIATIVE_FLAGS}) y, por nivel, el numero de un nodo existente (${EXISTING_NODE_FLAGS}) `
-    + `o un nodo nuevo con lo que declara (${NEW_NODE_FLAGS}). `
-    + "Nilo numera los nodos nuevos y la unit.";
+  return t("UNIT-PLACEMENT-REQUIRED: toda unit vive en una posicion del arbol y esa posicion se declara al crearla. ",
+    p`Anade: --initiative ${initiative} (una nueva declara ${NEW_INITIATIVE_FLAGS}) y, por nivel, el numero de un nodo existente (${EXISTING_NODE_FLAGS}) `,
+    p`o un nodo nuevo con lo que declara (${NEW_NODE_FLAGS}). `,
+    "Nilo numera los nodos nuevos y la unit.");
 }
 
 /** Cómo se referencia un nodo que existe y cómo se declara uno nuevo: el texto que citan todos los mensajes. */
@@ -572,9 +573,9 @@ export const NEW_NODE_FLAGS = KINDS.map(newNodeFlags).join(" ");
 export const NODE_FLAGS_BY_LEVEL = Object.freeze(Object.fromEntries(KINDS.map((level) =>
   [level, `${FLAG_NAMES[level]} ${NODE_LEVELS[level]}-000|${newNodeFlags(level)}`])));
 
-export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol: un bloque cuelga de su fase. "
-  + "Quita --session, --session-title y --session-goal (session, session_title y session_goal en --from) y declara, por nivel, "
-  + `el número de un nodo existente (${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS})`;
+export const SESSION_RETIRED_ERROR = t("UNIT-PLACEMENT-SESSION-RETIRED: la sesión ya no es un nivel del árbol: un bloque cuelga de su fase. ",
+  "Quita --session, --session-title y --session-goal (session, session_title y session_goal en --from) y declara, por nivel, ",
+  p`el número de un nodo existente (${EXISTING_NODE_FLAGS}) o uno nuevo con lo que declara (${NEW_NODE_FLAGS})`);
 
 /**
  * El diagnostico de lo que ya existe: units nacidas antes de 5.0.0.
@@ -585,9 +586,9 @@ export const SESSION_RETIRED_ERROR = "UNIT-PLACEMENT-SESSION-RETIRED: la sesión
  */
 export function placementWarning(review) {
   if (review.ok) return null;
-  return `UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. Ubícala con ${placeCommand("UNIT")}: por nivel, `
-    + 'el número de un nodo existente o uno nuevo con lo que declara ({"title": ..., "kind": ...}), como en work:add --from. '
-    + "close rechaza una unit sin ubicar.";
+  return t(p`UNIT-PLACEMENT-REQUIRED (${review.code}): ${review.reason}. Ubícala con ${placeCommand("UNIT")}: por nivel, `,
+    'el número de un nodo existente o uno nuevo con lo que declara ({"title": ..., "kind": ...}), como en work:add --from. ',
+    "close rechaza una unit sin ubicar.");
 }
 
 /** Lo que trae el `--from` de `work:update` que reubica una unit (A3, 10.0.0). */
@@ -599,6 +600,6 @@ export const placementFile = (placement) => JSON.stringify({ placement });
  * redacción para cada error y diagnóstico que lo nombra.
  */
 export const placeCommand = (id, placement = { initiative: "SLUG", phase: "P-000", block: "B-000" }) =>
-  `nilo work:update --id ${id} --from FILE --reason TEXT, con FILE ${placementFile(placement)}`;
+  t`nilo work:update --id ${id} --from FILE --reason TEXT, con FILE ${placementFile(placement)}`;
 
 export const unitPlacementConstants = Object.freeze({ kinds: [...KINDS] });

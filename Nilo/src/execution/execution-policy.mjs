@@ -1,3 +1,4 @@
+import { either, p, t } from "#core/texts";
 import { requireExecutionClaim } from "#work/claims";
 import { confinedPath } from "#core/paths";
 
@@ -15,8 +16,8 @@ const CONTAINED_NETWORK = new Set(["deny", "loopback"]);
 
 /** La operación pide más de lo que el carril local da: red abierta o entorno heredado. */
 function notContained(operation) {
-  return new Error(`LOCAL-OPERATION-NOT-CONTAINED: la operación pide red ${operation.network_policy}`
-    + `${operation.environment_allowlist?.length ? " y entorno heredado" : ""}; el carril local sólo admite red deny o loopback sin entorno heredado`);
+  return new Error(t(p`LOCAL-OPERATION-NOT-CONTAINED: la operación pide red ${operation.network_policy}`,
+    p`${either(operation.environment_allowlist?.length, " y entorno heredado", "")}; el carril local sólo admite red deny o loopback sin entorno heredado`));
 }
 
 /**

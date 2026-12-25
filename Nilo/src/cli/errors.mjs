@@ -2,6 +2,7 @@ import { BOOLEAN_FLAGS } from "#cli/arguments";
 import { contractGaps, usageContracts } from "#cli/usage";
 import { noteForImprove } from "#core/improve-ledger";
 import { humanReads, render, terminal } from "#core/terminal";
+import { t } from "#core/texts";
 
 /**
  * Errores para agentes (E1): el código, lo que falta y el comando que lo arregla.
@@ -59,7 +60,7 @@ export function describeCliError(error, args = []) {
 
 /** El error para una persona (TR3, 1.7.3): qué pasó, lo que falta y, si se sabe, la orden que lo arregla. */
 const personError = ({ message, missing, fix }, ui) => render([{ status: "fail", text: message },
-  missing.length ? `Falta: ${missing.join(", ")}` : null, fix ? { next: fix } : null], ui);
+  missing.length ? t`Falta: ${missing.join(", ")}` : null, fix ? { next: fix } : null], ui);
 
 /** Frontera de la CLI: escribe el error en el modo pedido y fija el código de salida. */
 export function reportCliError(error, args = [], { stream = process.stderr, env = process.env } = {}) {

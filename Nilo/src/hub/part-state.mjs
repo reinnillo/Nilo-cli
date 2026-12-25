@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { readHubConfig, readHubFile } from "#hub/hub";
 import { contractProblem } from "#hub/contract-digest";
 
@@ -49,16 +50,16 @@ async function delivered(part, env) {
  * hora, sin comparar relojes («según publicó a las X»).
  */
 export function describePart(part) {
-  if (!part) return "el encargo no está en el hub de esta máquina (nilo hub:sync baja lo último)";
-  const who = `${part.project} (máquina ${part.machine})`;
-  const wake = part.last_wake_at ? `último despertar publicado ${part.last_wake_at}` : "sin despertares publicados";
+  if (!part) return t("el encargo no está en el hub de esta máquina (nilo hub:sync baja lo último)");
+  const who = t`${part.project} (máquina ${part.machine})`;
+  const wake = part.last_wake_at ? t`último despertar publicado ${part.last_wake_at}` : t("sin despertares publicados");
   const status = part.status;
-  if (!status) return `${who} sin despertar: aún no tomó el encargo (${wake})`;
-  const at = status.at ? `según publicó el ${status.at}` : "sin hora publicada";
-  if (status.state === "delivered") return `${who} entregó su parte (${at})${status.contract ? `: contrato ${status.contract.id}` : ""}`;
-  if (status.state === "paused") return `${who} en pausa${status.until ? ` hasta ${status.until}` : ""} (${at}; ${wake})`;
-  if (status.state === "waiting-owner") return `${who} esperando al propietario: ${status.pending ?? "hay"} pregunta(s) en su Human-Gate (${at}; ${wake})`;
-  return `${who} trabajando en su parte (${at}; ${wake})`;
+  if (!status) return t`${who} sin despertar: aún no tomó el encargo (${wake})`;
+  const at = status.at ? t`según publicó el ${status.at}` : t("sin hora publicada");
+  if (status.state === "delivered") return t`${who} entregó su parte (${at})${status.contract ? t`: contrato ${status.contract.id}` : ""}`;
+  if (status.state === "paused") return t`${who} en pausa${status.until ? t` hasta ${status.until}` : ""} (${at}; ${wake})`;
+  if (status.state === "waiting-owner") return t`${who} esperando al propietario: ${status.pending ?? t("hay")} pregunta(s) en su Human-Gate (${at}; ${wake})`;
+  return t`${who} trabajando en su parte (${at}; ${wake})`;
 }
 
 /** El veredicto de una referencia de parte, con la forma del de una unit (`#work/dependency-graph`). */

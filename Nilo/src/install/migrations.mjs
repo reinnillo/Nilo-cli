@@ -1,4 +1,5 @@
 import { usageError } from "#core/error-class";
+import { p, t } from "#core/texts";
 import { cleanExpired } from "#work/runtime-cleanup";
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -81,7 +82,7 @@ async function retiredRoleFiles(root) {
 // categoría e2e cuyo comando no existe allí, y como la selección del plan es
 // por categoría y no por scope, entraría al bucket requerido y fallaría.
 function transformConfig(config, { seedHarnessSelfTest = false } = {}) {
-  if (!LEGACY_CONFIGS.has(config.schema_version)) throw new Error(`upgrade no reconoce config ${config.schema_version}`);
+  if (!LEGACY_CONFIGS.has(config.schema_version)) throw new Error(t`upgrade no reconoce config ${config.schema_version}`);
   // 13.0.0 (M1): el config queda en su forma de 13.0.0, con la política del paquete y lo que es del proyecto.
   return config13({ ...config, quality: { ...(config.quality ?? {}), validations: [
     ...(config.quality?.validations ?? []).filter((entry) => !HARNESS_SELF_TEST_IDS.includes(entry?.id)),
@@ -105,7 +106,7 @@ async function findingLifecycleTargets(root) {
       const path = join(unitDirectory, file.name);
       const finding = await readJson(path);
       if ((finding.lifecycle === undefined) !== (finding.lifecycle_sha256 === undefined)) {
-        throw new Error(`finding lifecycle incompleto: ${unit.name}/${file.name}`);
+        throw new Error(t`finding lifecycle incompleto: ${unit.name}/${file.name}`);
       }
       const migrated = finding.lifecycle === undefined
         ? { ...finding, lifecycle: { status: "OPEN", resolution: null } }
@@ -283,8 +284,8 @@ async function treeStandardMigration(root) {
     const renumber = Object.values(files).some(({ tree }) => unnumbered(tree));
     const unmarked = Boolean(files.active) && !isMarkedForRestructure(files.active.tree);
     const reasons = [
-      ...(unmarked && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind)) ? ["árbol sin fases con tipo"] : []),
-      ...(unmarked && declarationErrors("initiative", files.active.tree).length ? ["declarar propósito y publicación"] : []),
+      ...(unmarked && (files.active.tree.phases ?? []).some((phase) => !isPhaseKind(phase?.kind)) ? [t("árbol sin fases con tipo")] : []),
+      ...(unmarked && declarationErrors("initiative", files.active.tree).length ? [t("declarar propósito y publicación")] : []),
     ];
     const mark = reasons.length > 0;
     const updated = Object.values(files).some((file) => file.updated);
@@ -451,8 +452,8 @@ async function assertUpgradableVersion(project) {
   const manifest = await readJson(join(project, ".Nilo", "manifest.json")).catch(() => null);
   const installed = releaseOfProduct(manifest?.product);
   if (releaseAtLeast(installed, { version: UPGRADE_FROM })) return installed;
-  throw new Error(`UPGRADE-FROM-TOO-OLD: el proyecto está en ${releaseName(installed)} y Nilo ${VERSION} sólo sube desde una versión ${olderNumbering(UPGRADE_FROM)} o posterior. `
-    + `Súbelo primero con el tarball ${olderNumbering("12.x")} que te dio quien te entregó Nilo (npx -y ./nilo-cli-12.x.y.tgz upgrade --apply --project RUTA) y después con esta versión`);
+  throw new Error(t(p`UPGRADE-FROM-TOO-OLD: el proyecto está en ${releaseName(installed)} y Nilo ${VERSION} sólo sube desde una versión ${olderNumbering(UPGRADE_FROM)} o posterior. `,
+    p`Súbelo primero con el tarball ${olderNumbering("12.x")} que te dio quien te entregó Nilo (npx -y ./nilo-cli-12.x.y.tgz upgrade --apply --project RUTA) y después con esta versión`));
 }
 
 /**
@@ -464,13 +465,13 @@ async function assertUpgradableVersion(project) {
 async function assertEcosystemRoot(root, config) {
   if (!config) {
     if (!(await exists(join(root, ECOSYSTEM_LOCATOR)))) return;
-    throw new Error(`UPGRADE-ECOSYSTEM-ROOT-INSTALL: ${root} es la raíz de un ecosistema de una versión vieja, y ahora es la instalación de todos sus servicios. `
-      + `Instálala con nilo init --project ${root} y después sube con nilo upgrade --apply --project ${root}`);
+    throw new Error(t(p`UPGRADE-ECOSYSTEM-ROOT-INSTALL: ${root} es la raíz de un ecosistema de una versión vieja, y ahora es la instalación de todos sus servicios. `,
+      p`Instálala con nilo init --project ${root} y después sube con nilo upgrade --apply --project ${root}`));
   }
   if (config.knowledge?.mode !== "ecosystem" || await exists(join(root, ECOSYSTEM_LOCATOR))) return;
   const ecosystem = await legacyEcosystemRoot(dirname(root));
-  throw new Error(`UPGRADE-ECOSYSTEM-SERVICE: ${root} es un servicio del ecosistema${ecosystem ? ` de ${ecosystem}` : ""}; ahora hay una instalación por raíz `
-    + `y se sube la raíz, que archiva la de cada servicio: nilo upgrade --apply --project ${ecosystem ?? "RAÍZ"}`);
+  throw new Error(t(p`UPGRADE-ECOSYSTEM-SERVICE: ${root} es un servicio del ecosistema${ecosystem ? t` de ${ecosystem}` : ""}; ahora hay una instalación por raíz `,
+    p`y se sube la raíz, que archiva la de cada servicio: nilo upgrade --apply --project ${ecosystem ?? t("RAÍZ")}`));
 }
 
 export async function planUpgrade({ project = ".", env = process.env } = {}) {
@@ -612,16 +613,16 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...(legacy15.report ? { legacy_15: legacy15.report } : {}),
     ...(legacy16.report || requestDependencies.length || ecosystem ? { legacy_16: { ...(legacy16.report ?? {}), ...(ecosystem ? { ecosystem: ecosystem.report } : {}),
       ...(requestDependencies.length ? { request_dependencies: requestDependencies,
-        request_dependencies_next: "estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)" } : {}) } } : {}),
+        request_dependencies_next: t("estas units dejan de esperar la petición a otro servicio: el planner decide si su trabajo es otra unit de la que dependan (nilo work:update)") } : {}) } } : {}),
     ...configReport,
     release_22: release22.report,
     ...(usageLedger.report ? { usage_ledger: usageLedger.report } : {}),
     ...(scm ? { scm: scm.report } : {}),
     ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
-      detail: "sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca" } } : {}),
+      detail: t("sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca") } } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
-      next: "no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)" } } : {}),
+      next: t("no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)") } } : {}),
     queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
     _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
     _services: ecosystem?.services ?? [], _journaled: journaled };
@@ -631,7 +632,7 @@ async function assertQueueSnapshot(plan) {
   const current = await snapshotQueue(plan.project);
   const expected = canonicalJson(plan.queue_snapshot);
   const actual = canonicalJson(current.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })));
-  if (expected !== actual) throw new Error("queue cambió durante el upgrade; vuelve a ejecutar el preview para tomar un snapshot estable");
+  if (expected !== actual) throw new Error(t("queue cambió durante el upgrade; vuelve a ejecutar el preview para tomar un snapshot estable"));
 }
 
 async function createBackup(plan) {
@@ -652,7 +653,7 @@ async function createBackup(plan) {
       await mkdir(resolve(backupPath, ".."), { recursive: true });
       await copyFile(item.path, backupPath);
       digest = sha256(await readFile(backupPath));
-      if (digest !== sha256(await readFile(item.path))) throw new Error(`backup no verificable: ${item.relative_path}`);
+      if (digest !== sha256(await readFile(item.path))) throw new Error(t`backup no verificable: ${item.relative_path}`);
     }
     entries.push({ label: item.label, target_root: item.root, relative_path: item.relative_path, existed,
       source_sha256: existed ? digest : null, backup_path: existed ? normalized(relative(backupRoot, backupPath)) : null, backup_sha256: digest });
@@ -675,7 +676,7 @@ function assertContained(root, path, label) {
   const child = relative(resolve(root), resolve(path));
   if (!child || child.startsWith("..") || isAbsolute(child)) {
     if (!child) return resolve(path);
-    throw new Error(`${label} fuera de la raíz permitida`);
+    throw new Error(t`${label} fuera de la raíz permitida`);
   }
   return resolve(path);
 }
@@ -685,7 +686,7 @@ async function assertPhysicalContainment(root, path, label) {
   let existing = lexical;
   while (!(await exists(existing))) {
     const parent = dirname(existing);
-    if (parent === existing) throw new Error(`${label} sin ancestro verificable`);
+    if (parent === existing) throw new Error(t`${label} sin ancestro verificable`);
     existing = parent;
   }
   const [physicalRoot, physicalExisting] = await Promise.all([realpath(root), realpath(existing)]);
@@ -700,50 +701,50 @@ async function assertPhysicalContainment(root, path, label) {
 function backupBase(project, backupRoot) {
   const upgrades = join(resolve(project), ".Nilo", "runtime", "upgrades");
   const [version, id, ...rest] = relative(upgrades, resolve(backupRoot)).split(sep);
-  if (!/^\d+\.\d+\.\d+$/.test(version) || !id || rest.length) throw new Error("backup fuera de .Nilo/runtime/upgrades/VERSION/COPIA");
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !id || rest.length) throw new Error(t("backup fuera de .Nilo/runtime/upgrades/VERSION/COPIA"));
   return join(upgrades, version);
 }
 
 async function validateBackupManifest(manifest, backupRoot, { project = null } = {}) {
-  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("backup manifest inválido");
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error(t("backup manifest inválido"));
   for (const field of ["schema_version", "backup_id", "project", "mode", "migration_plan_sha256", "created_at", "entries", "authority_roots", "manifest_sha256"]) {
-    if (!(field in manifest)) throw new Error(`backup manifest sin ${field}`);
+    if (!(field in manifest)) throw new Error(t`backup manifest sin ${field}`);
   }
-  if (manifest.schema_version !== BACKUP_FORMAT || !isAbsolute(manifest.project)) throw new Error("backup manifest schema/project inválido");
-  if (!BACKUP_MODES.has(manifest.mode)) throw new Error("backup manifest mode inválido");
+  if (manifest.schema_version !== BACKUP_FORMAT || !isAbsolute(manifest.project)) throw new Error(t("backup manifest schema/project inválido"));
+  if (!BACKUP_MODES.has(manifest.mode)) throw new Error(t("backup manifest mode inválido"));
   if (!Array.isArray(manifest.authority_roots) || !manifest.authority_roots.length || manifest.authority_roots.some((root) => !isAbsolute(root))) {
-    throw new Error("backup manifest authority_roots inválido");
+    throw new Error(t("backup manifest authority_roots inválido"));
   }
-  if (!Array.isArray(manifest.entries)) throw new Error("backup manifest entries inválido");
+  if (!Array.isArray(manifest.entries)) throw new Error(t("backup manifest entries inválido"));
   const expectedBackupBase = backupBase(manifest.project, backupRoot);
   await assertPhysicalContainment(expectedBackupBase, backupRoot, "backupRoot");
-  if (project && !samePath(manifest.project, project)) throw new Error("backup pertenece a otro proyecto");
+  if (project && !samePath(manifest.project, project)) throw new Error(t("backup pertenece a otro proyecto"));
   const manifestRoots = manifest.authority_roots.map((root) => resolve(root));
-  if (!manifestRoots.some((root) => samePath(root, manifest.project))) throw new Error("backup no autoriza project root");
-  if (manifest.mode === "standalone" && manifestRoots.length !== 1) throw new Error("backup standalone contiene autoridades extra");
+  if (!manifestRoots.some((root) => samePath(root, manifest.project))) throw new Error(t("backup no autoriza project root"));
+  if (manifest.mode === "standalone" && manifestRoots.length !== 1) throw new Error(t("backup standalone contiene autoridades extra"));
   // Una instalación sólo responde por lo que hay bajo ella.
   if (manifest.mode === INSTALLATION_MODE) for (const root of manifestRoots) assertContained(manifest.project, root, "target_root");
   const targets = new Set(); const backups = new Set();
   for (const entry of manifest.entries) {
     if (!entry || typeof entry !== "object" || !isAbsolute(entry.target_root) || !manifestRoots.some((root) => samePath(root, entry.target_root))) {
-      throw new Error("backup entry target_root inválido");
+      throw new Error(t("backup entry target_root inválido"));
     }
     const relativePath = safeRelativePath(entry.relative_path, "relative_path");
     const targetPath = underRoot(entry.target_root, relativePath);
     await assertPhysicalContainment(entry.target_root, targetPath, "target");
     const targetKey = `${resolve(entry.target_root)}\0${relativePath}`.toLowerCase();
-    if (targets.has(targetKey)) throw new Error(`backup target duplicado: ${relativePath}`);
+    if (targets.has(targetKey)) throw new Error(t`backup target duplicado: ${relativePath}`);
     targets.add(targetKey);
-    if (typeof entry.existed !== "boolean") throw new Error(`backup entry existed inválido: ${relativePath}`);
+    if (typeof entry.existed !== "boolean") throw new Error(t`backup entry existed inválido: ${relativePath}`);
     if (entry.existed) {
       const backupPath = safeRelativePath(entry.backup_path, "backup_path");
       const sourcePath = underRoot(backupRoot, backupPath);
       await assertPhysicalContainment(backupRoot, sourcePath, "backup_path");
-      if (backups.has(backupPath.toLowerCase())) throw new Error(`backup_path duplicado: ${backupPath}`);
+      if (backups.has(backupPath.toLowerCase())) throw new Error(t`backup_path duplicado: ${backupPath}`);
       backups.add(backupPath.toLowerCase());
-      if (!/^[a-f0-9]{64}$/.test(entry.backup_sha256 ?? "")) throw new Error(`backup hash inválido: ${relativePath}`);
-      if (entry.source_sha256 !== entry.backup_sha256) throw new Error(`source/backup hash no coincide: ${relativePath}`);
-    } else if (entry.backup_path !== null || entry.backup_sha256 !== null) throw new Error(`backup inexistente con payload: ${relativePath}`);
+      if (!/^[a-f0-9]{64}$/.test(entry.backup_sha256 ?? "")) throw new Error(t`backup hash inválido: ${relativePath}`);
+      if (entry.source_sha256 !== entry.backup_sha256) throw new Error(t`source/backup hash no coincide: ${relativePath}`);
+    } else if (entry.backup_path !== null || entry.backup_sha256 !== null) throw new Error(t`backup inexistente con payload: ${relativePath}`);
   }
 }
 
@@ -751,11 +752,11 @@ export async function verifyBackup(backupRoot, options = {}) {
   const manifest = await readJson(join(backupRoot, "backup-manifest.json"));
   await validateBackupManifest(manifest, backupRoot, options);
   const { manifest_sha256, ...body } = manifest;
-  if (sha256(body) !== manifest_sha256) throw new Error("backup manifest modificado");
+  if (sha256(body) !== manifest_sha256) throw new Error(t("backup manifest modificado"));
   for (const entry of manifest.entries) {
     if (!entry.existed) continue;
     const path = underRoot(backupRoot, safeRelativePath(entry.backup_path, "backup_path"));
-    if (!(await exists(path)) || sha256(await readFile(path)) !== entry.backup_sha256) throw new Error(`backup corrupto: ${entry.relative_path}`);
+    if (!(await exists(path)) || sha256(await readFile(path)) !== entry.backup_sha256) throw new Error(t`backup corrupto: ${entry.relative_path}`);
   }
   return { ok: true, entries: manifest.entries.length, manifest_sha256 };
 }
@@ -799,7 +800,7 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
     for (const item of plan._targets) {
       if (sha256(item.content) === await currentHash(item.path)) continue;
       await writeBytesAtomic(item.path, item.content);
-      if (sha256(await readFile(item.path)) !== sha256(item.content)) throw new Error(`post-write hash incorrecto: ${item.relative_path}`);
+      if (sha256(await readFile(item.path)) !== sha256(item.content)) throw new Error(t`post-write hash incorrecto: ${item.relative_path}`);
     }
     // Después de escribir: si algo falla antes, el rollback restaura y estos
     // ficheros no llegaron a desaparecer.
@@ -825,7 +826,7 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
     await generateCurrent(plan.project);
   } catch (error) {
     await restoreBackup(backupRoot);
-    throw new Error(`${error.message}; rollback automático verificado`);
+    throw new Error(t`${error.message}; rollback automático verificado`);
   }
   const receipt = { schema_version: BACKUP_FORMAT, migration: plan.migration, plan_sha256: plan.plan_sha256,
     backup: backupRoot, applied_at: new Date().toISOString(),
@@ -854,7 +855,7 @@ async function registeredMachine(project, env) {
 }
 
 function resolveBackupRoot(project, backup) {
-  if (!backup || !isAbsolute(backup)) throw usageError("upgrade:rollback requiere --backup absoluto");
+  if (!backup || !isAbsolute(backup)) throw usageError(t("upgrade:rollback requiere --backup absoluto"));
   backupBase(project, backup);
   return resolve(backup);
 }
@@ -881,7 +882,7 @@ async function restoreBackup(backupRoot, options = {}) {
     if (entry.existed) {
       const source = underRoot(backupRoot, safeRelativePath(entry.backup_path, "backup_path"));
       await writeBytesAtomic(targetPath, await readFile(source));
-      if (sha256(await readFile(targetPath)) !== entry.backup_sha256) throw new Error(`rollback no verificable: ${entry.relative_path}`);
+      if (sha256(await readFile(targetPath)) !== entry.backup_sha256) throw new Error(t`rollback no verificable: ${entry.relative_path}`);
     } else await rm(targetPath, { force: true });
   }
   return { ok: true, entries: manifest.entries.length };

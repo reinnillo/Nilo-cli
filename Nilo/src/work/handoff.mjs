@@ -2,12 +2,13 @@ import { readFile, rename } from "node:fs/promises";
 import { createFileSafely } from "#core/files";
 import { writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { p, t, toAgent } from "#core/texts";
 import { listWorkItems } from "#work/work-items";
 import { heldBy } from "#work/human-gate";
 import { selectCurrent } from "#work/unit-states";
 import { withoutPaused } from "#work/stream-paused";
 
-function bullets(values, empty = "- Ninguno") {
+function bullets(values, empty = t("- Ninguno")) {
   return values.length ? values.map((value) => `- \`${value}\``).join("\n") : empty;
 }
 
@@ -17,17 +18,17 @@ export async function currentHumanGate(root, item) {
   return held.length ? held.map((question) => `${question.id}: ${question.question}`).join(" | ") : null;
 }
 
-export function renderHandoff(projectName, docsRoot, item, humanGate = null) {
-  if (!item) return `# ${projectName} — handoff operativo\n\nNo hay work-items abiertos.\n`;
-  return `# ${projectName} — handoff operativo\n\n` +
-    `WORK-ITEM: ${item.id}\nSTATUS: ${item.status}\nRISK: ${item.risk}\nHUMAN-GATE: ${humanGate ?? "none"}\n\n` +
-    `## Objetivo\n\n${item.goal}\n\n` +
-    `## Read-set\n\n${bullets(item.read_set)}\n\n` +
-    `## Write-set\n\n${bullets(item.write_set)}\n\n` +
-    `## Aceptación\n\n${bullets(item.acceptance, "- Pendiente de definir")}\n\n` +
-    `## Pruebas\n\n${bullets(item.tests, "- Pendiente de definir")}\n\n` +
-    "";
-}
+export function renderHandoff(projectName, docsRoot, item, humanGate = null) { return toAgent(() => {
+  if (!item) return t`# ${projectName} — handoff operativo\n\nNo hay work-items abiertos.\n`;
+  return t(p`# ${projectName} — handoff operativo\n\n`,
+    p`WORK-ITEM: ${item.id}\nSTATUS: ${item.status}\nRISK: ${item.risk}\nHUMAN-GATE: ${humanGate ?? "none"}\n\n`,
+    p`## Objetivo\n\n${item.goal}\n\n`,
+    p`## Read-set\n\n${bullets(item.read_set)}\n\n`,
+    p`## Write-set\n\n${bullets(item.write_set)}\n\n`,
+    p`## Aceptación\n\n${bullets(item.acceptance, t("- Pendiente de definir"))}\n\n`,
+    p`## Pruebas\n\n${bullets(item.tests, t("- Pendiente de definir"))}\n\n`,
+    "");
+}); }
 
 /** La unit actual y lo que de ella retiene el Human-Gate, con la config del proyecto. */
 async function currentState(root) {
@@ -53,7 +54,7 @@ export async function generateCurrent(project = ".") {
     project: { name: config.project.name },
     adoption_mode: config.adoption.mode,
     status: item?.status ?? "IDLE",
-    goal: item?.goal ?? "No hay work-items abiertos; el propietario debe definir el siguiente objetivo.",
+    goal: item?.goal ?? t("No hay work-items abiertos; el propietario debe definir el siguiente objetivo."),
     // Lo que retiene ahora el Human-Gate de su initiative: una pregunta respondida no lo hace (#72).
     human_gate: humanGate,
     work_item_id: item?.id ?? null,
@@ -75,7 +76,7 @@ export async function writeHandoff(project = ".") {
   const paths = harnessPaths(root);
   const handoff = await renderCurrentHandoff(root);
   const temporary = `${paths.handoff}.next`;
-  if (await exists(temporary)) throw new Error(`Existe un handoff temporal sin reconciliar: ${temporary}`);
+  if (await exists(temporary)) throw new Error(t`Existe un handoff temporal sin reconciliar: ${temporary}`);
   await createFileSafely(temporary, handoff);
   await rename(temporary, paths.handoff);
   return { path: ".Nilo/HANDOFF.md", handoff };

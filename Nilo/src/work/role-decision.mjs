@@ -1,6 +1,7 @@
 import { UNIT_REF, assertString } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { retiredRoleError } from "#agents/roles";
@@ -24,9 +25,9 @@ export async function recordDecision({ project = ".", id, sessionId, decision, r
   assertString(id, "id", { pattern: UNIT_REF });
   if (role !== undefined && role !== null && role !== ORCHESTRATOR_ACTOR) {
     throw retiredRoleError(role)
-      ?? new Error(`ROLE-DECISION-SESSION: la decisión la registra la sesión del orchestrator con --session-id; --role ${role} ya no decide`);
+      ?? new Error(t`ROLE-DECISION-SESSION: la decisión la registra la sesión del orchestrator con --session-id; --role ${role} ya no decide`);
   }
-  if (typeof decision !== "string" || decision.trim().length < 12) throw new Error("ROLE-DECISION-REQUIRED: --decision dice qué se decidió y por qué");
+  if (typeof decision !== "string" || decision.trim().length < 12) throw new Error(t("ROLE-DECISION-REQUIRED: --decision dice qué se decidió y por qué"));
   const root = await resolveProject(project);
   const { session } = await requirePlanningAuthority(root, { ...credentials, sessionId, unitId: id });
   return withLock(harnessPaths(root).locks, "control", async () => {

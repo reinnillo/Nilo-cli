@@ -6,6 +6,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { HEARTBEAT_MS } from "#core/processes";
 import { STALE_AFTER_MS } from "#agents/external-runs";
+import { t } from "#core/texts";
 
 /**
  * El almacén de los runs de bloque (BL2, 1.3.0): la aceptación y la auditoría
@@ -27,7 +28,7 @@ export const newBlockRunId = () => `blk-${Date.now().toString(36)}-${randomBytes
 
 /** El directorio de un run: su registro y el log de su supervisor. */
 export function blockRunDirectory(root, runId) {
-  if (!/^blk-[a-z0-9]+-[a-f0-9]{6}$/.test(String(runId ?? ""))) throw new Error(`BLOCK-RUN-UNKNOWN: «${runId}» no es el id de un run de bloque (blk-…)`);
+  if (!/^blk-[a-z0-9]+-[a-f0-9]{6}$/.test(String(runId ?? ""))) throw new Error(t`BLOCK-RUN-UNKNOWN: «${runId}» no es el id de un run de bloque (blk-…)`);
   return join(directory(root), runId);
 }
 
@@ -53,7 +54,7 @@ export async function readBlockRunRecord(root, runId) {
 /** El run como se lee: un `RUNNING` sin latido sale cortado. */
 export async function readBlockRun(root, runId, { now = Date.now() } = {}) {
   const run = await readBlockRunRecord(root, runId);
-  if (!run) throw new Error(`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
+  if (!run) throw new Error(t`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
   return withStaleCut(run, { now });
 }
 

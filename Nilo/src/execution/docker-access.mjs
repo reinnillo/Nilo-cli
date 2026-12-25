@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { sha256 } from "#core/json";
 import { ownerHome } from "#core/paths";
+import { t, toAgent } from "#core/texts";
 import { insideWall } from "#core/wall";
 
 /**
@@ -11,7 +12,7 @@ import { insideWall } from "#core/wall";
  */
 
 /** Lo que un agente tiene que saber de él; nada de esto se ve desde dentro. */
-export const PROJECT_DOCKER_NOTE = "Este proyecto tiene su propio Docker, y `docker` y `docker compose` ya hablan con él: construye y prueba ahí lo que haga falta. Lo que abra un contenedor se ve en la dirección de NILO_DOCKER_ADDRESS, no en localhost, y sólo se puede montar la carpeta del proyecto.";
+export const PROJECT_DOCKER_NOTE = toAgent(() => t("Este proyecto tiene su propio Docker, y `docker` y `docker compose` ya hablan con él: construye y prueba ahí lo que haga falta. Lo que abra un contenedor se ve en la dirección de NILO_DOCKER_ADDRESS, no en localhost, y sólo se puede montar la carpeta del proyecto."));
 
 const VARIABLES = Object.freeze(["DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "NILO_DOCKER_ADDRESS"]);
 

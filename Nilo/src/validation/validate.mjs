@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { t } from "#core/texts";
 import { CANONICAL_CONFIG, managedContentMatches } from "#install/install";
 import { canonicalJson } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
@@ -25,13 +26,13 @@ function check(condition, id, detail, errors) {
 function exactKeys(value, expected, label, errors) {
   const actual = Object.keys(value ?? {}).sort();
   const wanted = [...expected].sort();
-  check(JSON.stringify(actual) === JSON.stringify(wanted), label, `campos ${actual.join(", ")} != ${wanted.join(", ")}`, errors);
+  check(JSON.stringify(actual) === JSON.stringify(wanted), label, t`campos ${actual.join(", ")} != ${wanted.join(", ")}`, errors);
 }
 
 function allowedKeys(value, required, allowed, label, errors) {
   const actual = Object.keys(value ?? {});
-  for (const key of required) check(actual.includes(key), label, `falta ${key}`, errors);
-  for (const key of actual) check(allowed.includes(key), label, `campo desconocido ${key}`, errors);
+  for (const key of required) check(actual.includes(key), label, t`falta ${key}`, errors);
+  for (const key of actual) check(allowed.includes(key), label, t`campo desconocido ${key}`, errors);
 }
 
 /**
@@ -46,14 +47,14 @@ function allowedKeys(value, required, allowed, label, errors) {
  * a warning.
  */
 export async function validateProject(project = ".", { scope = "global-health" } = {}) {
-  if (scope !== "global-health" && scope !== "integrity") throw new Error("validate --scope acepta global-health o integrity");
+  if (scope !== "global-health" && scope !== "integrity") throw new Error(t("validate --scope acepta global-health o integrity"));
   const integrity = scope === "integrity";
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   const errors = [];
   const warnings = [];
   for (const [id, path] of Object.entries({ config: paths.config, current: paths.current, manifest: paths.manifest })) {
-    check(await exists(path), id, `falta ${path}`, errors);
+    check(await exists(path), id, t`falta ${path}`, errors);
   }
   if (errors.length) return { root, scope: integrity ? "CANDIDATE_INTEGRITY" : "GLOBAL_HEALTH", candidate_effect: integrity ? "blocking" : "none", ok: false, errors, warnings, counts: {} };
 
@@ -70,7 +71,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   const configFields = ["$schema", "schema_version", "project", "adoption", "paths", "scm", "agent_runtime",
     "execution", "quality", "validation", "security_adversary"];
   if (config.schema_version !== CANONICAL_CONFIG.version) {
-    errors.push(`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);
+    errors.push(t`config-version: ${config.schema_version} no es ${CANONICAL_CONFIG.version}; súbelo con nilo upgrade --apply`);
   } else {
     // Lo que el proyecto declara después de instalar, si lo declara: el despliegue, las rutas de interfaz y si su
     // exploración es obligatoria (18.0.0, que además los llena desde lo que prueba).
@@ -81,7 +82,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
     check(config.paths?.roles === ".Nilo/roles", "roles-path", config.paths?.roles, errors);
     for (const [section, expected] of [["execution", CANONICAL_CONFIG.execution], ["validation", CANONICAL_CONFIG.validation],
       ["security_adversary", CANONICAL_CONFIG.securityAdversary]]) {
-      check(canonicalJson(config[section]) === canonicalJson(expected), `${section}-policy`, "no es la política del paquete; nilo upgrade --apply la repone", errors);
+      check(canonicalJson(config[section]) === canonicalJson(expected), `${section}-policy`, t("no es la política del paquete; nilo upgrade --apply la repone"), errors);
     }
     const agentRuntimeFields = Object.keys(CANONICAL_CONFIG.agentRuntime);
     allowedKeys(config.agent_runtime, agentRuntimeFields, [...agentRuntimeFields, ...CANONICAL_CONFIG.projectAgentRuntime], "config-agent-runtime", errors);
@@ -101,7 +102,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   try { docsRoot = safeRelativePath(config.paths?.docs, "paths.docs"); } catch (error) { errors.push(`docs-root: ${error.message}`); }
   if (docsRoot) {
     if (docsRoot !== "docs" && await exists(join(root, "docs")) && (await readdir(join(root, "docs"))).length) {
-      warnings.push(`docs humano preservado; catálogo del harness en ${docsRoot}`);
+      warnings.push(t`docs humano preservado; catálogo del harness en ${docsRoot}`);
     }
   }
 
@@ -111,13 +112,13 @@ export async function validateProject(project = ".", { scope = "global-health" }
   try {
     const reconciliation = await reconcileWorkTree({ project: root });
     if (!reconciliation.ok) errors.push(...reconciliation.diagnostics.map((entry) => `work-tree: ${entry}`));
-    else if (reconciliation.actions.length) warnings.push(`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")})`);
+    else if (reconciliation.actions.length) warnings.push(t`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")})`);
     else await verifyWorkTree({ project: root });
   } catch (error) { errors.push(`work-tree: ${error.message}`); }
   try {
     const initiatives = await unregisteredInitiatives(root);
     errors.push(...initiatives.errors.map((error) => `initiative: ${error}`));
-    errors.push(...initiatives.unregistered.map((id) => `initiative no registrada: ${id}`));
+    errors.push(...initiatives.unregistered.map((id) => t`initiative no registrada: ${id}`));
   } catch (error) { errors.push(`initiative: ${error.message}`); }
   // Las dependencias cruzadas que ya había antes de 19.0.0 se avisan: no paran el trabajo en curso (N3).
   try {
@@ -137,7 +138,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   check(current.work_item_id === (selected?.id ?? null), "current-work-item", `${current.work_item_id} != ${selected?.id ?? null}`, errors);
   if (selected) {
     check(current.status === selected.status, "current-status", `${current.status} != ${selected.status}`, errors);
-    check(current.goal === selected.goal, "current-goal", "no coincide con work-item", errors);
+    check(current.goal === selected.goal, "current-goal", t("no coincide con work-item"), errors);
   }
   // HANDOFF.md es bajo demanda desde 15.0.0 (C3): una foto que alguien pidió, no estado que validar.
 
@@ -160,7 +161,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   for (const entry of manifest.managed ?? []) {
     const path = underRoot(root, entry.path);
     if (!(await exists(path))) {
-      warnings.push(`managed missing: ${entry.path}; lo repone nilo upgrade --apply`);
+      warnings.push(t`managed missing: ${entry.path}; lo repone nilo upgrade --apply`);
       continue;
     }
     if (entry.kind === "documentation" || entry.kind === "runtime-state"

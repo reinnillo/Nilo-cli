@@ -5,6 +5,7 @@
  * (la página, CV1, 1.8.0) trae su `confirm`, y `signal` si se puede dejar a medias.
  */
 
+import { t } from "#core/texts";
 export const cancelled = (error) => error?.code === "CANCELLED";
 
 /** El motivo de un fallo para quien no lee registros: sin el código con que se guarda. */
@@ -19,11 +20,11 @@ export function assertAttending(signal) {
 export async function confirm(ui, question, byDefault = true) {
   if (ui.confirm) return ui.confirm(question);
   for (;;) {
-    const answer = (await ui.ask(`${question} (${byDefault ? "S/n" : "s/N"}) `)).toLowerCase();
+    const answer = (await ui.ask(`${question} (${byDefault ? t("S/n") : t("s/N")}) `)).toLowerCase();
     if (!answer) return byDefault;
-    if (["s", "si", "sí", "y", "yes"].includes(answer)) return true;
+    if (["s", "si", t("sí"), "y", "yes"].includes(answer)) return true;
     if (["n", "no"].includes(answer)) return false;
-    ui.say(["Contesta s o n."]);
+    ui.say([t("Contesta s o n.")]);
   }
 }
 
@@ -31,7 +32,7 @@ export async function confirm(ui, question, byDefault = true) {
 export async function choose(ui, question, options, byDefault = null) {
   ui.say([question, ...options.map(([, label], index) => `  ${index + 1}. ${label}`)]);
   for (;;) {
-    const answer = await ui.ask(`Elige del 1 al ${options.length}${byDefault ? ` (Intro: ${byDefault})` : ""}: `);
+    const answer = await ui.ask(t`Elige del 1 al ${options.length}${byDefault ? t` (Intro: ${byDefault})` : ""}: `);
     const index = (answer === "" && byDefault ? byDefault : Number(answer)) - 1;
     if (options[index]) return options[index][0];
   }

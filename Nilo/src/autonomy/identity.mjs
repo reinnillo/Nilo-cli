@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { readJson, writeJsonAtomic, IDENTITY_ID } from "#core/json";
 import { exists, ownerHome } from "#core/paths";
+import { t } from "#core/texts";
 
 /**
  * La identidad estable de la máquina y del proyecto (R1, 22.0.0).
@@ -38,7 +39,7 @@ export const projectIdentityPath = (root) => join(root, ".Nilo", IDENTITY_FILE);
 
 function assertIdentity(value, key, path) {
   if (!value || typeof value !== "object" || !IDENTITY_ID.test(value[key] ?? "")) {
-    throw new Error(`IDENTITY-INVALID: ${path} no tiene un ${key} válido (nombre-xxxxxx); no lo edites a mano: bórralo y Nilo crea otro`);
+    throw new Error(t`IDENTITY-INVALID: ${path} no tiene un ${key} válido (nombre-xxxxxx); no lo edites a mano: bórralo y Nilo crea otro`);
   }
   return value;
 }

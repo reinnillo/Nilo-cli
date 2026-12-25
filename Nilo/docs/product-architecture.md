@@ -1097,6 +1097,19 @@ propietario con `scm:use`.
 
 `uninstall` empieza como preview y preserva cualquier archivo modificado. La eliminación no es una vía para borrar documentación humana ni evidencia ajena.
 
+## En qué idioma habla Nilo
+
+- **A una persona, en el de su equipo** (inglés o español) o en el que eligió con `nilo language`: lo decide `#core/language`
+  y queda en `~/.nilo/language.json`. Un equipo que ya usaba Nilo antes de que hubiera dos sigue en español.
+- **A un agente, siempre en el mismo:** dos versiones de una instrucción acaban diciendo dos cosas. Quién lee lo dicen las
+  marcas de su entorno (`AGENT_MARKS`), y lo que un agente deja escrito para el propietario, o al revés, se escribe con
+  `toOwner` y `toAgent` (`#core/texts`).
+- **Un texto se escribe una vez, en español y en su sitio,** con `t`; su traducción vive en `src/core/locales/en/`, con el
+  mismo texto por clave. `language-catalog.test.mjs` exige que cada uno la tenga, con los mismos huecos, y que no sobre
+  ninguna; `english.test.mjs` recorre Nilo en inglés y no admite español.
+- **Los datos no se traducen:** estados, clases, identificadores y lo que un registro ya guardó quedan como se escribieron.
+  Lo que se compara con un texto guardado usa `stored` y `sameText`, que lo reconocen en los dos idiomas.
+
 ## Errores de la CLI
 
 Un error sale como `ERROR: ...` en stderr, como siempre. Con `--json-errors` o `NILO_JSON_ERRORS=1` sale como una línea JSON, `{"error":{"code","message","missing","fix"}}`: el código estable (el de `publicError` o el prefijo `CÓDIGO:` del mensaje), las flags obligatorias que faltan según la línea de uso de la ayuda y el comando `nilo ...` que el propio mensaje propone. `agents:hooks:sync` activa ese modo en el `env` de los agentes, así que leen errores estructurados sin interpretar prosa. El código de salida es por clase en los dos modos: 2 uso o argumentos, 3 gate o autorización, 4 conflicto de claim, 5 infraestructura y 1 el resto.

@@ -4,6 +4,7 @@ import { runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { accountKey, providerAccount } from "#agents/external-providers";
 import { DEFAULT_ACCOUNT, accountEnvironment, machinePaths, namedAccounts, parseAccount } from "#autonomy/machine";
+import { t } from "#core/texts";
 import { limitsDue, recordAccountLimits, recordLimitsProblem } from "#runtime/account-limits";
 import { claudeUsageReport } from "#runtime/usage-formats";
 
@@ -29,7 +30,7 @@ async function ask({ provider, name }, agent, { env, now, run }) {
   const { home } = machinePaths(env);
   await mkdir(home, { recursive: true });
   const result = await run(agent.command, agent.usage.args, { cwd: home, env: session.env, timeoutMs: TIMEOUT_MS });
-  const report = result.timedOut ? { problem: `${agent.name} no contestó en ${TIMEOUT_MS / 1000} s` } : REPORTS[provider](result.stdout);
+  const report = result.timedOut ? { problem: t`${agent.name} no contestó en ${TIMEOUT_MS / 1000} s` } : REPORTS[provider](result.stdout);
   if (report.windows) await recordAccountLimits({ provider, account: name, windows: report.windows, source: "asked" }, { env, now });
   else await recordLimitsProblem({ provider, account: name, why: report.problem, spent: report.spent }, { env, now });
   return `${provider}:${name}`;
@@ -51,7 +52,7 @@ export async function refreshAccountLimits(accounts = null, { env = process.env,
     const version = await installedVersion(agent, env, run);
     if (!version) continue;
     if (compareReleases({ version }, { version: agent.usage.since }) < 0) {
-      for (const { name } of due) await recordLimitsProblem({ provider, account: name, why: `${agent.name} ${version} no lo dice sin gastar: hace falta ${agent.usage.since} o posterior` }, { env, now });
+      for (const { name } of due) await recordLimitsProblem({ provider, account: name, why: t`${agent.name} ${version} no lo dice sin gastar: hace falta ${agent.usage.since} o posterior` }, { env, now });
       continue;
     }
     asked.push(...await Promise.all(due.map((account) => ask(account, agent, { env, now, run }).catch(() => null))));

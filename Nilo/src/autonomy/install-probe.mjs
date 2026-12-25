@@ -7,6 +7,7 @@ import { resolveExecutable, systemRun } from "#core/system";
 import { DETACHED_UNIT_ENV, detachNilo } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { accountEnvironment, machineEnvironment, machinePaths, parseAccount, readMachine } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * La prueba de instalación de la autonomía (U3, 22.4.1).
@@ -45,7 +46,7 @@ function processAlive(pid) {
 /** Una comprobación: dónde se encontró, o por qué no. */
 async function locate(id, command, env) {
   try { return { id, ok: true, path: await resolveExecutable(command, env) }; } catch {
-    return { id, ok: false, why: `${command} no está en el PATH del timer: reinstala desde una terminal donde \`${command}\` funcione, o pon el PATH en autonomy.env` };
+    return { id, ok: false, why: t`${command} no está en el PATH del timer: reinstala desde una terminal donde \`${command}\` funcione, o pon el PATH en autonomy.env` };
   }
 }
 
@@ -71,7 +72,7 @@ export async function runWakeProbe({ env: timerEnv = process.env, detach = detac
     const started = await detach(["wake:probe-beat", "--wake-pid", String(process.pid), "--after-ms", String(afterMs)], paths.log, env, { unit: `nilo-${id}` });
     checks.push({ id: "detach", ok: true, ...(started?.unit ? { unit: started.unit } : {}) });
   } catch (error) {
-    checks.push({ id: "detach", ok: false, why: `no se pudo desacoplar el hijo de prueba: ${error.message}` });
+    checks.push({ id: "detach", ok: false, why: t`no se pudo desacoplar el hijo de prueba: ${error.message}` });
   }
   const result = { schema_version: "1.0.0", probe_id: id, at: now().toISOString(), wake_pid: process.pid, after_ms: afterMs, checks };
   await writeJsonAtomic(paths.result, result);
@@ -119,17 +120,17 @@ export async function proveInstallation(timer, { env = process.env, run = system
   for (const [command, args] of timer.probe ?? []) {
     const started = run(command, args);
     if (started.code !== 0) {
-      return { at, ok: false, checks: [{ id: "start", ok: false, why: `\`${[command, ...args].join(" ")}\` salió con ${started.code}: ${String(started.stderr || started.stdout).trim().slice(0, 300)}` }] };
+      return { at, ok: false, checks: [{ id: "start", ok: false, why: t`\`${[command, ...args].join(" ")}\` salió con ${started.code}: ${String(started.stderr || started.stdout).trim().slice(0, 300)}` }] };
     }
   }
   const result = await awaitFile(paths.result, { timeoutMs, intervalMs });
-  if (!result) return { at, ok: false, checks: [{ id: "start", ok: false, why: `el timer no corrió wake --probe en ${Math.round(timeoutMs / 1000)} s` }] };
+  if (!result) return { at, ok: false, checks: [{ id: "start", ok: false, why: t`el timer no corrió wake --probe en ${Math.round(timeoutMs / 1000)} s` }] };
   const checks = [...result.checks];
   if (checks.find((check) => check.id === "detach")?.ok) {
     const beat = await awaitFile(paths.beat, { timeoutMs: timeoutMs + result.after_ms, intervalMs });
-    checks.push(beat?.wake_ended ? { id: "survives", ok: true, detail: `el hijo seguía vivo ${Math.round(result.after_ms / 1000)} s después de terminar wake` }
-      : { id: "survives", ok: false, why: beat ? "wake no terminó mientras el hijo esperaba: la prueba no pudo ver su final"
-        : "lo que lanzó wake murió con él: el sistema mata lo que arranca el timer al terminar (en Linux, el cgroup del servicio)" });
+    checks.push(beat?.wake_ended ? { id: "survives", ok: true, detail: t`el hijo seguía vivo ${Math.round(result.after_ms / 1000)} s después de terminar wake` }
+      : { id: "survives", ok: false, why: beat ? t("wake no terminó mientras el hijo esperaba: la prueba no pudo ver su final")
+        : t("lo que lanzó wake murió con él: el sistema mata lo que arranca el timer al terminar (en Linux, el cgroup del servicio)") });
   }
   return { at, ok: checks.every((check) => check.ok), checks };
 }

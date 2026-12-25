@@ -9,6 +9,7 @@ import { sessionAccount } from "#autonomy/machine";
 import { hostAlive, hostProcess, readOwner } from "#core/process-owners";
 import { pidSpace } from "#core/process-records";
 import { agentProgram, windowsProcesses } from "#core/process-table";
+import { t } from "#core/texts";
 
 /**
  * Subagentes vivos de cada sesión (SL1, 7.0.0).
@@ -43,7 +44,7 @@ export function isLegacyRegistryName(name) {
   return name.startsWith("agents-") && name.endsWith(".json") && !/^agents-s-[0-9a-f]{64}\.json$/.test(name);
 }
 
-const LEGACY_REMEDY = "ejecuta nilo upgrade --apply y revisa los registros que no puedan verificarse";
+const LEGACY_REMEDY = t("ejecuta nilo upgrade --apply y revisa los registros que no puedan verificarse");
 
 async function legacyRegistryOf(root, sessionId) {
   const name = legacySessionName(sessionId);
@@ -68,8 +69,8 @@ export function subagentRole(agentType) {
 async function readRegistry(path, expectedSessionId) {
   if (!path || !(await exists(path))) return [];
   const value = JSON.parse(await readFile(path, "utf8"));
-  if (!Array.isArray(value?.agents)) throw new Error(`Registro de subagentes inválido: ${path}`);
-  if (value.session_id !== expectedSessionId) throw new Error(`Identidad de registro inválida: ${path}`);
+  if (!Array.isArray(value?.agents)) throw new Error(t`Registro de subagentes inválido: ${path}`);
+  if (value.session_id !== expectedSessionId) throw new Error(t`Identidad de registro inválida: ${path}`);
   return value.agents;
 }
 
@@ -118,15 +119,15 @@ async function writeRegistry(path, sessionId, agents) {
 export async function trackSubagent({ project = ".", input = {}, now = new Date(), env = process.env } = {}) {
   const root = await resolveProject(project);
   const path = liveSubagentsPath(root, input.session_id);
-  if (!path) return { tracked: false, reason: "sin session_id" };
+  if (!path) return { tracked: false, reason: t("sin session_id") };
   const event = input.hook_event_name;
-  if (!["SessionStart", "SubagentStart", "SubagentStop"].includes(event)) return { tracked: false, reason: `evento ${event ?? "ausente"}` };
+  if (!["SessionStart", "SubagentStart", "SubagentStop"].includes(event)) return { tracked: false, reason: t`evento ${event ?? t("ausente")}` };
   // Sólo Claude Code anuncia sus subagentes. Una máquina cuyas cuentas no se pueden leer no deja al agente sin registrar.
   const account = event === "SubagentStart" ? await sessionAccount(HOST, env).catch(() => null) : null;
   const lock = `subagents-${safeSessionName(input.session_id)}`;
   return withLock(harnessPaths(root).locks, lock, async () => {
     // Escribir el registro nuevo junto a uno antiguo partiría el estado de la sesión en dos.
-    if (await legacyRegistryOf(root, input.session_id)) throw new Error(`SESSION-REGISTRY-MIGRATION: hay un registro antiguo cuya identidad debe revisarse; ${LEGACY_REMEDY}`);
+    if (await legacyRegistryOf(root, input.session_id)) throw new Error(t`SESSION-REGISTRY-MIGRATION: hay un registro antiguo cuya identidad debe revisarse; ${LEGACY_REMEDY}`);
     const agents = await readRegistry(path, input.session_id);
     const others = agents.filter((agent) => agent.agent_id !== (input.agent_id ?? null));
     const next = event === "SubagentStart" && input.agent_id
@@ -158,7 +159,7 @@ async function registries(root) {
   for (const name of names.filter((entry) => entry.startsWith("agents-") && entry.endsWith(".json") && !isLegacyRegistryName(entry)).sort()) {
     const path = join(directory, name);
     const sessionId = JSON.parse(await readFile(path, "utf8"))?.session_id;
-    if (typeof sessionId !== "string" || liveSubagentsPath(root, sessionId) !== path) throw new Error(`Identidad de registro inválida: ${path}`);
+    if (typeof sessionId !== "string" || liveSubagentsPath(root, sessionId) !== path) throw new Error(t`Identidad de registro inválida: ${path}`);
     out.push({ sessionId, agents: await readRegistry(path, sessionId) });
   }
   return out;

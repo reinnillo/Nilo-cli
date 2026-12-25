@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { runAuditSuite, withArchitectureFailures } from "#execution/code-run";
 import { deliveredPaths } from "#quality/candidate-plan";
 import { checkEnforced, listArchitectureContracts, misplacedPaths, placementAdvisory, protectedWriter, provisionalContracts } from "#quality/architecture";
@@ -38,21 +39,21 @@ function deliveryWeightOf(run) {
 }
 
 function checkFailure(contract, result) {
-  return { check: `arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: result.cause ?? "architecture",
-    expected: `${contract.check.command} (en ${contract.check.cwd}) termina en verde: ninguna violación nueva de ${contract.architecture}`,
-    observed: `exit ${result.exit_code}: ${tail(result.stderr || result.stdout) || "sin salida"}`,
-    evidence: `comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})`,
-    constraint: `el contrato de arquitectura de ${contract.app}, que eligió el propietario: ${contract.rules.join("; ")}`,
-    recommendation: "corrige la violación dentro de tu reserva siguiendo el contrato (dónde va cada cosa y qué puede importar qué; nilo architecture:show "
-      + `--app ${contract.app}); no edites la configuración de la herramienta ni su registro, que están protegidos. Si la tarea no cabe en el contrato, escálala` };
+  return { check: t`arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: result.cause ?? "architecture",
+    expected: t`${contract.check.command} (en ${contract.check.cwd}) termina en verde: ninguna violación nueva de ${contract.architecture}`,
+    observed: `exit ${result.exit_code}: ${tail(result.stderr || result.stdout) || t("sin salida")}`,
+    evidence: t`comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})`,
+    constraint: t`el contrato de arquitectura de ${contract.app}, que eligió el propietario: ${contract.rules.join("; ")}`,
+    recommendation: t("corrige la violación dentro de tu reserva siguiendo el contrato (dónde va cada cosa y qué puede importar qué; nilo architecture:show ",
+      p`--app ${contract.app}); no edites la configuración de la herramienta ni su registro, que están protegidos. Si la tarea no cabe en el contrato, escálala`) };
 }
 
 function baselineGrowth(contract, file) {
-  return { check: `registro de lo existente de ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: "architecture",
-    expected: `${contract.baseline} sólo encoge: lo nuevo cumple el contrato desde el primer cambio`,
-    observed: `pasó de ${file.lines_before} a ${file.lines_after} líneas`,
-    constraint: "el registro de violaciones conocidas es un trinquete: no se amplía",
-    recommendation: `deja ${contract.baseline} como estaba y corrige lo nuevo para que cumpla el contrato` };
+  return { check: t`registro de lo existente de ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: "architecture",
+    expected: t`${contract.baseline} sólo encoge: lo nuevo cumple el contrato desde el primer cambio`,
+    observed: t`pasó de ${file.lines_before} a ${file.lines_after} líneas`,
+    constraint: t("el registro de violaciones conocidas es un trinquete: no se amplía"),
+    recommendation: t`deja ${contract.baseline} como estaba y corrige lo nuevo para que cumpla el contrato` };
 }
 
 /**

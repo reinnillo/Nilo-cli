@@ -8,6 +8,7 @@ import { runOwned } from "#core/owned-command";
 import { ownerHome } from "#core/paths";
 import { newMark, ownerAlive, records, track } from "#core/process-records";
 import { RUN_MARK, windowsProcesses } from "#core/process-table";
+import { t } from "#core/texts";
 
 /**
  * Lo que cabe en esta máquina (RC2, 1.8.0): cuánta memoria queda y qué tareas
@@ -73,7 +74,7 @@ export async function heavyTasks({ env = process.env } = {}) {
   return { running: live.filter((record) => record.running_at), waiting: live.filter((record) => !record.running_at) };
 }
 
-const describe = ({ program, root, running_at: at }) => `${program}${root ? ` de ${root}` : ""}, desde las ${new Date(at).toTimeString().slice(0, 5)}`;
+const describe = ({ program, root, running_at: at }) => t`${program}${root ? t` de ${root}` : ""}, desde las ${new Date(at).toTimeString().slice(0, 5)}`;
 export const describeTasks = (tasks) => tasks.map(describe).join("; ");
 
 /**
@@ -85,7 +86,7 @@ export function memoryRefusal({ memory, minimum, running, now = Date.now() }) {
   const warming = running.filter((task) => now - task.running_at < WARM_UP_MS).length;
   const free = memory.free_mb - warming * minimum;
   if (free >= minimum) return null;
-  return `quedan ${memory.free_mb} MB de memoria${warming ? `, con ${warming} tareas recién empezadas que aún no han ocupado la suya` : ""}, y Nilo deja libres ${minimum} (agent_runtime.limits.min_free_memory_mb)`;
+  return t`quedan ${memory.free_mb} MB de memoria${warming ? t`, con ${warming} tareas recién empezadas que aún no han ocupado la suya` : ""}, y Nilo deja libres ${minimum} (agent_runtime.limits.min_free_memory_mb)`;
 }
 
 const logPath = (env) => join(ownerHome(env), "machine-load.jsonl");
@@ -120,14 +121,14 @@ export async function takeTurn({ program, work = "command", root = null, minimum
         const tasks = await heavyTasks({ env });
         const ahead = tasks.waiting.filter((task) => task.mark !== mark && (task.asked_at < asked || (task.asked_at === asked && task.mark < mark)));
         running = tasks.running.filter((task) => task.mark !== mark && task.work === "command");
-        const why = !wait ? null : memoryRefusal({ memory: machineMemory(env), minimum, running }) ?? (minimum && running.length && ahead.length ? `hay ${ahead.length} esperando antes` : null);
+        const why = !wait ? null : memoryRefusal({ memory: machineMemory(env), minimum, running }) ?? (minimum && running.length && ahead.length ? t`hay ${ahead.length} esperando antes` : null);
         if (!why && wait) await track({ ...turn, running_at: Date.now() });
         return why;
       });
       if (!refusal) break;
       if (Date.now() - told >= TELL_EVERY_MS) {
         told = Date.now();
-        tell(`NILO-WAITING: ${program} espera su turno desde las ${new Date(asked).toTimeString().slice(0, 5)}: ${refusal}. En marcha: ${describeTasks(running)}`);
+        tell(t`NILO-WAITING: ${program} espera su turno desde las ${new Date(asked).toTimeString().slice(0, 5)}: ${refusal}. En marcha: ${describeTasks(running)}`);
       }
       await new Promise((resolve) => { setTimeout(resolve, pollMs); });
     }

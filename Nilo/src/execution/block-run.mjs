@@ -4,6 +4,7 @@ import { readJson } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { detachNilo } from "#agents/external-agents";
+import { t } from "#core/texts";
 import { launchAuditor } from "#execution/auditor-launch";
 import { acceptBlock, auditBlock, prepareAccept, prepareAudit } from "#execution/block-audit";
 import { ROLE_AGENT_ENV } from "#agents/roles";
@@ -50,7 +51,7 @@ export function detachBlockSupervisor(root, runId, env = process.env, options = 
  */
 export async function launchBlockRun({ project = ".", kind, block, sessionId, agentId, claimId, delegationId, model = null, checkResults,
   env = process.env, detach = detachBlockSupervisor, now = Date.now() } = {}) {
-  if (kind !== "accept" && kind !== "audit") throw new Error(`BLOCK-RUN-KIND: ${kind} no es accept ni audit`);
+  if (kind !== "accept" && kind !== "audit") throw new Error(t`BLOCK-RUN-KIND: ${kind} no es accept ni audit`);
   const root = await resolveProject(project);
   await settleStaleBlockRuns(root, { now });
   const prepared = kind === "accept" ? await prepareAccept({ project: root, block, sessionId })
@@ -72,7 +73,7 @@ export async function launchBlockRun({ project = ".", kind, block, sessionId, ag
     await detach(root, run.run_id, env);
   } catch (error) {
     // Sin supervisor no hay run: se cierra con su motivo y nada queda tomado (el claim del bloque aún no se tomó, o es del auditor).
-    const failed = await writeBlockRun(root, { ...run, status: "FAILED", finished_at: new Date().toISOString(), error: `el supervisor no arrancó: ${error.message}` });
+    const failed = await writeBlockRun(root, { ...run, status: "FAILED", finished_at: new Date().toISOString(), error: t`el supervisor no arrancó: ${error.message}` });
     return summary(failed);
   }
   return summary(run);
@@ -107,11 +108,11 @@ export async function launchReadyUnits({ root, block, sessionId, env = process.e
  * dejar commitear. Lo lanza su supervisor, que corre fuera, al terminar.
  */
 export async function launchDeliveredBlock({ project = ".", unit, delegationId, env = process.env, detach = detachBlockSupervisor, auditor = launchAuditor } = {}) {
-  if (env[ROLE_AGENT_ENV]) return { launched: false, reason: "lo lanza el supervisor de este run al terminar" };
+  if (env[ROLE_AGENT_ENV]) return { launched: false, reason: t("lo lanza el supervisor de este run al terminar") };
   try {
     const root = await resolveProject(project);
     const block = await blockOf(root, unit);
-    if (!block) return { launched: false, reason: `${unit} no está en ningún bloque` };
+    if (!block) return { launched: false, reason: t`${unit} no está en ningún bloque` };
     const state = await blockAuditState(root, block.ref);
     const { acceptance, auditor: risky } = state.judgeable;
     if (!acceptance.length && !risky.length) return { launched: false, block: block.ref, reason: heldReason(state, unit) };
@@ -130,9 +131,9 @@ const delegationFile = (root, delegationId) => join(harnessPaths(root).agents, "
 /** Por qué no se juzga sola la entrega de `unit`. */
 function heldReason(state, unit) {
   const entry = state.units.find((candidate) => candidate.unit === unit);
-  if (state.ready === "debug") return "la comprobación conjunta del bloque falló y espera el diagnóstico del debugger";
-  if (entry?.waits_for) return `espera a ${entry.waits_for.join(", ")}`;
-  return entry?.closer === "auditor" && entry.phase === "awaiting" ? "tiene riesgo alto: lo juzga un auditor" : "no espera un juicio";
+  if (state.ready === "debug") return t("la comprobación conjunta del bloque falló y espera el diagnóstico del debugger");
+  if (entry?.waits_for) return t`espera a ${entry.waits_for.join(", ")}`;
+  return entry?.closer === "auditor" && entry.phase === "awaiting" ? t("tiene riesgo alto: lo juzga un auditor") : t("no espera un juicio");
 }
 
 /** Al cerrarse un run, el juicio de lo que quedó listo mientras juzgaba y él no juzgó: su aceptación y, si es de riesgo alto, su auditor. */
@@ -156,7 +157,7 @@ async function launchFollowing(root, run, { env, detach, auditor }) {
 export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS, turnMs = 1_000, env = process.env, detach = detachBlockSupervisor, auditor = launchAuditor } = {}) {
   const root = await resolveProject(project);
   let current = await readBlockRunRecord(root, runId);
-  if (!current) throw new Error(`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
+  if (!current) throw new Error(t`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
   if (current.status !== "RUNNING") return summary(current);
   let queue = Promise.resolve();
   const write = (patch) => {

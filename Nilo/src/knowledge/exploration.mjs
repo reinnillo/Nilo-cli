@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { resolveProject } from "#core/paths";
 import { sha256 } from "#core/json";
 import { porcelainEntries } from "#core/git";
+import { t } from "#core/texts";
 
 /**
  * El inventario de la instalación (X2, 18.0.0): lo que se prueba leyendo el
@@ -93,10 +94,10 @@ export async function inventoryProject(project = ".") {
     const name = directory.slice(directory.lastIndexOf("/") + 1);
     if (name === ".Nilo" && directory !== ".Nilo") {
       const repo = repoOf(tree.repos, directory);
-      leftover("nilo-anidado", directory, repo && repo !== "" ? `estado de Nilo dentro del repo ${repo}, fuera de la instalación` : "estado de Nilo anidado, fuera de la instalación");
-    } else if (/^dist\.prev-/.test(name)) leftover("copia-dist", directory, "copia anterior de una compilación");
+      leftover("nilo-anidado", directory, repo && repo !== "" ? t`estado de Nilo dentro del repo ${repo}, fuera de la instalación` : t("estado de Nilo anidado, fuera de la instalación"));
+    } else if (/^dist\.prev-/.test(name)) leftover("copia-dist", directory, t("copia anterior de una compilación"));
     else if (LOCAL_CONFIG.has(name) && repoOf(tree.repos, directory) !== null && !ignored(root, repoOf(tree.repos, directory), directory)) {
-      leftover("config-local-sin-ignorar", directory, "configuración local de una herramienta que su repo no ignora");
+      leftover("config-local-sin-ignorar", directory, t("configuración local de una herramienta que su repo no ignora"));
     }
   }
   for (const path of tree.files) {
@@ -105,11 +106,11 @@ export async function inventoryProject(project = ".") {
     if (ENV_BACKUP.test(name)) {
       const live = path.slice(0, path.length - name.length) + ".env";
       const [backup, current] = [await fingerprint(root, path), await fingerprint(root, live)];
-      leftover("respaldo-env", path, "respaldo de un fichero de entorno: tiene secretos", { sha256: backup, matches_live: current === null ? null : backup === current });
-    } else if (name === "response.json" && !tracked(root, repo, path)) leftover("salida-de-agente", path, "salida suelta sin seguimiento");
-    else if (LOCAL_CONFIG.has(name) && repo !== null && !ignored(root, repo, path)) leftover("config-local-sin-ignorar", path, "configuración local de una herramienta que su repo no ignora");
+      leftover("respaldo-env", path, t("respaldo de un fichero de entorno: tiene secretos"), { sha256: backup, matches_live: current === null ? null : backup === current });
+    } else if (name === "response.json" && !tracked(root, repo, path)) leftover("salida-de-agente", path, t("salida suelta sin seguimiento"));
+    else if (LOCAL_CONFIG.has(name) && repo !== null && !ignored(root, repo, path)) leftover("config-local-sin-ignorar", path, t("configuración local de una herramienta que su repo no ignora"));
     else if (repo !== null && LOCAL_ADAPTERS.has(inRepo(repo, path)) && tracked(root, repo, path)) {
-      leftover("adaptador-versionado", path, `adaptador de agente versionado en ${repo || "la raíz"}: debería ser local`);
+      leftover("adaptador-versionado", path, t`adaptador de agente versionado en ${repo || t("la raíz")}: debería ser local`);
     }
   }
   return { schema_version: "2.0.0", project: root, method: "inventory", scanned_entries: tree.files.length + tree.directories.length,

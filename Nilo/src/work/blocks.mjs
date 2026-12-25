@@ -1,4 +1,5 @@
 import { INITIATIVE_ID } from "#core/json";
+import { t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { isNodeNumber, readArchivedTree, readInitiativeTree, treeBlocks } from "#work/unit-placement";
 
@@ -25,7 +26,7 @@ export function parseBlockRef(ref) {
   const initiativeId = at > 0 ? ref.slice(0, at) : null;
   const blockId = at > 0 ? ref.slice(at + 1) : null;
   if (!initiativeId || !INITIATIVE_ID.test(initiativeId) || !isNodeNumber(blockId, "block")) {
-    throw new Error(`BLOCK-REF-INVALID: ${JSON.stringify(ref ?? null)} no es la referencia de un bloque (<initiative>/B-000)`);
+    throw new Error(t`BLOCK-REF-INVALID: ${JSON.stringify(ref ?? null)} no es la referencia de un bloque (<initiative>/B-000)`);
   }
   return { initiative_id: initiativeId, block_id: blockId };
 }
@@ -84,6 +85,6 @@ export function blockSiblings(root) {
 export async function readBlock(root, ref) {
   const { initiative_id: initiativeId, block_id: blockId } = parseBlockRef(ref);
   const block = await findBlock(root, initiativeId, (entry) => entry.id === blockId);
-  if (!block) throw new Error(`BLOCK-UNKNOWN: ${ref} no es un bloque del árbol de ${initiativeId}`);
+  if (!block) throw new Error(t`BLOCK-UNKNOWN: ${ref} no es un bloque del árbol de ${initiativeId}`);
   return block;
 }

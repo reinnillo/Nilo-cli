@@ -1,11 +1,12 @@
 import { usageError } from "#core/error-class";
+import { p, t } from "#core/texts";
 import { parseCommand } from "#execution/execution";
 import { assertString, describedPattern, readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { withLock } from "#core/lock";
 
 const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
-  "minúsculas, 2 o más caracteres de a-z, 0-9, punto, guion o guion bajo");
+  t("minúsculas, 2 o más caracteres de a-z, 0-9, punto, guion o guion bajo"));
 
 // Mirrors templates/nilo/config.schema.json. Kept as an explicit list so a
 // bad category fails here, with a readable message, instead of surviving until
@@ -160,28 +161,28 @@ export async function assertQualityValidation(root, { id, category, scope, comma
   assertString(category, "category");
   assertString(scope, "scope");
   assertString(command, "command");
-  if (!CATEGORIES.includes(category)) throw new Error(`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
-  if (category === CONTAINER_CATEGORY) throw new Error("QUALITY-VALIDATION-CONTAINER: la del contenedor la registra nilo quality:container --file Dockerfile --apply, que antes comprueba que pasa");
+  if (!CATEGORIES.includes(category)) throw new Error(t`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
+  if (category === CONTAINER_CATEGORY) throw new Error(t("QUALITY-VALIDATION-CONTAINER: la del contenedor la registra nilo quality:container --file Dockerfile --apply, que antes comprueba que pasa"));
   if (isGlobalHealthCommand(command)) {
-    throw new Error(`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `
-      + "(nilo validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
-      + "asi que no puede ser una validacion vinculante de la auditoria. La forma vinculante es "
-      + "validate --scope integrity.");
+    throw new Error(t(p`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `,
+      "(nilo validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), ",
+      "asi que no puede ser una validacion vinculante de la auditoria. La forma vinculante es ",
+      "validate --scope integrity."));
   }
-  if (readValidations(await readJson(harnessPaths(root).config)).some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
+  if (readValidations(await readJson(harnessPaths(root).config)).some((entry) => entry.id === id)) throw new Error(t`Ya existe una validacion con id ${id}`);
 }
 
 /** Registra una validación. `provenBy`: los fallos que se demostró que detecta (RF2, 1.6.1). */
 export async function addQualityValidation({ project = ".", id, category, scope, command, provenBy = null, apply = false }) {
   const root = await resolveProject(project);
   await assertQualityValidation(root, { id, category, scope, command });
-  if (!apply) throw usageError("quality:validation:add requiere --apply");
+  if (!apply) throw usageError(t("quality:validation:add requiere --apply"));
 
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
-    if (validations.some((entry) => entry.id === id)) throw new Error(`Ya existe una validacion con id ${id}`);
+    if (validations.some((entry) => entry.id === id)) throw new Error(t`Ya existe una validacion con id ${id}`);
     const validation = { id, category, scope, command, ...(provenBy ? { proven_by: provenBy } : {}) };
     const result = await writeValidations(root, config, [...validations, validation]);
     return { schema_version: "1.0.0", added: validation, ...result };
@@ -217,7 +218,7 @@ export async function saveContainerValidation(project, { id, container }) {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     const taken = validations.find((entry) => entry.id === id);
-    if (taken && !taken.container) throw new Error(`Ya existe una validacion con id ${id}: usa otro --id`);
+    if (taken && !taken.container) throw new Error(t`Ya existe una validacion con id ${id}: usa otro --id`);
     const validation = { id, category: CONTAINER_CATEGORY, scope: container.context ?? ".", command: `nilo quality:container --id ${id}`, container };
     await writeValidations(root, config, [...validations.filter((entry) => entry !== taken), validation]);
     return validation;
@@ -226,7 +227,7 @@ export async function saveContainerValidation(project, { id, container }) {
 
 export async function removeQualityValidation({ project = ".", id, apply = false }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
-  if (!apply) throw usageError("quality:validation:remove requiere --apply");
+  if (!apply) throw usageError(t("quality:validation:remove requiere --apply"));
 
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -234,7 +235,7 @@ export async function removeQualityValidation({ project = ".", id, apply = false
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     const removed = validations.find((entry) => entry.id === id);
-    if (!removed) throw new Error(`No existe una validacion con id ${id}`);
+    if (!removed) throw new Error(t`No existe una validacion con id ${id}`);
     const result = await writeValidations(root, config, validations.filter((entry) => entry.id !== id));
     return { schema_version: "1.0.0", removed, ...result };
   });

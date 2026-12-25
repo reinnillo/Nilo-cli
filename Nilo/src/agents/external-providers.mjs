@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { noteDeadline } from "#core/operation-inputs";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
+import { p, t } from "#core/texts";
 import { recordStage } from "#runtime/timing-ledger";
 import { exists } from "#core/paths";
 import { insideWall } from "#core/wall";
@@ -43,11 +44,11 @@ export const EXTERNAL_DEFAULTS = Object.freeze({ pause_minutes: 60, max_attempts
 export const ROLE_CONFINEMENTS = Object.freeze(["owner", "restricted"]);
 
 /** Qué aislamiento tiene el run de un rol y de dónde sale: lo registra el run y lo dicen la delegación y `doctor`. */
-export async function roleConfinement(root, cliName = "la CLI", { walled = insideWall() } = {}) {
-  if (walled) return { restricted: false, confinement: CHAT_WALL, confinement_source: "el encierro del turno de chat, donde el sandbox de la CLI no arranca" };
+export async function roleConfinement(root, cliName = t("la CLI"), { walled = insideWall() } = {}) {
+  if (walled) return { restricted: false, confinement: CHAT_WALL, confinement_source: t("el encierro del turno de chat, donde el sandbox de la CLI no arranca") };
   return (await externalSettings(root)).confinement === "restricted"
-    ? { restricted: true, confinement: "cli-sandbox", confinement_source: "el proyecto pide external.confinement restricted: el sandbox de la CLI, con red local" }
-    : { restricted: false, confinement: "nilo-hooks", confinement_source: `el aislamiento que el propietario configuró en ${cliName}; el límite son los hooks de Nilo` };
+    ? { restricted: true, confinement: "cli-sandbox", confinement_source: t("el proyecto pide external.confinement restricted: el sandbox de la CLI, con red local") }
+    : { restricted: false, confinement: "nilo-hooks", confinement_source: t`el aislamiento que el propietario configuró en ${cliName}; el límite son los hooks de Nilo` };
 }
 
 /** Lo que el proyecto configura de los agentes externos (`external` en `.Nilo/config.json`), con los valores por defecto. */
@@ -62,12 +63,12 @@ export async function externalSettings(root) {
 /** Los problemas de la sección `external` de la configuración (vacío si es válida o no está). */
 export function externalConfigProblems(value) {
   if (value === undefined) return [];
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ["external es un objeto { pause_minutes, max_attempts, confinement }"];
-  const problems = Object.keys(value).filter((key) => !Object.hasOwn(EXTERNAL_DEFAULTS, key) && key !== "confinement").map((key) => `external.${key} no es un campo suyo`);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [t("external es un objeto { pause_minutes, max_attempts, confinement }")];
+  const problems = Object.keys(value).filter((key) => !Object.hasOwn(EXTERNAL_DEFAULTS, key) && key !== "confinement").map((key) => t`external.${key} no es un campo suyo`);
   for (const key of Object.keys(EXTERNAL_DEFAULTS)) {
-    if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(`external.${key} es un entero mayor que 0`);
+    if (value[key] !== undefined && !(Number.isInteger(value[key]) && value[key] > 0)) problems.push(t`external.${key} es un entero mayor que 0`);
   }
-  if (value.confinement !== undefined && !ROLE_CONFINEMENTS.includes(value.confinement)) problems.push(`external.confinement es ${ROLE_CONFINEMENTS.join(" o ")}`);
+  if (value.confinement !== undefined && !ROLE_CONFINEMENTS.includes(value.confinement)) problems.push(t`external.confinement es ${ROLE_CONFINEMENTS.join(t(" o "))}`);
   return problems;
 }
 
@@ -85,7 +86,7 @@ export const ACCOUNT_NAME = /^[A-Za-z0-9._-]+$/;
 export const accountKey = (provider, account = DEFAULT_ACCOUNT) => `${provider}:${account}`;
 
 export function providerStatePath(root, provider, account = DEFAULT_ACCOUNT) {
-  if (!ACCOUNT_NAME.test(String(account))) throw new Error(`PROVIDER-ACCOUNT-INVALID: ${JSON.stringify(account)} no es un nombre de cuenta (${ACCOUNT_NAME.source})`);
+  if (!ACCOUNT_NAME.test(String(account))) throw new Error(t`PROVIDER-ACCOUNT-INVALID: ${JSON.stringify(account)} no es un nombre de cuenta (${ACCOUNT_NAME.source})`);
   return join(providersDirectory(root), `${provider}@${account}.json`);
 }
 
@@ -265,11 +266,11 @@ export async function liftAuthPause(root, provider, { account, env = process.env
 
 /** La pausa en palabras del orchestrator y del propietario: qué pasa, hasta cuándo y qué hace falta. */
 export function describePause(agent, pause) {
-  const seen = `${pause.session_id ? `sesión ${pause.session_id}` : `run ${pause.run_id}`}${pause.project ? ` de ${pause.project}` : ""}`;
+  const seen = `${pause.session_id ? t`sesión ${pause.session_id}` : `run ${pause.run_id}`}${pause.project ? t` de ${pause.project}` : ""}`;
   if (pause.reason === "AUTH") {
-    return `la sesión de ${agent.name} en esta máquina no está iniciada o caducó (${seen}). No se vuelve a lanzar hasta que el propietario `
-      + `la inicie${agent.auth?.login ? ` (\`${agent.auth.login}\`)` : ""}; Nilo lo comprueba en el siguiente external:run o external:list`;
+    return t(p`la sesión de ${agent.name} en esta máquina no está iniciada o caducó (${seen}). No se vuelve a lanzar hasta que el propietario `,
+      p`la inicie${agent.auth?.login ? ` (\`${agent.auth.login}\`)` : ""}; Nilo lo comprueba en el siguiente external:run o external:list`);
   }
-  return `${agent.name} agotó el cupo de la cuenta (${seen}); no se vuelve a lanzar hasta ${pause.until}`
-    + `${pause.until_source ? `, la pausa por defecto (${pause.until_source})` : ", cuando el proveedor dijo que vuelve"}`;
+  return t(p`${agent.name} agotó el cupo de la cuenta (${seen}); no se vuelve a lanzar hasta ${pause.until}`,
+    p`${pause.until_source ? t`, la pausa por defecto (${pause.until_source})` : t(", cuando el proveedor dijo que vuelve")}`);
 }

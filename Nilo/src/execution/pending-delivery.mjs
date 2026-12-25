@@ -5,6 +5,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { delegationCovers } from "#agents/delegation-scope";
 import { listDelegations } from "#agents/delegation-store";
 import { isCodeRole } from "#agents/roles";
+import { p, t } from "#core/texts";
 import { debugOutcomes } from "#execution/code-run-status";
 import { blockDeliveryCommand, blockDeliveryPath, unitDeliveryCommand, unitDeliveryPath } from "#execution/delivery-input";
 import { liveBlockRunClaims } from "#work/block-runs";
@@ -30,14 +31,14 @@ async function deliveryDue(root, claim) {
   const identity = (delegation) => `--agent-id ${claim.owner} --claim-id ${claim.claim_id} --delegation-id ${delegation.delegation_id}`;
   if (claim.block) {
     if (!["auditor", "debugger"].includes(claim.role)) return null;
-    return { what: claim.role === "auditor" ? "tus comprobaciones" : "tu diagnóstico", of: claim.block,
+    return { what: claim.role === "auditor" ? t("tus comprobaciones") : t("tu diagnóstico"), of: claim.block,
       path: blockDeliveryPath(claim.block, claim.role === "auditor" ? "check-results" : "diagnosis"),
       command: (delegation) => blockDeliveryCommand(claim.block, claim.role, identity(delegation)) };
   }
   const run = await readJson(unitFile(harnessPaths(root).codeRuns, claim.work_item_id)).catch(() => null);
   if (run?.unit_id !== claim.work_item_id) return null;
   const kind = run.state === "DEVELOPING" && isCodeRole(claim.role) ? "response" : run.state === "DEBUGGING" && claim.role === "debugger" ? "diagnosis" : null;
-  return kind && { what: kind === "response" ? "tu respuesta" : "tu diagnóstico", of: run.unit_id, path: unitDeliveryPath(run.unit_id, kind, run.round),
+  return kind && { what: kind === "response" ? t("tu respuesta") : t("tu diagnóstico"), of: run.unit_id, path: unitDeliveryPath(run.unit_id, kind, run.round),
     command: (delegation) => unitDeliveryCommand(run, kind, identity(delegation), debugOutcomes(run)) };
 }
 
@@ -64,8 +65,8 @@ export async function pendingDelivery({ project = ".", agentId = null, owner = n
     if (!delegation) continue;
     const command = due.command(delegation);
     return { of: due.of, path: due.path, command,
-      message: `Nilo: aún no has terminado. Escribiste ${due.what} de ${due.of} en ${due.path}, pero no está entregado, y sin entregarlo se repetiría tu trabajo. `
-        + `Comprueba que el fichero está completo y entrégalo con: ${command}\nSi no puedes entregarlo, di por qué y termina.` };
+      message: t(p`Nilo: aún no has terminado. Escribiste ${due.what} de ${due.of} en ${due.path}, pero no está entregado, y sin entregarlo se repetiría tu trabajo. `,
+        p`Comprueba que el fichero está completo y entrégalo con: ${command}\nSi no puedes entregarlo, di por qué y termina.`) };
   }
   return null;
 }

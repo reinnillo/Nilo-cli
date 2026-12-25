@@ -12,6 +12,7 @@
  * subagente que terminó). Sin cambios, la lista está vacía.
  */
 
+import { t } from "#core/texts";
 export const CHANGE_ENTITIES = Object.freeze(["initiative", "phase", "block", "unit", "code_run", "delegation", "external_run", "question",
   "subagent", "deploy"]);
 
@@ -32,7 +33,7 @@ function entities(view) {
     }
   }
   for (const delegation of view?.agents?.delegations ?? []) {
-    out.delegation.set(delegation.id, { label: `${delegation.role} · ${delegation.unit ?? delegation.block ?? delegation.planning_context ?? "el proyecto"}`,
+    out.delegation.set(delegation.id, { label: `${delegation.role} · ${delegation.unit ?? delegation.block ?? delegation.planning_context ?? t("el proyecto")}`,
       status: delegation.status });
   }
   for (const run of view?.agents?.external_runs ?? []) out.external_run.set(run.run, { label: `${run.provider} · ${run.unit ?? run.initiative ?? run.run}`, status: run.status });
@@ -42,7 +43,7 @@ function entities(view) {
     }
   }
   for (const agent of view?.now?.live ?? []) {
-    out.subagent.set(`${agent.session_id ?? ""}/${agent.agent_id}`, { label: agent.role ?? agent.agent_type ?? "subagente", state: agent.stale ? "STALE" : "LIVE" });
+    out.subagent.set(`${agent.session_id ?? ""}/${agent.agent_id}`, { label: agent.role ?? agent.agent_type ?? t("subagente"), state: agent.stale ? "STALE" : "LIVE" });
   }
   const deploy = view?.now?.signals?.deploy ?? null;
   if (deploy) out.deploy.set("deploy", { label: "despliegue", status: deploy });

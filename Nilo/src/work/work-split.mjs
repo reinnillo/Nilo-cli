@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { UNIT_REF, assertString } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { findCodeRun } from "#execution/code-run";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
@@ -46,7 +47,7 @@ export function initiativeSlug(title) {
 /** Las units pedidas, por su referencia o por su número en la initiative de origen (`U-003`). */
 function requestedUnits(originId, units) {
   const list = (Array.isArray(units) ? units : String(units ?? "").split(",")).map((entry) => String(entry).trim()).filter(Boolean);
-  if (!list.length) throw new Error("WORK-SPLIT-UNITS-REQUIRED: --units nombra las units que pasan a la initiative nueva (U-000,U-001 o su referencia)");
+  if (!list.length) throw new Error(t("WORK-SPLIT-UNITS-REQUIRED: --units nombra las units que pasan a la initiative nueva (U-000,U-001 o su referencia)"));
   const ids = [...new Set(list.map((entry) => (/^U-\d{3,}$/.test(entry) ? `${originId}/${entry}` : entry)))];
   for (const id of ids) assertString(id, "units", { pattern: UNIT_REF });
   return ids;
@@ -56,10 +57,10 @@ function requestedUnits(originId, units) {
 async function blockers(root, item, originId, moving) {
   const problems = [];
   if (!CLAIM_STARTS.includes(item.status)) {
-    problems.push(`está ${item.status}: sólo pasa lo que no ha empezado (${CLAIM_STARTS.join(" o ")}); lo cerrado o entregado se queda donde está`);
+    problems.push(t`está ${item.status}: sólo pasa lo que no ha empezado (${CLAIM_STARTS.join(t(" o "))}); lo cerrado o entregado se queda donde está`);
   }
   const run = item.kind === "code" ? await findCodeRun(root, item.id) : null;
-  if (run && !TERMINAL_RUN_STATES.has(run.state)) problems.push(`tiene el run ${run.run_id} abierto (${run.state}): termínalo o ciérralo antes`);
+  if (run && !TERMINAL_RUN_STATES.has(run.state)) problems.push(t`tiene el run ${run.run_id} abierto (${run.state}): termínalo o ciérralo antes`);
   // Lo que sostiene a la unit, con la regla de work:remove. Quien depende de ella se juzga con el grafo resultante.
   for (const reference of await openReferences(root, item, originId, { leaving: moving })) {
     if (reference.kind !== "dependiente") problems.push(`${reference.kind} ${reference.ref}: ${reference.detail}; ${reference.remedy}`);
@@ -97,13 +98,13 @@ export async function splitInitiative({ project = ".", initiative: originId, uni
   assertString(title, "title", { min: 3 });
   const targetId = initiativeSlug(title);
   const authority = await requirePlanningAuthority(root, { ...identity, sessionId, touches: [originId, targetId] });
-  const why = (reason ?? `partida de ${originId}: ${title.trim()}`).trim();
+  const why = (reason ?? t`partida de ${originId}: ${title.trim()}`).trim();
   assertString(why, "reason", { min: 12 });
   const ids = requestedUnits(originId, units);
   return withLock(harnessPaths(root).locks, "control", async () => {
     await assertStoreIntegrity(root, { initiatives: [originId] });
     const origin = await readInitiativeTree(root, originId);
-    if (!origin) throw new Error(`INITIATIVE-UNKNOWN: no hay initiative activa ${originId}`);
+    if (!origin) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${originId}`);
     await assertInitiativeAvailable(root, targetId);
     const locations = [...(await unitLocations(root)).values()];
     const items = new Map(locations.filter((entry) => entry.initiative_id === originId).map((entry) => [entry.item.id, entry.item]));
@@ -111,11 +112,11 @@ export async function splitInitiative({ project = ".", initiative: originId, uni
     const refused = [];
     for (const id of ids) {
       const item = items.get(id);
-      if (!item) { refused.push(`${id}: no es una unit viva de ${originId}`); continue; }
+      if (!item) { refused.push(t`${id}: no es una unit viva de ${originId}`); continue; }
       for (const problem of await blockers(root, item, originId, moving)) refused.push(`${id}: ${problem}`);
     }
     if (refused.length) {
-      const error = new Error(`WORK-SPLIT-REFUSED: ${refused.length} motivo(s); no se partió nada:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
+      const error = new Error(t`WORK-SPLIT-REFUSED: ${refused.length} motivo(s); no se partió nada:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
       error.errors = refused;
       throw error;
     }
@@ -178,7 +179,7 @@ export async function splitInitiative({ project = ".", initiative: originId, uni
       const placement = { ...placements.get(source), ...(item === moved[0] ? opening : {}) };
       try {
         const registered = await registerInitiativeUnit(root, targetId, item, placement, record);
-        if (registered.node.work_item_id !== item.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node.work_item_id} y la unit es ${item.id}`);
+        if (registered.node.work_item_id !== item.id) throw new Error(t`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node.work_item_id} y la unit es ${item.id}`);
       } catch (error) {
         await removeUnitFile(root, path, record);
         throw error;
@@ -216,7 +217,7 @@ function retirementOrder(moved) {
   while (pending.size) {
     const needed = new Set([...pending.values()].flatMap((item) => item.depends_on.map((id) => [...pending.values()].find((entry) => entry.id === id)?.moved_from.work_item_id)));
     const free = [...pending.keys()].filter((id) => !needed.has(id));
-    if (!free.length) throw new Error(`WORK-SPLIT-CYCLE: ${[...pending.keys()].join(", ")} dependen entre sí en ciclo`);
+    if (!free.length) throw new Error(t`WORK-SPLIT-CYCLE: ${[...pending.keys()].join(", ")} dependen entre sí en ciclo`);
     for (const id of free) { order.push(pending.get(id)); pending.delete(id); }
   }
   return order;

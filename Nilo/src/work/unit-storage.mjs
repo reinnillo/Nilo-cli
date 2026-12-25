@@ -3,6 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { INITIATIVE_ID, INITIATIVE_SLUG, assertString, describePattern, sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, writeManagedJson } from "#core/paths";
 import { scopedText } from "#core/read-scope";
+import { p, t } from "#core/texts";
 import { assertInitiativeTree, initiativeTreeFor, placeUnitInTree, readArchivedTree, requiredPlacementError } from "#work/unit-placement";
 import { isClosed } from "#work/unit-states";
 import { STORE_FILE, journalRecord, storeWrite } from "#work/store-journal";
@@ -42,7 +43,7 @@ const STORE_DIRECTORY = /^queue\/[^/]+$/;
 
 function storePath(root, path, pattern = STORE_FILE) {
   const relativePath = relative(harnessPaths(root).work, path).replaceAll("\\", "/");
-  if (!pattern.test(relativePath)) throw new Error(`WORK-STORE-PATH: ${relativePath} no es un fichero del almacén de trabajo`);
+  if (!pattern.test(relativePath)) throw new Error(t`WORK-STORE-PATH: ${relativePath} no es un fichero del almacén de trabajo`);
   return relativePath;
 }
 
@@ -138,11 +139,11 @@ export async function assertInitiativeAvailable(root, id, manifest = null) {
   const known = await knownInitiatives(root, manifest);
   if (known.has(id)) return id;
   if (typeof id !== "string" || !INITIATIVE_SLUG.test(id)) {
-    throw new Error(`INITIATIVE-SLUG-REQUIRED: una initiative nueva se nombra con un slug que dice qué es: ${JSON.stringify(id)} `
-      + `(esperado: ${describePattern(INITIATIVE_SLUG)})`);
+    throw new Error(t(p`INITIATIVE-SLUG-REQUIRED: una initiative nueva se nombra con un slug que dice qué es: ${JSON.stringify(id)} `,
+      p`(esperado: ${describePattern(INITIATIVE_SLUG)})`));
   }
   const clash = [...known].find((existing) => existing.toLowerCase() === id.toLowerCase());
-  if (clash) throw new Error(`INITIATIVE-SLUG-TAKEN: ${id} coincide sin distinguir mayúsculas con la initiative ${clash}; usa ${clash} o elige otro nombre`);
+  if (clash) throw new Error(t`INITIATIVE-SLUG-TAKEN: ${id} coincide sin distinguir mayúsculas con la initiative ${clash}; usa ${clash} o elige otro nombre`);
   return id;
 }
 
@@ -188,14 +189,14 @@ export async function registerInitiativeUnit(root, initiativeId, item, placement
   let manifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: [] };
   if (await exists(paths.workPlan)) manifest = JSON.parse(await readFile(paths.workPlan, "utf8"));
   if (manifest.$schema !== "../schema/work-plan.schema.json" || manifest.schema_version !== "3.0.0" || !Array.isArray(manifest.initiatives)) {
-    throw new Error("work:add requiere work-plan schema 3.0.0 para registrar --initiative");
+    throw new Error(t("work:add requiere work-plan schema 3.0.0 para registrar --initiative"));
   }
   const path = join(initiativeDirectory(root, id), "initiative.json");
   let initiative;
   // El árbol archivado cuenta para numerar: un número archivado no se reutiliza.
   const archived = await readArchivedTree(root, id);
   if (manifest.initiatives.includes(id)) {
-    if (!(await exists(path))) throw new Error(`initiative registrada sin initiative.json: ${id}`);
+    if (!(await exists(path))) throw new Error(t`initiative registrada sin initiative.json: ${id}`);
     initiative = initiativeTreeFor(id, JSON.parse(await readFile(path, "utf8")), archived, placement);
   } else {
     await assertInitiativeAvailable(root, id, manifest);
@@ -247,8 +248,8 @@ export async function unregisteredInitiatives(root) {
       for (const id of manifest.initiatives) if (typeof id === "string" && INITIATIVE_ID.test(id)) registered.add(id);
     } else if (manifest.schema_version === "2.0.0" && Array.isArray(manifest.initiatives)) {
       for (const entry of manifest.initiatives) if (INITIATIVE_ID.test(entry?.id ?? "")) registered.add(entry.id);
-    } else errors.push("work-plan inválido o con schema no soportado");
-  } catch (error) { errors.push(`work-plan ilegible: ${error.message}`); }
+    } else errors.push(t("work-plan inválido o con schema no soportado"));
+  } catch (error) { errors.push(t`work-plan ilegible: ${error.message}`); }
   const found = new Set((await unitFiles(root)).map((entry) => entry.initiative_id));
   const unregistered = [...found].filter((id) => !registered.has(id)).sort();
   return { registered: [...registered].sort(), unregistered, errors };
@@ -281,7 +282,7 @@ export async function unitLocations(root) {
     let item;
     try { item = JSON.parse(await scopedText(entry.path)); } catch { continue; }
     if (typeof item?.id !== "string") continue;
-    if (locations.has(item.id)) throw new Error(`Dos ficheros declaran la misma unit: ${item.id}`);
+    if (locations.has(item.id)) throw new Error(t`Dos ficheros declaran la misma unit: ${item.id}`);
     locations.set(item.id, { ...entry, item, relative_path: relative(harnessPaths(root).work, entry.path).replaceAll("\\", "/") });
   }
   return locations;
@@ -335,7 +336,7 @@ export async function archivedUnitLocations(root) {
       let item;
       try { item = JSON.parse(await readFile(path, "utf8")); } catch { continue; }
       if (typeof item?.id !== "string" || !isClosed(item.status)) continue;
-      if (locations.has(item.id)) throw new Error(`Dos archivos históricos declaran la misma unit: ${item.id}`);
+      if (locations.has(item.id)) throw new Error(t`Dos archivos históricos declaran la misma unit: ${item.id}`);
       locations.set(item.id, { initiative_id: initiative.name, file, path, item,
         relative_path: relative(harnessPaths(root).work, path).replaceAll("\\", "/"), archived: true });
     }

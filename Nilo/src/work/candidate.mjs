@@ -1,5 +1,6 @@
 import { harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
+import { t } from "#core/texts";
 import { unitFile } from "#work/unit-ref";
 import { readHistory } from "#work/history-store";
 import { CANDIDATE_ROLES } from "#work/unit-states";
@@ -87,10 +88,10 @@ export async function runAwaitsAudit(root, item) {
  */
 export async function auditorIndependence(root, item, owner) {
   const candidate = candidateExecution(await readHistory(root, item.id), await readUnitCodeRun(root, item.id));
-  if (!candidate) return { ok: false, code: "AUDIT-NO-CANDIDATE", detail: `${item.id} no tiene un candidato auditable` };
+  if (!candidate) return { ok: false, code: "AUDIT-NO-CANDIDATE", detail: t`${item.id} no tiene un candidato auditable` };
   if (candidate.authors.includes(owner)) {
     return { ok: false, code: "AUDITOR-NOT-INDEPENDENT",
-      detail: `${owner} entregó parte del candidato (${candidate.source}) y no es independiente para juzgarlo` };
+      detail: t`${owner} entregó parte del candidato (${candidate.source}) y no es independiente para juzgarlo` };
   }
   return { ok: true };
 }

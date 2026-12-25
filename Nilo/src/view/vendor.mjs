@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { t } from "#core/texts";
 
 /** Bibliotecas instaladas por npm, servidas sólo tras verificar el manifiesto. */
 const require = createRequire(import.meta.url);
@@ -49,6 +50,6 @@ export async function vendorFile(file, directory = VENDOR_DIRECTORY, packageDire
   const library = (await vendorManifest(directory)).find((entry) => entry.file === file);
   if (!library) return null;
   const content = await readFile(join(dependencyDirectory(library.package, packageDirectories), library.file));
-  if (sha256(content) !== library.sha256) throw new Error(`VENDOR-SHA-MISMATCH: ${library.file} no casa con su sha256 del manifiesto`);
+  if (sha256(content) !== library.sha256) throw new Error(t`VENDOR-SHA-MISMATCH: ${library.file} no casa con su sha256 del manifiesto`);
   return content.toString("utf8");
 }

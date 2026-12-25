@@ -30,8 +30,8 @@ Then open Claude Code or Codex in that folder and talk to it. In Codex, approve 
 [GitHub releases](https://github.com/reinnillo/Nilo-cli/releases) (the latest one is in 1.3.0; run
 `nilo update --apply` afterwards), choose your folder, and open it from **Code** in the Claude app.
 
-> **Language:** Nilo itself still speaks Spanish. Its commands, the local view and the instructions it gives your agents
-> are in Spanish, so expect Spanish messages even if you write in English.
+> **Language:** Nilo speaks to you in your computer's language, English or Spanish. `nilo language es` or
+> `nilo language en` changes it.
 
 ## Talk to it like you talk to your team
 
@@ -82,7 +82,7 @@ you the line to add once to your bash, zsh, fish or PowerShell profile.
 ## Talk to it from your phone
 
 `nilo chat:connect` walks you through connecting Telegram, with a bot of your own, or your Nextcloud, where Nilo joins Talk
-as one more user. You can do it without a terminal too: the page `nilo view` opens guides you from “Ajustes”. Then, in the folder of each project you want to reach from there, `nilo chat:project --allow`,
+as one more user. You can do it without a terminal too: the page `nilo view` opens guides you from “Settings”. Then, in the folder of each project you want to reach from there, `nilo chat:project --allow`,
 or `nilo chat:project --allow --all` to choose among all the ones on the computer. Each
 conversation gets its own topic, you see what the agent is doing while it works, and you can stop it, switch accounts or
 ask how things are going.

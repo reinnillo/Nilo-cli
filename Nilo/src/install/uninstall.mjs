@@ -1,6 +1,7 @@
 import { readFile, rm } from "node:fs/promises";
 import { sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { t } from "#core/texts";
 import { instructionBlockHash, instructionBlockRange } from "#install/install";
 
 function withoutInstructionBlock(content) {
@@ -11,7 +12,7 @@ function withoutInstructionBlock(content) {
 export async function planUninstall(project = ".") {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  if (!(await exists(paths.manifest))) throw new Error("Falta .Nilo/manifest.json; no se puede demostrar ownership");
+  if (!(await exists(paths.manifest))) throw new Error(t("Falta .Nilo/manifest.json; no se puede demostrar ownership"));
   const manifest = JSON.parse(await readFile(paths.manifest, "utf8"));
   const actions = [];
   for (const entry of manifest.managed ?? []) {
@@ -45,7 +46,7 @@ export async function uninstallGenerated({ project = ".", apply = false } = {}) 
       const path = underRoot(plan.root, action.path);
       const content = await readFile(path, "utf8");
       const remaining = withoutInstructionBlock(content);
-      if (sha256(content) !== action.sha256 || remaining === null) throw new Error(`${action.path} cambió durante uninstall; se conserva`);
+      if (sha256(content) !== action.sha256 || remaining === null) throw new Error(t`${action.path} cambió durante uninstall; se conserva`);
       await writeTextAtomic(path, remaining);
       preserved.push(action.path);
     } else if (action.action.startsWith("preserve")) {

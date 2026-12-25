@@ -3,6 +3,7 @@ import { enclosingRepository, harnessPaths, resolveProject, safeRelativePath, wr
 import { readJson } from "#core/json";
 import { scmFor, scmProviderName } from "#core/scm";
 import { createBaseSnapshot } from "#core/snapshot";
+import { t } from "#core/texts";
 import { liveReservations, reservationCovers } from "#work/reservations";
 import { unitLocations } from "#work/unit-storage";
 import { scmBaseSummary } from "#install/install";
@@ -26,15 +27,15 @@ export async function pendingWork(root) {
 
 /** Pasa a `none` (con su base) o a git (si la raíz es la de un repositorio). */
 export async function useScmProvider({ project = ".", provider } = {}) {
-  if (!["git", "none"].includes(provider)) throw usageError(`scm:use requiere --provider git o none, no ${provider}`);
+  if (!["git", "none"].includes(provider)) throw usageError(t`scm:use requiere --provider git o none, no ${provider}`);
   const root = await resolveProject(project);
   const previous = scmProviderName(root);
   if (provider === "git") {
     const repository = await enclosingRepository(root);
     if (repository !== root) {
       throw new Error(repository
-        ? `NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él; git mediría todo ese repositorio`
-        : `NILO_REPOSITORY_REQUIRED: ${root} no es un repositorio Git; haz git init antes de nilo scm:use --provider git`);
+        ? t`NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él; git mediría todo ese repositorio`
+        : t`NILO_REPOSITORY_REQUIRED: ${root} no es un repositorio Git; haz git init antes de nilo scm:use --provider git`);
     }
   }
   if (previous !== provider) {
@@ -44,7 +45,7 @@ export async function useScmProvider({ project = ".", provider } = {}) {
   }
   if (provider === "git") return { provider, previous };
   const pending = await pendingWork(root);
-  const base = await createBaseSnapshot(root, { message: "base: el proyecto pasa a medirse sin git", pending });
+  const base = await createBaseSnapshot(root, { message: t("base: el proyecto pasa a medirse sin git"), pending });
   return { provider, previous, base: { ...scmBaseSummary(root, base), pending: (await scmFor(root).workingTreePaths()).filter(pending) } };
 }
 
@@ -75,14 +76,14 @@ const describeCommits = (commits) => commits.map(({ repository, sha, paths }) =>
  * rechaza, el error lo nombra y dice lo que ya quedó congelado en los anteriores.
  */
 export async function scmCommit({ project = ".", paths = [], summary } = {}) {
-  if (!paths.length) throw new Error("scm:commit requiere al menos un --path");
-  if (typeof summary !== "string" || !summary.trim()) throw usageError("scm:commit requiere --summary con el mensaje");
+  if (!paths.length) throw new Error(t("scm:commit requiere al menos un --path"));
+  if (typeof summary !== "string" || !summary.trim()) throw usageError(t("scm:commit requiere --summary con el mensaje"));
   const root = await resolveProject(project);
   const scm = scmFor(root);
   const frozen = await scm.commitPaths(paths.map((path) => safeRelativePath(path, "--path")), [summary.trim()]);
   if (frozen.exit_code !== 0) {
     throw new Error(`SCM-COMMIT-REJECTED: ${frozen.repository ? `${frozen.repository}: ` : ""}${frozen.command}: ${(frozen.stderr || frozen.stdout).trim()}`
-      + (frozen.commits?.length ? `; ya congelado: ${describeCommits(frozen.commits)}` : ""));
+      + (frozen.commits?.length ? t`; ya congelado: ${describeCommits(frozen.commits)}` : ""));
   }
   return { provider: scm.name, head: frozen.sha, paths, ...(frozen.commits ? { commits: frozen.commits } : {}) };
 }

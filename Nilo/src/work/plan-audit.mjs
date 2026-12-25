@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { p, t } from "#core/texts";
 import { readHarnessConfig } from "#install/install";
 import { completeDelegation, listDelegations } from "#agents/delegation-store";
 import { PLAN_LINT_STRICT_RISKS } from "#work/plan-lint";
@@ -54,8 +55,8 @@ export async function planAuditMinUnits(root) {
 /** Por qué unas units abiertas de una initiative piden auditar su plan; vacío si no lo piden. */
 export function planAuditReasons(units, min = PLAN_AUDIT_MIN_UNITS) {
   const risky = units.filter((unit) => strict(unit.risk));
-  return [...(risky.length ? [`riesgo alto en ${risky.map((unit) => `${unit.id} (${unit.risk})`).join(", ")}`] : []),
-    ...(units.length > min ? [`${units.length} units abiertas, más de ${min}`] : [])];
+  return [...(risky.length ? [t`riesgo alto en ${risky.map((unit) => `${unit.id} (${unit.risk})`).join(", ")}`] : []),
+    ...(units.length > min ? [t`${units.length} units abiertas, más de ${min}`] : [])];
 }
 
 /** El último veredicto vale si es PASS y cada unit de riesgo alto estaba auditada con ese riesgo. */
@@ -102,16 +103,16 @@ async function openUnits(root, initiative) {
  */
 export async function recordPlanAudit({ project = ".", initiative, agentId, delegationId, verdict, findings = [], now = new Date() } = {}) {
   for (const [name, value] of [["initiative", initiative], ["agent-id", agentId], ["delegation-id", delegationId]]) {
-    if (typeof value !== "string" || !value.trim()) throw planAuditError("PLAN-AUDIT-INVALID", `falta --${name}`);
+    if (typeof value !== "string" || !value.trim()) throw planAuditError("PLAN-AUDIT-INVALID", t`falta --${name}`);
   }
-  if (!PLAN_VERDICTS.includes(verdict)) throw planAuditError("PLAN-AUDIT-INVALID", `--verdict es ${PLAN_VERDICTS.join(" o ")}`);
+  if (!PLAN_VERDICTS.includes(verdict)) throw planAuditError("PLAN-AUDIT-INVALID", t`--verdict es ${PLAN_VERDICTS.join(t(" o "))}`);
   const listed = findings.map((finding) => String(finding ?? "").trim()).filter(Boolean);
-  if (verdict === "FAIL" && !listed.length) throw planAuditError("PLAN-AUDIT-INVALID", "un FAIL dice qué corregir: --finding TEXTO, uno por hallazgo");
+  if (verdict === "FAIL" && !listed.length) throw planAuditError("PLAN-AUDIT-INVALID", t("un FAIL dice qué corregir: --finding TEXTO, uno por hallazgo"));
   const root = await resolveProject(project);
   const delegation = (await listDelegations(root, { includeArchived: false })).find((entry) => entry.delegation_id === delegationId);
   if (!delegation || delegation.to_role !== "auditor" || delegation.plan !== initiative || delegation.agent_id !== agentId || delegation.status !== "DISPATCHED") {
-    throw planAuditError("PLAN-AUDIT-DELEGATION", `el veredicto del plan de ${initiative} lo deja el auditor que el orchestrator lanzó con `
-      + `nilo delegation:add --plan ${initiative} --role auditor, con su --agent-id y su --delegation-id, mientras su delegación sigue abierta`);
+    throw planAuditError("PLAN-AUDIT-DELEGATION", t(p`el veredicto del plan de ${initiative} lo deja el auditor que el orchestrator lanzó con `,
+      p`nilo delegation:add --plan ${initiative} --role auditor, con su --agent-id y su --delegation-id, mientras su delegación sigue abierta`));
   }
   const units = Object.fromEntries((await openUnits(root, initiative)).map((unit) => [unit.id, unit.risk]));
   const entry = { verdict, agent_id: agentId, delegation_id: delegationId, findings: listed, units, recorded_at: now.toISOString() };
@@ -121,5 +122,5 @@ export async function recordPlanAudit({ project = ".", initiative, agentId, dele
   });
   await completeDelegation({ project: root, delegationId, outcome: "COMPLETED", evidence: [`plan:audit ${verdict}`] });
   return { initiative, verdict, findings: listed, units: Object.keys(units).length,
-    then: verdict === "PASS" ? "next lanza sus units" : "el orchestrator corrige el plan con los hallazgos y pide otra auditoría: next da el paso" };
+    then: verdict === "PASS" ? t("next lanza sus units") : t("el orchestrator corrige el plan con los hallazgos y pide otra auditoría: next da el paso") };
 }

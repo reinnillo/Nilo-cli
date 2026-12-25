@@ -11,6 +11,7 @@ import { chatPaths } from "#chat/conversation";
 import { insideProject, noAnswer, shown } from "#chat/gate";
 import { codeBlock } from "#chat/readable";
 import { isSecretName, maskSecrets } from "#chat/secrets";
+import { t } from "#core/texts";
 
 /**
  * Una orden que sale del encierro (OF1, 1.8.0): `ejecutar 'ORDEN'`. Corre en el equipo
@@ -49,10 +50,10 @@ async function namedFiles(root, cwd, command) {
   for (const [path, info] of files) {
     const real = await realpath(path);
     const name = relative(within(project, path) ? project : root, path);
-    if (!within(project, real)) return refuse(`${name} es un enlace a algo de fuera de este proyecto. Nombra el fichero de verdad.`);
-    if (/[`\n\r]/.test(name)) return refuse("Un fichero que nombra la orden lleva en su nombre caracteres que no se pueden enseñar. Cámbiaselo.");
+    if (!within(project, real)) return refuse(t`${name} es un enlace a algo de fuera de este proyecto. Nombra el fichero de verdad.`);
+    if (/[`\n\r]/.test(name)) return refuse(t("Un fichero que nombra la orden lleva en su nombre caracteres que no se pueden enseñar. Cámbiaselo."));
     const bytes = await readFile(real);
-    const text = isSecretName(name.split(sep).at(-1)) ? { why: "guarda claves" } : bytes.includes(0) ? { why: "no es texto" } : bytes.length > FILE_CHARS ? { why: `es largo (${bytes.toString("utf8").split("\n").length} líneas)` } : { text: bytes.toString("utf8").replace(/\r\n/g, "\n").trimEnd() };
+    const text = isSecretName(name.split(sep).at(-1)) ? { why: t("guarda claves") } : bytes.includes(0) ? { why: t("no es texto") } : bytes.length > FILE_CHARS ? { why: t`es largo (${bytes.toString("utf8").split("\n").length} líneas)` } : { text: bytes.toString("utf8").replace(/\r\n/g, "\n").trimEnd() };
     read.push({ name, path: real, mode: info.mode & 0o777, sha256: sha256(bytes), bytes, ...text });
   }
   return { files: read };
@@ -76,7 +77,7 @@ export async function runOnHost(words, { cwd, env, id, extra = {}, timeoutMs = O
     const environment = { ...hostEnvironment(env, id), ...extra };
     const [command, ...args] = userManagerAvailable({ env: environment }) ? ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=nilo-orden-${mark}`, "--", ...words] : words;
     const result = await runOwned({ command, args, cwd, env: environment, timeoutMs, keep: true, logFile: join(directory, "salida"), signal });
-    const ending = result.aborted ? "\nEl propietario la paró.\n" : result.timedOut ? "\nTardó demasiado y se paró.\n" : result.error ? `${result.error}\n` : "";
+    const ending = result.aborted ? t("\nEl propietario la paró.\n") : result.timedOut ? t("\nTardó demasiado y se paró.\n") : result.error ? `${result.error}\n` : "";
     return { code: result.code ?? 1, output: stripVTControlCharacters(result.output), ending };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -93,31 +94,31 @@ export const hostOrder = Object.freeze({
 
   async prepare(asked, { root }) {
     const command = (asked.args.length === 1 ? asked.args[0] : shown({ program: asked.args[0], args: asked.args.slice(1) })).trim();
-    if (!command) return refuse("Di qué orden: `ejecutar 'ORDEN'`.");
-    if (ROOT.test(command)) return refuse("Una orden de administrador pide una contraseña, y aquí no hay teclado para escribirla. Dile al propietario qué hace falta para que lo haga él en ese equipo.");
-    if (GITHUB.test(command)) return refuse("Lo de GitHub tiene su propio permiso: lanza `git` o `gh` directamente, sin `ejecutar`.");
+    if (!command) return refuse(t("Di qué orden: `ejecutar 'ORDEN'`."));
+    if (ROOT.test(command)) return refuse(t("Una orden de administrador pide una contraseña, y aquí no hay teclado para escribirla. Dile al propietario qué hace falta para que lo haga él en ese equipo."));
+    if (GITHUB.test(command)) return refuse(t("Lo de GitHub tiene su propio permiso: lanza `git` o `gh` directamente, sin `ejecutar`."));
     const cwd = await insideProject(root, asked.cwd);
-    if (!cwd) return refuse("Esa carpeta no es de este proyecto.");
+    if (!cwd) return refuse(t("Esa carpeta no es de este proyecto."));
     const named = await namedFiles(root, cwd, command);
     if (named.refuse) return named;
-    if (named.files.length > FILES_MAX) return refuse(`Esa orden nombra ${named.files.length} ficheros del proyecto, y el propietario tendría que leerlos todos. Pide menos cosas a la vez.`);
+    if (named.files.length > FILES_MAX) return refuse(t`Esa orden nombra ${named.files.length} ficheros del proyecto, y el propietario tendría que leerlos todos. Pide menos cosas a la vez.`);
     const hidden = named.files.filter((file) => file.why);
-    return { title: "EJECUTAR EN TU EQUIPO", command, order: { command, cwd, files: named.files.map(({ name, path, sha256: digest, mode }) => ({ name, path, sha256: digest, mode })) },
+    return { title: t("EJECUTAR EN TU EQUIPO"), command, order: { command, cwd, files: named.files.map(({ name, path, sha256: digest, mode }) => ({ name, path, sha256: digest, mode })) },
       files: named.files.filter((file) => file.text !== undefined).map(({ name, text }) => ({ name, text })),
-      details: [`En la carpeta \`${cwd}\`, fuera del encierro y con todos tus permisos.`,
-        ...hidden.map(({ name, why }) => `No te enseño \`${name}\`: ${why}.`),
-        ...(named.files.length ? ["Lo que esos ficheros llamen a su vez no lo ves aquí."] : [])] };
+      details: [t`En la carpeta \`${cwd}\`, fuera del encierro y con todos tus permisos.`,
+        ...hidden.map(({ name, why }) => t`No te enseño \`${name}\`: ${why}.`),
+        ...(named.files.length ? [t("Lo que esos ficheros llamen a su vez no lo ves aquí.")] : [])] };
   },
 
   async run(order, { root, env, id, signal }) {
-    if (!existsSync(order.cwd) || await insideProject(root, order.cwd) !== order.cwd) return noAnswer("La carpeta cambió después de pedir el permiso. Pídelo otra vez.");
+    if (!existsSync(order.cwd) || await insideProject(root, order.cwd) !== order.cwd) return noAnswer(t("La carpeta cambió después de pedir el permiso. Pídelo otra vez."));
     const directory = join(chatPaths(env).home, "orders", randomBytes(4).toString("hex"));
     await mkdir(directory, { recursive: true, mode: 0o700 });
     try {
       const mounts = [];
       for (const [index, file] of order.files.entries()) {
         const bytes = await readFile(file.path).catch(() => null);
-        if (!bytes || sha256(bytes) !== file.sha256) return noAnswer(`${file.name} cambió después de pedir el permiso. Pídelo otra vez.`);
+        if (!bytes || sha256(bytes) !== file.sha256) return noAnswer(t`${file.name} cambió después de pedir el permiso. Pídelo otra vez.`);
         const copy = join(directory, String(index));
         await writeFile(copy, bytes, { mode: file.mode });
         mounts.push("--ro-bind", copy, file.path);
@@ -130,5 +131,5 @@ export const hostOrder = Object.freeze({
   },
 
   /** El resultado, tal como lo lee el propietario. */
-  report: ({ code, stdout, stderr }) => [code === 0 ? "Hecho." : `No salió bien (código ${code}).`, saidOutput(`${stdout}${stderr}`)].filter(Boolean).join("\n"),
+  report: ({ code, stdout, stderr }) => [code === 0 ? t("Hecho.") : t`No salió bien (código ${code}).`, saidOutput(`${stdout}${stderr}`)].filter(Boolean).join("\n"),
 });

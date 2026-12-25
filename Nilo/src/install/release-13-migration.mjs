@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { exists } from "#core/paths";
+import { t } from "#core/texts";
 import { RETIRED_PATHS } from "#install/retired-paths";
 
 /**
@@ -135,13 +136,13 @@ export function config13(config, canonical) {
   };
   const report = {
     ...(config.execution?.isolation === "docker" ? { isolation: { from: "docker", to: "host",
-      detail: "el runner Docker ya no existe: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json" } } : {}),
+      detail: t("el runner Docker ya no existe: las pruebas corren en el host; la configuración del runner queda archivada en .Nilo/runtime/legacy-13/config.json") } } : {}),
     ...(trimmed.length ? { validations_trimmed: trimmed } : {}),
     ...(config.agent_runtime?.max_parallel_opus !== undefined ? { limits: { from: { max_parallel_opus: config.agent_runtime.max_parallel_opus },
       to: { limits: { claude: { heavy: config.agent_runtime.max_parallel_opus } } },
-      detail: "max_parallel_opus pasa a agent_runtime.limits.claude.heavy y deja de leerse; los runs externos tienen su límite por proveedor (external_runs, 2)" } } : {}),
+      detail: t("max_parallel_opus pasa a agent_runtime.limits.claude.heavy y deja de leerse; los runs externos tienen su límite por proveedor (external_runs, 2)") } } : {}),
     ...(config.agent_runtime?.profile === undefined ? { model_profile: { profile: canonical.defaultModelProfile,
-      detail: `el proyecto no tenía perfil de modelos: pasa a ${canonical.defaultModelProfile}, la matriz de antes con el auditor en esfuerzo medium (en Codex, el modelo del perfil). nilo profile:show lo muestra y nilo profile:set lo cambia` } } : {}),
+      detail: t`el proyecto no tenía perfil de modelos: pasa a ${canonical.defaultModelProfile}, la matriz de antes con el auditor en esfuerzo medium (en Codex, el modelo del perfil). nilo profile:show lo muestra y nilo profile:set lo cambia` } } : {}),
   };
   return { config: next, report };
 }

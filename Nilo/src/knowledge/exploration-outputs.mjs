@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { memoryEntries, writeMemory, MEMORY_DESCRIPTION_MAX } from "#knowledge/memory";
 import { listExplorationFindings, DIMENSIONS, ofMachine } from "#knowledge/findings-ledger";
 import { listProbes } from "#knowledge/probes";
@@ -31,12 +32,12 @@ async function topology(root, findings) {
   const latest = (type) => probes.filter((probe) => probe.type === type).at(-1) ?? null;
   const parts = [];
   const inventory = latest("inventory");
-  if (inventory) parts.push(`repos ${inventory.summary.repositories.map((repo) => repo.path).join(", ") || "ninguno"}`);
+  if (inventory) parts.push(`repos ${inventory.summary.repositories.map((repo) => repo.path).join(", ") || t("ninguno")}`);
   const containers = latest("containers");
-  if (containers) parts.push(`contenedores ${containers.summary.containers.map((entry) => `${entry.name} (${entry.state})`).join(", ") || "ninguno"}`);
+  if (containers) parts.push(t`contenedores ${containers.summary.containers.map((entry) => `${entry.name} (${entry.state})`).join(", ") || t("ninguno")}`);
   const ports = latest("ports");
-  if (ports) parts.push(`puertos ${ports.summary.listening.join(", ") || "ninguno"}`);
-  return { line: parts.length ? `Mapa del ecosistema: ${parts.join("; ")}` : null, sources: [inventory, containers, ports].filter(Boolean).map((probe) => probeRecord(probe.id)) };
+  if (ports) parts.push(t`puertos ${ports.summary.listening.join(", ") || t("ninguno")}`);
+  return { line: parts.length ? t`Mapa del ecosistema: ${parts.join("; ")}` : null, sources: [inventory, containers, ports].filter(Boolean).map((probe) => probeRecord(probe.id)) };
 }
 
 export async function explorationOutputs(root, runId) {
@@ -49,15 +50,15 @@ export async function explorationOutputs(root, runId) {
     const improvements = own.filter((finding) => finding.class === "mejora").length;
     const name = `exploracion-${dimension}`;
     await writeMemory({ project: root, name, type: "project", paths: sourcesOf(own),
-      description: clip(`${DIMENSIONS[dimension].title} (exploración ${runId}): ${own.length} hallazgos, ${problems} problemas, ${improvements} mejoras`),
-      body: [`Lo que la exploración ${runId} probó (nilo explore:findings da el detalle de cada uno):`, "",
+      description: clip(t`${DIMENSIONS[dimension].title} (exploración ${runId}): ${own.length} hallazgos, ${problems} problemas, ${improvements} mejoras`),
+      body: [t`Lo que la exploración ${runId} probó (nilo explore:findings da el detalle de cada uno):`, "",
         ...own.map((finding) => `- ${finding.id} · ${finding.title} (${finding.class}, ${finding.severity}). ${finding.proof}. ${finding.impact}`)].join("\n") });
     memory.push(name);
   }
   const map = await topology(root, findings);
   if (map.line) {
     await writeMemory({ project: root, name: "exploracion-mapa", type: "project", description: clip(map.line), paths: map.sources,
-      body: `${map.line}.\n\nSale de las sondas de la exploración ${runId}; repítela con nilo explore cuando cambie el ecosistema.` });
+      body: t`${map.line}.\n\nSale de las sondas de la exploración ${runId}; repítela con nilo explore cuando cambie el ecosistema.` });
     memory.push("exploracion-mapa");
   }
 

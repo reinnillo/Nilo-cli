@@ -3,6 +3,7 @@ import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountKey, describePause, providerAccount, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
 import { DELEGATE_ROLE_IDS, PROFILE_RISKS, chosenExecutor, defaultRoleExecutor, parseExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";
+import { either, t } from "#core/texts";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { observeHookTrust } from "#agents/hook-trust";
@@ -58,35 +59,35 @@ const fresh = (state, now) => Number.isFinite(Date.parse(state?.observed_at)) &&
 export async function accountUnavailability(root, { provider, account }, { initiative, now, env }) {
   const agent = EXTERNAL_AGENTS[provider];
   let warning = null;
-  if (!agent.roleRuns?.verified) return { code: "not-verified", why: `${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}` };
-  if (!(await connected(provider, account, env))) return { code: "account-missing", why: `la cuenta ${accountKey(provider, account)} no está conectada en esta máquina` };
+  if (!agent.roleRuns?.verified) return { code: "not-verified", why: t`${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? t("su invocación de rol no está contrastada")}` };
+  if (!(await connected(provider, account, env))) return { code: "account-missing", why: t`la cuenta ${accountKey(provider, account)} no está conectada en esta máquina` };
   const state = await readProviderState(root, provider, { account });
-  if (!fresh(state, now)) return { code: "observation-stale", why: `${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
-  if (!state.installed) return { code: "not-installed", why: `${agent.name} no está instalada: ${state.missing?.reason ?? "no respondió"}` };
-  if (state.logged_in === false) return { code: "logged-out", why: `la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? "inicia sesión"})` };
+  if (!fresh(state, now)) return { code: "observation-stale", why: t`${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
+  if (!state.installed) return { code: "not-installed", why: t`${agent.name} no está instalada: ${state.missing?.reason ?? t("no respondió")}` };
+  if (state.logged_in === false) return { code: "logged-out", why: t`la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? t("inicia sesión")})` };
   // La confianza se vuelve a leer sin arrancar la CLI. Un desconocido conserva
   // sólo una confianza previa; una revocación explícita la invalida.
   if (agent.roleRuns.hookTrust) {
-    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env }) : { hooks: "unknown", why: "la observación anterior no identifica su configuración" };
+    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env }) : { hooks: "unknown", why: t("la observación anterior no identifica su configuración") };
     const previouslyTrusted = state.hooks === "trusted" || state.hooks_last_confirmed === "trusted";
     if (current.hooks === "untrusted" || (current.hooks === "unknown" && (state.hooks === "untrusted" || !previouslyTrusted))) {
-      const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? "su confianza no está observada";
-      const remedy = current.remedy ?? state.hooks_trust?.remedy ?? "confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario";
-      return { code: "hooks-untrusted", why: `${agent.name} no correrá los hooks de Nilo en este proyecto: ${reason}; ${remedy}` };
+      const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? t("su confianza no está observada");
+      const remedy = current.remedy ?? state.hooks_trust?.remedy ?? t("confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario");
+      return { code: "hooks-untrusted", why: t`${agent.name} no correrá los hooks de Nilo en este proyecto: ${reason}; ${remedy}` };
     }
     warning = { code: "hooks-unverified", why: current.hooks === "unknown"
-      ? `${agent.name}: no se puede comprobar ahora la confianza de los hooks (${current.why}); se conserva la observación anterior sin afirmar protección efectiva`
-      : `${agent.name}: la aprobación está registrada, pero no se puede comprobar que la firma siga vigente ni que el host ejecute el hook` };
+      ? t`${agent.name}: no se puede comprobar ahora la confianza de los hooks (${current.why}); se conserva la observación anterior sin afirmar protección efectiva`
+      : t`${agent.name}: la aprobación está registrada, pero no se puede comprobar que la firma siga vigente ni que el host ejecute el hook` };
   }
-  if (state.confinement?.write === "unavailable") return { code: "confinement-down", why: `el aislamiento de ${agent.name} no arrancó en esta máquina` };
+  if (state.confinement?.write === "unavailable") return { code: "confinement-down", why: t`el aislamiento de ${agent.name} no arrancó en esta máquina` };
   const pause = await providerPause(root, provider, { now, account, env });
-  if (pause) return { code: "paused", pause: { ...pause, account }, until: pause.until ?? null, why: `${agent.name} está en pausa: ${describePause(agent, pause)}` };
+  if (pause) return { code: "paused", pause: { ...pause, account }, until: pause.until ?? null, why: t`${agent.name} está en pausa: ${describePause(agent, pause)}` };
   if (agent.roleRuns.protection.length && (await agentIntegrationStatus(root)).status !== "current") {
-    return { code: "protection-missing", why: `los hooks de protección de Nilo para ${agent.name} no están al día en este proyecto (nilo agents:integration --apply)` };
+    return { code: "protection-missing", why: t`los hooks de protección de Nilo para ${agent.name} no están al día en este proyecto (nilo agents:integration --apply)` };
   }
   if (initiative) {
     const verdict = externalConsentVerdict(await readHumanGate(root, initiative).catch(() => null), provider);
-    if (verdict.state === "denied") return { code: "denied", why: `el propietario dijo que no a ${agent.name} en ${initiative}: se respeta en esta initiative` };
+    if (verdict.state === "denied") return { code: "denied", why: t`el propietario dijo que no a ${agent.name} en ${initiative}: se respeta en esta initiative` };
   }
   return warning ? { warning } : null;
 }
@@ -152,7 +153,7 @@ async function substitutes(spent, { onExhausted }, { principal, env }) {
   return [];
 }
 
-const where = ({ provider, account }) => `${EXTERNAL_AGENTS[provider]?.name ?? provider}${account && account !== DEFAULT_ACCOUNT ? ` con la cuenta ${account}` : ""}`;
+const where = ({ provider, account }) => `${EXTERNAL_AGENTS[provider]?.name ?? provider}${account && account !== DEFAULT_ACCOUNT ? t` con la cuenta ${account}` : ""}`;
 
 /**
  * El recorrido de los candidatos, el mismo para lo que delega la sesión y lo que
@@ -238,7 +239,7 @@ async function observable(choice, all, { principal, env }) {
 }
 
 /** A quién se espera y con qué se cambia: lo que dicen `next` y el rechazo de `delegation:add`. */
-const waitingWhy = (role, { provider, account, pause }, shared) => `${role} va a ${where({ provider, account })}, que agotó su cupo${pause.until ? ` hasta ${pause.until}` : ""}: se espera a que vuelva, ${shared ? "porque ninguna otra de las que repartes puede ahora (nilo account:share las cambia)" : "según agent_runtime.on_exhausted (nilo profile:set --on-exhausted lo cambia)"}`;
+const waitingWhy = (role, { provider, account, pause }, shared) => t`${role} va a ${where({ provider, account })}, que agotó su cupo${pause.until ? t` hasta ${pause.until}` : ""}: se espera a que vuelva, ${either(shared, "porque ninguna otra de las que repartes puede ahora (nilo account:share las cambia)", "según agent_runtime.on_exhausted (nilo profile:set --on-exhausted lo cambia)")}`;
 
 /**
  * El ejecutor de `role` delegado desde una sesión de `principal`: `{ provider,
@@ -246,15 +247,15 @@ const waitingWhy = (role, { provider, account, pause }, shared) => `${role} va a
  * `unit` o `block`, `capacity` y `reserved` sólo sirven al reparto entre cuentas.
  */
 export async function roleExecutor(root, { role, principal, initiative = null, risk = null, now = Date.now(), env = process.env, ...context }) {
-  if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal` };
+  if (!DELEGATE_ROLE_IDS.includes(role)) return { provider: principal, surface: "subagent", why: t`${role} corre en la sesión principal` };
   const { choice, targets } = await planned(root, { role, principal, risk, now, env, ...context });
-  const reason = choice.shared ? `reparto entre tus cuentas (account:share): ${choice.shared}` : choice.profile ? `lo dice tu perfil ${choice.profile}` : choice.owned ? `ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
-    : "decisión del propietario para cuidar el consumo de la cuenta principal";
+  const reason = choice.shared ? t`reparto entre tus cuentas (account:share): ${choice.shared}` : choice.profile ? t`lo dice tu perfil ${choice.profile}` : choice.owned ? t`ajuste del propietario (profile:set --role ${role} --executor ${choice.choice})`
+    : t("decisión del propietario para cuidar el consumo de la cuenta principal");
   const found = await walk(root, targets, choice, { principal, initiative, now, env });
   const { candidates } = found;
   const skipped = candidates.map((entry) => entry.why).join("; ");
   if (found.chosen) {
-    const why = `${role} va a ${where(found.chosen)}${choice.choice === "other" && !choice.shared ? ", la CLI que no es la principal" : ""}: ${reason}${!choice.simple && skipped ? `. Antes: ${skipped}` : ""}`;
+    const why = t`${role} va a ${where(found.chosen)}${choice.choice === "other" && !choice.shared ? t(", la CLI que no es la principal") : ""}: ${reason}${!choice.simple && skipped ? t`. Antes: ${skipped}` : ""}`;
     return { ...found.chosen, surface: "external-cli", why: found.warning ? `${why}; ${found.warning.why}` : why,
       ...(found.warning ? { warnings: [found.warning] } : {}) };
   }
@@ -262,11 +263,11 @@ export async function roleExecutor(root, { role, principal, initiative = null, r
     const { provider, account, pause } = found.waiting;
     return { provider, account, surface: "external-cli", waiting: pause, candidates, why: waitingWhy(role, found.waiting, choice.shared) };
   }
-  if (found.session && !candidates.length) return { provider: principal, surface: "subagent", why: `${role} corre en la sesión principal${choice.owned || choice.shared ? `: ${reason}` : ""}` };
-  if (found.session && choice.shared) return { provider: principal, surface: "subagent", candidates, why: `${role} corre en la sesión principal: ${reason}. Antes: ${skipped}` };
+  if (found.session && !candidates.length) return { provider: principal, surface: "subagent", why: t`${role} corre en la sesión principal${choice.owned || choice.shared ? `: ${reason}` : ""}` };
+  if (found.session && choice.shared) return { provider: principal, surface: "subagent", candidates, why: t`${role} corre en la sesión principal: ${reason}. Antes: ${skipped}` };
   return { provider: principal, surface: "subagent", candidates,
-    why: candidates.length ? `${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${skipped}`
-      : `${role} va al subagente de la sesión principal: no hay otra CLI` };
+    why: candidates.length ? t`${role} va al subagente de la sesión principal porque ninguna otra CLI puede ejecutarlo ahora: ${skipped}`
+      : t`${role} va al subagente de la sesión principal: no hay otra CLI` };
 }
 
 /**
@@ -280,12 +281,12 @@ export async function detachedExecutor(root, { role, principal, initiative = nul
   const { choice, targets } = await planned(root, { role, principal, risk, detached: true, now, env, ...context });
   const { restricted } = await roleConfinement(root);
   // Quien juzga commitea lo que aprueba, y un sandbox de la CLI protege .git.
-  const veto = ({ provider }) => (!EXTERNAL_AGENTS[provider] ? { code: "unknown", why: `${provider} no tiene una CLI que corra roles` }
+  const veto = ({ provider }) => (!EXTERNAL_AGENTS[provider] ? { code: "unknown", why: t`${provider} no tiene una CLI que corra roles` }
     : EXTERNAL_AGENTS[provider].access.write.sandbox && restricted
-      ? { code: "confinement-restricted", why: `external.confinement restricted deja a ${EXTERNAL_AGENTS[provider].name} en su sandbox, que no puede commitear el veredicto` } : null);
+      ? { code: "confinement-restricted", why: t`external.confinement restricted deja a ${EXTERNAL_AGENTS[provider].name} en su sandbox, que no puede commitear el veredicto` } : null);
   const found = await walk(root, targets, choice, { principal, initiative, now, env, veto });
   if (found.chosen) {
-    return { ...found.chosen, surface: "external-cli", why: `lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${where(found.chosen)}${choice.shared ? `; reparto entre tus cuentas: ${choice.shared}` : ""}${found.warning ? `; ${found.warning.why}` : ""}`,
+    return { ...found.chosen, surface: "external-cli", why: t`lo lanza Nilo al llegar la entrega, sin esperar a la sesión, como run de ${where(found.chosen)}${choice.shared ? t`; reparto entre tus cuentas: ${choice.shared}` : ""}${found.warning ? `; ${found.warning.why}` : ""}`,
       ...(found.warning ? { warnings: [found.warning] } : {}) };
   }
   return { provider: null, surface: null, candidates: found.candidates, why: found.candidates.map((entry) => entry.why).join("; ") };

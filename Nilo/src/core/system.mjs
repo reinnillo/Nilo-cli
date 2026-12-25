@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+import { t } from "#core/texts";
 
 /**
  * Ejecuta un comando del sistema sin shell y devuelve su código y su salida. Es
@@ -22,12 +23,12 @@ export function systemRun(command, args, { env, timeout } = {}) {
 export async function resolveExecutable(executable, environment = process.env, base) {
   if (isAbsolute(executable)) return executable;
   if (executable.includes("/") || executable.includes("\\")) {
-    if (!base || !isAbsolute(base)) throw new Error(`EXECUTABLE-BASE-REQUIRED: el ejecutable relativo ${executable} necesita una carpeta base absoluta`);
+    if (!base || !isAbsolute(base)) throw new Error(t`EXECUTABLE-BASE-REQUIRED: el ejecutable relativo ${executable} necesita una carpeta base absoluta`);
     const path = resolve(base, executable);
     try { await access(path, constants.F_OK); }
     catch (error) {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-      throw new Error(`EXECUTABLE-RELATIVE-NOT-FOUND: ejecutable relativo ${executable} no encontrado en ${base}`);
+      throw new Error(t`EXECUTABLE-RELATIVE-NOT-FOUND: ejecutable relativo ${executable} no encontrado en ${base}`);
     }
     return path;
   }
@@ -44,5 +45,5 @@ export async function resolveExecutable(executable, environment = process.env, b
       }
     }
   }
-  throw new Error(`ejecutable no resuelto: ${executable}`);
+  throw new Error(t`ejecutable no resuelto: ${executable}`);
 }

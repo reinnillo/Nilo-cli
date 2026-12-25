@@ -1,5 +1,6 @@
 import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
+import { p, t, toOwner } from "#core/texts";
 import { inspectionRisk, listExplorationFindings, ofMachine, sentence } from "#knowledge/findings-ledger";
 
 /** ¿Espera este hallazgo la decisión del propietario? Abierto, del proyecto, de la inspección y sin decidir ni convertir. */
@@ -24,9 +25,11 @@ export async function inspectionSummary(project = ".") {
     .map((finding) => ({ id: finding.id, severity: finding.severity ?? null, risk: finding.risk ?? inspectionRisk(finding), subject: finding.subject,
       title: sentence(finding.title), proof: sentence(finding.proof), impact: sentence(finding.impact), action: sentence(finding.action) }));
   const fingerprint = pending.length ? sha256(JSON.stringify(pending.map((entry) => [entry.id, entry.title, entry.proof]))).slice(0, 24) : null;
-  const lines = pending.map((entry) => `- **${entry.id}** (${entry.severity ?? "sin gravedad"}): ${entry.title}. Prueba: ${entry.proof}. `
-    + `Impacto: ${entry.impact}. Propuesta: ${entry.action}.`);
-  const text = pending.length ? [`La inspección encontró ${pending.length} cosa(s) que esperan tu decisión:`, ...lines,
-    "Nada se arregla sin ti: di cuáles se convierten en trabajo, cuáles se descartan y cuáles quedan para más adelante en una nota (nilo inspect:decide)."].join("\n") : null;
+  const text = toOwner(() => {
+    const lines = pending.map((entry) => t(p`- **${entry.id}** (${entry.severity ?? t("sin gravedad")}): ${entry.title}. Prueba: ${entry.proof}. `,
+    p`Impacto: ${entry.impact}. Propuesta: ${entry.action}.`));
+    return pending.length ? [t`La inspección encontró ${pending.length} cosa(s) que esperan tu decisión:`, ...lines,
+    t("Nada se arregla sin ti: di cuáles se convierten en trabajo, cuáles se descartan y cuáles quedan para más adelante en una nota (nilo inspect:decide).")].join("\n") : null;
+  });
   return { pending, fingerprint, text, command: "nilo inspect:decide --finding ID --authorize|--decline|--later [--initiative ID] --session-id ID" };
 }

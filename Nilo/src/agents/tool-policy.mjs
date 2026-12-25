@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { guardGitIdentity } from "#install/git-identity";
 import { protectionOrder, protectionOrderProblem } from "#governance/host-protection";
 import { writeDecision } from "#work/reservations";
@@ -74,7 +75,7 @@ export async function toolDecision(root, input, { env = process.env, host = "cla
   }
   if (command) {
     const verdict = await guardGitIdentity({ project: root, hook: "claude", command, agentId: input?.agent_id ?? null, sessionId: input?.session_id ?? null, env });
-    if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };
+    if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? t`Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };
   }
   // Lo que no tiene vuelta atrás (PX1, 1.8.0), al final: una negativa pesa más que una pregunta.
   const delicate = command ? await delicateDecision(root, { host, command, cwd: input?.cwd, env }) : null;

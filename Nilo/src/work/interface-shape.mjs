@@ -1,4 +1,5 @@
 import { INITIATIVE_ID, UNIT_REF, canonicalJson, sha256 } from "#core/json";
+import { t } from "#core/texts";
 import { SHELL_SYNTAX } from "#execution/code-unit";
 import { isOpenStatus } from "#work/unit-states";
 
@@ -65,23 +66,23 @@ export function sameInterface(left, right) {
 export const interfaceMark = ({ id, sha256: hash }) => `${id}@${hash.slice(0, 12)}`;
 
 /** Los campos de una dirección en una línea cada uno, para el brief. */
-export const fieldLines = (fields) => (fields ?? []).map((field) => `${field.name}: ${field.type}, ${field.required ? "obligatorio" : "opcional"}`
+export const fieldLines = (fields) => (fields ?? []).map((field) => `${field.name}: ${field.type}, ${field.required ? t("obligatorio") : t("opcional")}`
   + (field.description ? ` — ${field.description}` : ""));
 
 function fieldErrors(entry, direction) {
   const fields = entry[direction];
-  if (!Array.isArray(fields)) return [`${direction} es la lista de sus campos (vacía si no lleva ninguno)`];
+  if (!Array.isArray(fields)) return [t`${direction} es la lista de sus campos (vacía si no lleva ninguno)`];
   const errors = [];
   const seen = new Set();
   for (const [index, field] of fields.entries()) {
     if (!isRecord(field) || !filled(field.name) || !filled(field.type) || typeof field.required !== "boolean"
       || (field.description !== undefined && !filled(field.description))) {
-      errors.push(`${direction}[${index}] lleva name, type y required (true o false), y description si hace falta decir quién lo calcula o qué significa`);
+      errors.push(t`${direction}[${index}] lleva name, type y required (true o false), y description si hace falta decir quién lo calcula o qué significa`);
       continue;
     }
     const unknown = Object.keys(field).filter((key) => !FIELD_KEYS.includes(key));
-    if (unknown.length) errors.push(`${direction}[${index}] (${field.name}) no admite ${unknown.join(", ")}`);
-    if (seen.has(field.name)) errors.push(`${direction} repite el campo ${field.name}`);
+    if (unknown.length) errors.push(t`${direction}[${index}] (${field.name}) no admite ${unknown.join(", ")}`);
+    if (seen.has(field.name)) errors.push(t`${direction} repite el campo ${field.name}`);
     seen.add(field.name);
   }
   return errors;
@@ -109,14 +110,14 @@ function sideExists(ref, { initiative, placed, nextUnit }) {
 function checkErrors(entry, { items, phaseOf }) {
   if (entry.check === undefined) return [];
   if (!filled(entry.check) || SHELL_SYNTAX.test(entry.check)) {
-    return ["lleva en check el comando de la prueba que junta sus dos lados, desde la raíz del proyecto y sin shell (| & ; < > $ `)"];
+    return [t("lleva en check el comando de la prueba que junta sus dos lados, desde la raíz del proyecto y sin shell (| & ; < > $ `)")];
   }
   const problems = interfaceSides(entry).filter((ref) => items.has(ref) && items.get(ref).kind !== "code")
-    .map((ref) => `lleva check y ${ref} no es una unit de código: nadie juzgaría su entrega con él`);
+    .map((ref) => t`lleva check y ${ref} no es una unit de código: nadie juzgaría su entrega con él`);
   const open = (ref) => items.has(ref) && isOpenStatus(items.get(ref).status);
   for (const unit of (Array.isArray(entry.consumes) ? entry.consumes : []).filter(open)) {
     if (open(entry.provides) && phaseOf(unit) < phaseOf(entry.provides)) {
-      problems.push(`lleva check y ${unit}, que la usa, está en una fase anterior a la de ${entry.provides}, que la ofrece: no podría esperarla. Mueve una de las dos (nilo work:update)`);
+      problems.push(t`lleva check y ${unit}, que la usa, está en una fase anterior a la de ${entry.provides}, que la ofrece: no podría esperarla. Mueve una de las dos (nilo work:update)`);
     }
   }
   return problems;
@@ -130,28 +131,28 @@ function checkErrors(entry, { items, phaseOf }) {
  */
 export function interfaceErrors(tree, { placed, nextUnit, items = new Map(), phaseOf = () => 0 }) {
   if (tree.interfaces === undefined) return [];
-  if (!Array.isArray(tree.interfaces)) return ["WORK-TREE-INTERFACE: interfaces es una lista"];
+  if (!Array.isArray(tree.interfaces)) return [t("WORK-TREE-INTERFACE: interfaces es una lista")];
   const errors = [];
   const seen = new Set();
   for (const [index, entry] of tree.interfaces.entries()) {
-    const label = `la interfaz ${isRecord(entry) && filled(entry.id) ? entry.id : `[${index}]`}`;
+    const label = t`la interfaz ${isRecord(entry) && filled(entry.id) ? entry.id : `[${index}]`}`;
     const problems = [];
-    if (!isRecord(entry)) { errors.push(`WORK-TREE-INTERFACE: ${label} es un objeto`); continue; }
-    if (!filled(entry.id) || !INITIATIVE_ID.test(entry.id)) problems.push("no tiene un id válido");
-    else if (seen.has(entry.id)) problems.push("está dos veces");
+    if (!isRecord(entry)) { errors.push(t`WORK-TREE-INTERFACE: ${label} es un objeto`); continue; }
+    if (!filled(entry.id) || !INITIATIVE_ID.test(entry.id)) problems.push(t("no tiene un id válido"));
+    else if (seen.has(entry.id)) problems.push(t("está dos veces"));
     seen.add(entry.id);
     const unknown = Object.keys(entry).filter((key) => !INTERFACE_KEYS.includes(key) && key !== "changes");
-    if (unknown.length) problems.push(`no admite ${unknown.join(", ")}`);
-    if (!filled(entry.provides)) problems.push("no dice qué unit la ofrece (provides)");
-    if (!Array.isArray(entry.consumes) || !entry.consumes.length) problems.push("no dice qué units la usan (consumes, al menos una)");
+    if (unknown.length) problems.push(t`no admite ${unknown.join(", ")}`);
+    if (!filled(entry.provides)) problems.push(t("no dice qué unit la ofrece (provides)"));
+    if (!Array.isArray(entry.consumes) || !entry.consumes.length) problems.push(t("no dice qué units la usan (consumes, al menos una)"));
     const sides = interfaceSides(entry);
-    if (new Set(sides).size !== sides.length) problems.push("nombra la misma unit más de una vez");
+    if (new Set(sides).size !== sides.length) problems.push(t("nombra la misma unit más de una vez"));
     for (const ref of new Set(sides.filter(filled))) {
-      if (!UNIT_REF.test(ref) || !sideExists(ref, { initiative: tree.id, placed, nextUnit })) problems.push(`nombra ${ref}, que no es una unit de ${tree.id}`);
+      if (!UNIT_REF.test(ref) || !sideExists(ref, { initiative: tree.id, placed, nextUnit })) problems.push(t`nombra ${ref}, que no es una unit de ${tree.id}`);
     }
     for (const direction of DIRECTIONS) problems.push(...fieldErrors(entry, direction));
     problems.push(...checkErrors(entry, { items, phaseOf }));
-    if (Array.isArray(entry.request) && Array.isArray(entry.response) && !entry.request.length && !entry.response.length) problems.push("no lleva ningún campo");
+    if (Array.isArray(entry.request) && Array.isArray(entry.response) && !entry.request.length && !entry.response.length) problems.push(t("no lleva ningún campo"));
     errors.push(...problems.map((problem) => `WORK-TREE-INTERFACE: ${label} ${problem}`));
   }
   return errors;

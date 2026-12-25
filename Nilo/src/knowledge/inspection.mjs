@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { readJson, sha256 } from "#core/json";
 import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
+import { locale, p, t } from "#core/texts";
 import { CREDENTIAL_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
 import { ecosystemDirectories, projectStack } from "#core/project-stack";
 import { minimumFreeMemory } from "#agents/admission";
@@ -53,16 +54,16 @@ const EXAMPLE_FILE = /\.(?:example|sample|template|dist)$/i;
 
 /** Cómo se lee cada clase de comprobación: lo que va al propietario en palabras de todos los días. */
 const KINDS = Object.freeze({
-  build: { title: "La compilación del proyecto falla", impact: "lo que se entregue no se puede construir", severity: "alta", dimension: "pruebas" },
-  pruebas: { title: "Las pruebas del proyecto fallan", impact: "un cambio puede romper algo sin que nadie lo vea", severity: "media", dimension: "pruebas" },
-  contrato: { title: "Dos partes del proyecto ya no se entienden", impact: "lo que una envía no es lo que la otra acepta", severity: "alta", dimension: "pruebas" },
-  calidad: { title: "Una revisión automática del código falla", impact: "el código no cumple las reglas que el proyecto se puso", severity: "baja", dimension: "practicas" },
-  dependencias: { title: "Hay dependencias con fallos de seguridad conocidos", impact: "una librería del proyecto tiene un fallo publicado",
+  build: { title: t("La compilación del proyecto falla"), impact: t("lo que se entregue no se puede construir"), severity: "alta", dimension: "pruebas" },
+  pruebas: { title: t("Las pruebas del proyecto fallan"), impact: t("un cambio puede romper algo sin que nadie lo vea"), severity: "media", dimension: "pruebas" },
+  contrato: { title: t("Dos partes del proyecto ya no se entienden"), impact: t("lo que una envía no es lo que la otra acepta"), severity: "alta", dimension: "pruebas" },
+  calidad: { title: t("Una revisión automática del código falla"), impact: t("el código no cumple las reglas que el proyecto se puso"), severity: "baja", dimension: "practicas" },
+  dependencias: { title: t("Hay dependencias con fallos de seguridad conocidos"), impact: t("una librería del proyecto tiene un fallo publicado"),
     severity: "alta", dimension: "seguridad", category: "seguridad" },
-  validacion: { title: "Una comprobación del proyecto falla", impact: "lo que el proyecto declaró que debe cumplirse no se cumple", severity: "media", dimension: "pruebas" },
-  secreto: { title: "Hay una clave o contraseña guardada en el repositorio", impact: "quien lea el repositorio puede usar esa credencial",
+  validacion: { title: t("Una comprobación del proyecto falla"), impact: t("lo que el proyecto declaró que debe cumplirse no se cumple"), severity: "media", dimension: "pruebas" },
+  secreto: { title: t("Hay una clave o contraseña guardada en el repositorio"), impact: t("quien lea el repositorio puede usar esa credencial"),
     severity: "critica", dimension: "seguridad", category: "seguridad" },
-  salud: { title: "Un servicio de esta máquina no responde bien", impact: "lo que depende de ese servicio puede estar caído", severity: "alta", dimension: "operacion" },
+  salud: { title: t("Un servicio de esta máquina no responde bien"), impact: t("lo que depende de ese servicio puede estar caído"), severity: "alta", dimension: "operacion" },
 });
 const KIND_OF_CATEGORY = Object.freeze({ build: "build", unit: "pruebas", integration: "pruebas", contrato: "contrato", e2e: "pruebas", coverage: "pruebas",
   lint: "calidad", typecheck: "calidad", a11y: "calidad", visual: "calidad", security: "dependencias" });
@@ -107,7 +108,7 @@ export async function projectChecks(root) {
   const checks = [];
   for (const entry of declared) {
     if (["harness", "orchestration", "auditor_analysis", "developer", "debugger", "container"].includes(entry.category)) continue;
-    const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command }).catch(() => ".");
+    const cwd = await resolveOperationCwd(root, graph, { id: t`validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command }).catch(() => ".");
     checks.push({ id: `validacion:${entry.id}`, kind: KIND_OF_CATEGORY[entry.category] ?? "validacion", command: entry.command, cwd, source: "declarada" });
   }
   const declaredKinds = new Set(checks.map((check) => check.kind));
@@ -125,9 +126,9 @@ function checkFinding(check, result, inspectionId) {
   const detail = { command: check.command, cwd: check.cwd, exit_code: result.exit_code };
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["check", check.id, check.command, check.cwd]),
     detail_sha256: sha256(JSON.stringify(detail)), dimension: kind.dimension, category: kind.category ?? null, class: "fallo", severity: kind.severity,
-    subject: check.id, title: kind.title, proof: `Falló en la revisión automática de hoy y ${kind.impact}`,
-    impact: `${check.command} (en ${check.cwd}) salió con ${result.exit_code}: ${lastLines(result.output) || "sin salida"}`,
-    action: `Diagnosticar por qué ${check.command} falla y arreglarlo en el repositorio`, mutates: false, paths: [],
+    subject: check.id, title: kind.title, proof: t`Falló en la revisión automática de hoy y ${kind.impact}`,
+    impact: t`${check.command} (en ${check.cwd}) salió con ${result.exit_code}: ${lastLines(result.output) || t("sin salida")}`,
+    action: t`Diagnosticar por qué ${check.command} falla y arreglarlo en el repositorio`, mutates: false, paths: [],
     evidence: [{ check: check.id, command: check.command, cwd: check.cwd, exit_code: result.exit_code, output_sha256: sha256(String(result.output ?? "")) }],
     fix_effect: "repositorio", recorded_by: "nilo" };
 }
@@ -161,9 +162,9 @@ function secretFinding(entry, inspectionId) {
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["secret", entry.path]),
     detail_sha256: sha256(JSON.stringify({ path: entry.path, sha256: entry.sha256, line: entry.line })), dimension: kind.dimension, category: kind.category,
     class: "fallo", severity: kind.severity, subject: entry.path, title: kind.title,
-    proof: entry.credential_file ? "Un fichero de credenciales está guardado junto al código" : "Un fichero guardado junto al código lleva una credencial escrita",
-    impact: `${entry.path}:${entry.line} ${entry.credential_file ? "es un fichero de credenciales versionado" : "lleva material sensible (no se copia aquí)"}`,
-    action: `Sacar la credencial de ${entry.path}, rotarla y dejarla en el entorno, fuera del repositorio`, mutates: false, paths: [entry.path],
+    proof: entry.credential_file ? t("Un fichero de credenciales está guardado junto al código") : t("Un fichero guardado junto al código lleva una credencial escrita"),
+    impact: `${entry.path}:${entry.line} ${entry.credential_file ? t("es un fichero de credenciales versionado") : t("lleva material sensible (no se copia aquí)")}`,
+    action: t`Sacar la credencial de ${entry.path}, rotarla y dejarla en el entorno, fuera del repositorio`, mutates: false, paths: [entry.path],
     evidence: [{ file: entry.path, line: entry.line, sha256: entry.sha256 }], fix_effect: "repositorio", recorded_by: "nilo" };
 }
 
@@ -178,12 +179,12 @@ async function localHealthUrls(root) {
 
 function healthFinding(url, probe, inspectionId) {
   const kind = KINDS.salud;
-  const observed = probe.status === "ok" ? `respondió ${probe.summary?.status}` : `no respondió (${probe.reason})`;
-  const plain = probe.status === "ok" ? `respondió con un error (${probe.summary?.status})` : "no respondió";
+  const observed = probe.status === "ok" ? t`respondió ${probe.summary?.status}` : t`no respondió (${probe.reason})`;
+  const plain = probe.status === "ok" ? t`respondió con un error (${probe.summary?.status})` : t("no respondió");
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["health", url]),
     detail_sha256: sha256(JSON.stringify({ url, status: probe.status === "ok" ? probe.summary?.status : "unavailable" })), dimension: kind.dimension,
-    category: null, class: "fallo", severity: kind.severity, subject: url, title: kind.title, proof: `La dirección ${url} ${plain} en la revisión de hoy`,
-    impact: `sonda ${probe.id}: ${observed}`, action: `Ver por qué el servicio de ${url} no responde y levantarlo`, mutates: false, paths: [],
+    category: null, class: "fallo", severity: kind.severity, subject: url, title: kind.title, proof: t`La dirección ${url} ${plain} en la revisión de hoy`,
+    impact: t`sonda ${probe.id}: ${observed}`, action: t`Ver por qué el servicio de ${url} no responde y levantarlo`, mutates: false, paths: [],
     evidence: [{ probe: probe.id, type: "http", output_sha256: probe.output_sha256 }], fix_effect: "vivo", recorded_by: "nilo" };
 }
 
@@ -231,21 +232,21 @@ export async function structureHotspots(root, { now = new Date() } = {}) {
   return hotspots;
 }
 
-const count = (value) => value.toLocaleString("es-ES");
+const count = (value) => value.toLocaleString(locale() === "es" ? "es-ES" : locale());
 
 /** El hallazgo de un archivo que acumula, en palabras del propietario: qué le pasa y qué cuesta. */
 function structureFinding(hotspot, inspectionId) {
   const { path, lines, units, series, hot, settings } = hotspot;
-  const touched = units.length === 1 ? "lo ha tocado 1 tarea" : `lo han tocado ${units.length} tareas`;
-  const consequence = hot ? "cada cambio en él tarda más y no se puede trabajar en paralelo" : "cada cambio en él tarda más y cuesta más revisarlo";
+  const touched = units.length === 1 ? t("lo ha tocado 1 tarea") : t`lo han tocado ${units.length} tareas`;
+  const consequence = hot ? t("cada cambio en él tarda más y no se puede trabajar en paralelo") : t("cada cambio en él tarda más y cuesta más revisarlo");
   const trail = series.filter(Number.isInteger).map(count).join(" → ");
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["structure", path]),
     detail_sha256: sha256(JSON.stringify({ path, lines, units })), dimension: "estructura", category: null, class: "mejora", severity: "media",
-    subject: path, title: hot ? "Un archivo acumula los cambios de muchas tareas" : "Un archivo grande sigue creciendo",
-    proof: `${path} ${touched} y tiene ${count(lines)} líneas: ${consequence}`,
-    impact: `${trail ? `${trail} líneas` : `${count(lines)} líneas`} en ${units.length} unit(s) (${units.join(", ")}); umbral del proyecto ${count(settings.max_file_lines)} líneas`
-      + ` y ${settings.hotspot_units} units en ${settings.hotspot_window_days} días`,
-    action: `Reorganizar ${path} en una initiative de reorganización, con units de refactor que conservan el comportamiento, antes de sumarle trabajo nuevo`,
+    subject: path, title: hot ? t("Un archivo acumula los cambios de muchas tareas") : t("Un archivo grande sigue creciendo"),
+    proof: t`${path} ${touched} y tiene ${count(lines)} líneas: ${consequence}`,
+    impact: t(p`${trail ? t`${trail} líneas` : t`${count(lines)} líneas`} en ${units.length} unit(s) (${units.join(", ")}); umbral del proyecto ${count(settings.max_file_lines)} líneas`,
+      p` y ${settings.hotspot_units} units en ${settings.hotspot_window_days} días`),
+    action: t`Reorganizar ${path} en una initiative de reorganización, con units de refactor que conservan el comportamiento, antes de sumarle trabajo nuevo`,
     mutates: false, paths: [path], evidence: [{ file: path, lines, units }], fix_effect: "repositorio", recorded_by: "nilo" };
 }
 
@@ -276,18 +277,18 @@ async function documentFinding({ contract, document, contradictions }, root, ins
   const title = ARCHITECTURES[contract.architecture]?.title ?? contract.architecture;
   const named = contradictions.find((entry) => entry.kind === "arquitectura");
   const places = contradictions.filter((entry) => entry.kind === "ubicacion");
-  const says = named ? `dice que el código sigue ${named.architectures.map((id) => ARCHITECTURES[id].title).join(" y ")}, y la organización elegida para su app es ${title}` : "";
-  const where = places.length ? `describe ${plural(places.length, "sitio", "sitios")} para el código que ${named ? "esa organización" : `la organización elegida para su app (${title})`} no tiene` : "";
+  const says = named ? t`dice que el código sigue ${named.architectures.map((id) => ARCHITECTURES[id].title).join(t(" y "))}, y la organización elegida para su app es ${title}` : "";
+  const where = places.length ? t`describe ${plural(places.length, t("sitio"), t("sitios"))} para el código que ${named ? t("esa organización") : t`la organización elegida para su app (${title})`} no tiene` : "";
   const bytes = await readFile(join(root, document.path));
   const lineOf = (evidence) => Number(evidence.slice(evidence.lastIndexOf(":") + 1));
   return { source: "inspection", inspection: inspectionId, fingerprint: findingFingerprint(["architecture-document", contract.app, document.path]),
     detail_sha256: sha256(JSON.stringify({ architecture: contract.architecture, version: contract.version, contradictions })),
     dimension: "practicas", category: "documentacion-que-engana", class: "mejora", severity: "media", subject: document.path,
-    title: "Un documento del proyecto contradice la organización del código elegida",
-    proof: `Un documento del proyecto ${[says, where].filter(Boolean).join("; además ")}`,
-    impact: [...(named ? [`${named.evidence} dice ${named.architectures.map((id) => ARCHITECTURES[id].title).join(", ")}; el contrato de ${contract.app} (versión ${contract.version ?? 1}) dice ${title}`] : []),
-      ...places.map((entry) => `${entry.evidence} describe ${entry.path}, que no está en el placement del contrato`)].join("; "),
-    action: `Corregir ${document.path} para que describa ${title} como dice el contrato de ${contract.app}: lo corrige una unit de documentación; Nilo no lo reescribe por su cuenta`,
+    title: t("Un documento del proyecto contradice la organización del código elegida"),
+    proof: t`Un documento del proyecto ${[says, where].filter(Boolean).join(t("; además "))}`,
+    impact: [...(named ? [t`${named.evidence} dice ${named.architectures.map((id) => ARCHITECTURES[id].title).join(", ")}; el contrato de ${contract.app} (versión ${contract.version ?? 1}) dice ${title}`] : []),
+      ...places.map((entry) => t`${entry.evidence} describe ${entry.path}, que no está en el placement del contrato`)].join("; "),
+    action: t`Corregir ${document.path} para que describa ${title} como dice el contrato de ${contract.app}: lo corrige una unit de documentación; Nilo no lo reescribe por su cuenta`,
     mutates: false, paths: [document.path],
     evidence: [...new Set(contradictions.map((entry) => lineOf(entry.evidence)))].map((line) => ({ file: document.path, line, sha256: sha256(bytes) })),
     fix_effect: "repositorio", recorded_by: "nilo" };
@@ -362,5 +363,5 @@ export async function runInspection({ project = ".", env = process.env, now = ()
   const finished = await writeInspection(root, { id: inspection.id, patch: { finished_at: now().toISOString(), results, scanned_files: secrets.scanned,
     flagged: [...new Set(failed.map((entry) => entry.finding))].sort() } });
   return { inspection: finished.id, head, checks: results.length, failed: failed.length, results, flagged: finished.flagged,
-    then: failed.length ? "lo que falló queda en el registro de hallazgos (nilo explore:findings)" : "la capa sin modelo salió limpia" };
+    then: failed.length ? t("lo que falló queda en el registro de hallazgos (nilo explore:findings)") : t("la capa sin modelo salió limpia") };
 }

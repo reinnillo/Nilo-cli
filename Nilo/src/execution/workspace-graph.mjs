@@ -3,6 +3,7 @@ import { dirname, join, posix, relative } from "node:path";
 import { exists } from "#core/paths";
 import { readJson, sha256 } from "#core/json";
 import { projectTree } from "#core/project-boundary";
+import { t } from "#core/texts";
 
 const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"];
 const TOOLCHAIN_FILES = ["pnpm-workspace.yaml", "turbo.json", "nx.json", "tsconfig.json"];
@@ -105,5 +106,5 @@ export function scopeAffected(graph, affected, scope) {
     if (pkg ? affected.packages.includes(pkg.path) || affected.packages.includes(".") || pkg.path === "."
       : affected.paths.some((path) => under(path, part)) || affected.packages.some((path) => under(path, part) || under(part, path))) return { applies: true };
   }
-  return { applies: false, reason: `${value} no contiene ${affected.paths.join(", ")} ni depende de lo que cambió` };
+  return { applies: false, reason: t`${value} no contiene ${affected.paths.join(", ")} ni depende de lo que cambió` };
 }

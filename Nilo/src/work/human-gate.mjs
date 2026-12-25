@@ -1,4 +1,5 @@
 import { usageError } from "#core/error-class";
+import { p, sameText, stored, t, toOwner, wordings } from "#core/texts";
 import { isClaimLive } from "#work/claim-liveness";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,8 +40,8 @@ import { CHAT_ENV } from "#autonomy/machine";
 
 export const HUMAN_GATE_FILE = "human-gate.json";
 export const HUMAN_GATE_SCHEMA_VERSION = "1.0.0";
-export const AUTHORIZE = "Autorizar";
-export const DENY = "No autorizar";
+export const AUTHORIZE = stored("Autorizar");
+export const DENY = stored("No autorizar");
 const KINDS = new Set(["decision", "authorization"]);
 const PHASES = new Set(["work", "certify", "close"]);
 // `role` (8.x: un rol con claim) sólo se lee en preguntas ya escritas; de 9.0.0 a 19.x escribían el planner y Nilo (P2),
@@ -49,10 +50,10 @@ const SOURCES = new Set(["orchestrator", "nilo"]);
 const MAX_HEADER = 12;
 const MAX_LABEL_WORDS = 5;
 
-const AUTHORIZATION_OPTIONS = Object.freeze([
-  { label: AUTHORIZE, description: "Nilo ejecuta la operación cuando llegue, sin volver a preguntar" },
-  { label: DENY, description: "La operación no se ejecuta: las units que afecta no la harán" },
-]);
+const authorizationOptions = () => [
+  { label: t("Autorizar"), description: t("Nilo ejecuta la operación cuando llegue, sin volver a preguntar") },
+  { label: t("No autorizar"), description: t("La operación no se ejecuta: las units que afecta no la harán") },
+];
 
 /**
  * El gate del proyecto (F3, 15.0.0): lo que el propietario autoriza una vez para
@@ -84,20 +85,20 @@ const text = (value) => (typeof value === "string" ? value.trim() : "");
 
 function normalizeOptions(input, kind, label) {
   if (kind === "authorization") {
-    if (input !== undefined && JSON.stringify((input ?? []).map((option) => option?.label)) !== JSON.stringify([AUTHORIZE, DENY])) {
-      throw invalid(`${label}: una autorización tiene sus opciones fijas (${AUTHORIZE} / ${DENY})`);
+    if (input !== undefined && !(input?.length === 2 && [AUTHORIZE, DENY].every((label, index) => sameText(input[index]?.label, label)))) {
+      throw invalid(t`${label}: una autorización tiene sus opciones fijas (${AUTHORIZE} / ${DENY})`);
     }
-    return AUTHORIZATION_OPTIONS.map((option) => ({ ...option }));
+    return toOwner(authorizationOptions);
   }
-  if (!Array.isArray(input) || input.length < 2 || input.length > 4) throw invalid(`${label}: necesita de 2 a 4 opciones`);
+  if (!Array.isArray(input) || input.length < 2 || input.length > 4) throw invalid(t`${label}: necesita de 2 a 4 opciones`);
   const options = input.map((option, index) => {
     const name = text(option?.label);
     const description = text(option?.description);
-    if (!name || name.split(/\s+/).length > MAX_LABEL_WORDS) throw invalid(`${label}: la opción ${index + 1} necesita una etiqueta de 1 a ${MAX_LABEL_WORDS} palabras`);
-    if (!description) throw invalid(`${label}: la opción "${name}" necesita una descripción de su consecuencia`);
+    if (!name || name.split(/\s+/).length > MAX_LABEL_WORDS) throw invalid(t`${label}: la opción ${index + 1} necesita una etiqueta de 1 a ${MAX_LABEL_WORDS} palabras`);
+    if (!description) throw invalid(t`${label}: la opción "${name}" necesita una descripción de su consecuencia`);
     return { label: name, description };
   });
-  if (new Set(options.map((option) => option.label.toLowerCase())).size !== options.length) throw invalid(`${label}: hay etiquetas repetidas`);
+  if (new Set(options.map((option) => option.label.toLowerCase())).size !== options.length) throw invalid(t`${label}: hay etiquetas repetidas`);
   return options;
 }
 
@@ -108,32 +109,32 @@ function normalizeOptions(input, kind, label) {
 export function normalizeQuestion(input, { units, id, source, openedBy, now }) {
   const label = id;
   const kind = input?.kind ?? "decision";
-  if (!KINDS.has(kind)) throw invalid(`${label}: kind ${JSON.stringify(kind)} no es decision ni authorization`);
+  if (!KINDS.has(kind)) throw invalid(t`${label}: kind ${JSON.stringify(kind)} no es decision ni authorization`);
   const header = text(input?.header);
-  if (!header || header.length > MAX_HEADER) throw invalid(`${label}: el header es una etiqueta de 1 a ${MAX_HEADER} caracteres`);
+  if (!header || header.length > MAX_HEADER) throw invalid(t`${label}: el header es una etiqueta de 1 a ${MAX_HEADER} caracteres`);
   const question = text(input?.question);
-  if (question.length < 8 || !question.endsWith("?")) throw invalid(`${label}: la pregunta es una frase concreta que termina en "?"`);
+  if (question.length < 8 || !question.endsWith("?")) throw invalid(t`${label}: la pregunta es una frase concreta que termina en "?"`);
   const options = normalizeOptions(input?.options, kind, label);
   const recommended = input?.recommended ?? null;
   if (recommended !== null && !options.some((option) => option.label === recommended)) {
-    throw invalid(`${label}: la recomendada (${recommended}) no es una de sus opciones`);
+    throw invalid(t`${label}: la recomendada (${recommended}) no es una de sus opciones`);
   }
   const affects = input?.affects ?? [];
   if (!Array.isArray(affects) || affects.some((unit) => !units.has(unit))) {
-    throw invalid(`${label}: affects nombra units de esta initiative (${[...units].sort().join(", ") || "ninguna"}); vacío es toda la initiative`);
+    throw invalid(t`${label}: affects nombra units de esta initiative (${[...units].sort().join(", ") || t("ninguna")}); vacío es toda la initiative`);
   }
   const neededBefore = input?.needed_before ?? "work";
-  if (!PHASES.has(neededBefore)) throw invalid(`${label}: needed_before es work, certify o close`);
+  if (!PHASES.has(neededBefore)) throw invalid(t`${label}: needed_before es work, certify o close`);
   // Una clave estable para las preguntas que añade Nilo: por ella las reencuentra.
   const key = input?.key ?? null;
-  if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
-  if (!SOURCES.has(source)) throw invalid(`${label}: source es orchestrator o nilo`);
+  if (key !== null && !(typeof key === "string" && /^[a-z0-9:_.-]{1,80}$/.test(key))) throw invalid(t`${label}: key es un identificador corto (a-z, 0-9, : _ . -)`);
+  if (!SOURCES.has(source)) throw invalid(t`${label}: source es orchestrator o nilo`);
   // Una pregunta que no retiene units (P1, 21.2.0): lo que espera su respuesta es
   // una operación, no trabajo de la initiative. Se guarda sólo cuando es false:
   // las ya escritas no lo llevan y retienen como siempre.
   const retains = input?.retains ?? true;
-  if (typeof retains !== "boolean") throw invalid(`${label}: retains es true o false`);
-  if (!retains && affects.length) throw invalid(`${label}: una pregunta que no retiene units no nombra ninguna en affects`);
+  if (typeof retains !== "boolean") throw invalid(t`${label}: retains es true o false`);
+  if (!retains && affects.length) throw invalid(t`${label}: una pregunta que no retiene units no nombra ninguna en affects`);
   return { id, kind, header, question, options, recommended,
     multi_select: kind === "authorization" ? false : input?.multi_select === true,
     affects: [...new Set(affects)].sort(), needed_before: neededBefore, source, ...(key ? { key } : {}),
@@ -173,7 +174,7 @@ export function appendQuestions(gate, inputs, { units, source, openedBy = null, 
     // La herramienta devuelve las respuestas por el texto de la pregunta: dos
     // pendientes con el mismo texto no se podrían distinguir.
     if ([...pendingQuestions(gate), ...added].some((entry) => entry.question === question.question)) {
-      throw invalid(`${question.id}: la initiative ya tiene pendiente la misma pregunta ("${question.question}")`);
+      throw invalid(t`${question.id}: la initiative ya tiene pendiente la misma pregunta ("${question.question}")`);
     }
     added.push(question);
   }
@@ -189,19 +190,24 @@ function assertPlainLanguage(input, label) {
   const read = [input?.header, input?.question, ...(Array.isArray(input?.options) ? input.options : []).flatMap((option) => [option?.label, option?.description])];
   const fragments = read.filter((value) => typeof value === "string").flatMap(technicalFragments);
   if (fragments.length) {
-    throw new Error(`HUMAN-GATE-PLAIN-LANGUAGE: ${label} lleva términos técnicos que el propietario no tiene por qué conocer: `
-      + `${describeFragments(fragments)}. Reescríbela con palabras de todos los días: qué cambia para él o para el proyecto, no cómo se hace por dentro.`);
+    throw new Error(t(p`HUMAN-GATE-PLAIN-LANGUAGE: ${label} lleva términos técnicos que el propietario no tiene por qué conocer: `,
+      p`${describeFragments(fragments)}. Reescríbela con palabras de todos los días: qué cambia para él o para el proyecto, no cómo se hace por dentro.`));
   }
 }
 
+/** Una pregunta escrita por Nilo va en el idioma de quien la contesta, aunque la abra un agente: por eso sus textos llegan sin escribir. */
+const worded = (value) => (typeof value === "function" ? toOwner(value) : value);
+
 /** Añade preguntas al gate de la initiative y lo escribe. */
 export async function addQuestions(root, initiativeId, questions, { source, openedBy = null, env = process.env } = {}) {
-  if (!Array.isArray(questions) || !questions.length) throw invalid("no hay preguntas que añadir");
+  questions = worded(questions);
+  if (Array.isArray(questions)) questions = questions.map((input) => (input ? { ...input, header: worded(input.header), question: worded(input.question) } : input));
+  if (!Array.isArray(questions) || !questions.length) throw invalid(t("no hay preguntas que añadir"));
   // La que nace en un turno de chat dice de qué conversación es (CH5, 1.7.5): allí se avisa y allí sigue el trabajo.
   if (env[CHAT_ENV]) openedBy = { ...openedBy, conversation: env[CHAT_ENV] };
-  questions.forEach((input, index) => assertPlainLanguage(input, `la pregunta ${index + 1}`));
+  questions.forEach((input, index) => assertPlainLanguage(input, t`la pregunta ${index + 1}`));
   // La orden exacta que se autoriza la pone Nilo tal cual, y no es prosa (PX1, 1.8.0): va en el texto, que es lo que se enseña en todas partes.
-  if (source === "nilo") questions = questions.map(({ order, ...input }) => (order ? { ...input, question: `«${order}»: ${input.question}` } : input));
+  if (source === "nilo") questions = questions.map(({ order, ...input }) => (order ? { ...input, question: t`«${order}»: ${input.question}` } : input));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });
@@ -219,10 +225,10 @@ export async function addQuestions(root, initiativeId, questions, { source, open
 async function sessionOnlyError(root, { id, owner }) {
   const claim = await Promise.resolve().then(() => readJson(unitFile(harnessPaths(root).claims, id))).catch(() => null);
   const role = claim && claim.owner === owner && await isClaimLive(root, claim) ? claim.role : null;
-  const routes = role && ROLE_ESCALATION[role] ? `el ${role} escala así: ${ROLE_ESCALATION[role]}`
-    : `cada rol escala por la vía de su resultado: ${Object.entries(ROLE_ESCALATION).map(([name, route]) => `${name}, ${route}`).join("; ")}`;
-  return new Error(`HUMAN-GATE-SESSION-ONLY: las preguntas del Human-Gate las escribe la sesión del orchestrator (--session-id); `
-    + `quien trabaja una unit escala, y la sesión decide con motivo o pregunta. No se escribió nada: ${routes}`);
+  const routes = role && ROLE_ESCALATION[role] ? t`el ${role} escala así: ${ROLE_ESCALATION[role]}`
+    : t`cada rol escala por la vía de su resultado: ${Object.entries(ROLE_ESCALATION).map(([name, route]) => `${name}, ${route}`).join("; ")}`;
+  return new Error(t(p`HUMAN-GATE-SESSION-ONLY: las preguntas del Human-Gate las escribe la sesión del orchestrator (--session-id); `,
+    p`quien trabaja una unit escala, y la sesión decide con motivo o pregunta. No se escribió nada: ${routes}`));
 }
 
 /**
@@ -262,6 +268,7 @@ function answerFor(question, { choice, other, note }, { via, from }, now) {
   const labels = question.options.map((option) => option.label);
   const free = text(other);
   let value;
+  if (typeof choice === "string") choice = labels.find((label) => wordings(choice).includes(label)) ?? choice;
   if (free) value = { other: free };
   else if (typeof choice === "string" && labels.includes(choice)) value = choice;
   else if (question.multi_select) {
@@ -269,7 +276,7 @@ function answerFor(question, { choice, other, note }, { via, from }, now) {
     const several = typeof choice === "string" ? choice.split(/,\s*/) : choice;
     if (Array.isArray(several) && several.length && several.every((entry) => labels.includes(entry))) value = [...new Set(several)];
   }
-  if (value === undefined) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} se responde con una de sus opciones (${labels.join(" / ")}) o con texto propio`);
+  if (value === undefined) throw new Error(t`HUMAN-GATE-CHOICE-INVALID: ${question.id} se responde con una de sus opciones (${labels.join(" / ")}) o con texto propio`);
   return { choice: value, note: text(note) || null, answered_at: now, via, ...from };
 }
 
@@ -279,7 +286,7 @@ function answerFor(question, { choice, other, note }, { via, from }, now) {
  * `from`: de una dada en un chat (CH5, 1.7.5), `{ channel, message }`; en la página (IW1, 1.8.0), `{ browser }`.
  */
 export async function answerQuestions(root, initiativeId, answers, { via = null, from = {} } = {}) {
-  if (!Array.isArray(answers) || !answers.length) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: no hay respuestas que registrar");
+  if (!Array.isArray(answers) || !answers.length) throw new Error(t("HUMAN-GATE-ANSWER-REQUIRED: no hay respuestas que registrar"));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const gate = await readHumanGate(root, initiativeId);
     const now = new Date().toISOString();
@@ -287,8 +294,8 @@ export async function answerQuestions(root, initiativeId, answers, { via = null,
     const answered = new Map();
     for (const entry of answers) {
       const question = byId.get(entry?.question_id);
-      if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la pregunta ${entry?.question_id}`);
-      if (question.answer || answered.has(question.id)) throw new Error(`HUMAN-GATE-ALREADY-ANSWERED: ${question.id} ya tiene respuesta`);
+      if (!question) throw new Error(t`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la pregunta ${entry?.question_id}`);
+      if (question.answer || answered.has(question.id)) throw new Error(t`HUMAN-GATE-ALREADY-ANSWERED: ${question.id} ya tiene respuesta`);
       answered.set(question.id, answerFor(question, entry, { via, from }, now));
     }
     const updated = await writeGate(root, { ...gate, questions: gate.questions.map((question) => (answered.has(question.id)
@@ -310,9 +317,9 @@ export const ASK_TOOLS = Object.freeze({
   codex: { tool: "request_user_input", batch: 3 },
 });
 /** La recomendada va primera y lo dice, como pide la herramienta. */
-export const RECOMMENDED_SUFFIX = " (Recomendada)";
+export const RECOMMENDED_SUFFIX = stored(" (Recomendada)");
 /** Codex no tiene selección múltiple: la pregunta lo dice, y varias opciones se escriben en «Otra». */
-export const CODEX_MULTI_NOTE = " (Puedes elegir más de una: escríbelas en «Otra».)";
+export const CODEX_MULTI_NOTE = t(" (Puedes elegir más de una: escríbelas en «Otra».)");
 
 /**
  * El proveedor que pregunta: `--provider` o, sin él, el que fijó la integración
@@ -320,7 +327,7 @@ export const CODEX_MULTI_NOTE = " (Puedes elegir más de una: escríbelas en «O
  */
 export function askProvider(provider, env = process.env) {
   const chosen = provider ?? env.NILO_PROVIDER ?? "claude";
-  if (!ASK_TOOLS[chosen]) throw new Error(`HUMAN-GATE-PROVIDER: ${chosen} no es un proveedor con herramienta de opción múltiple (${Object.keys(ASK_TOOLS).join(", ")})`);
+  if (!ASK_TOOLS[chosen]) throw new Error(t`HUMAN-GATE-PROVIDER: ${chosen} no es un proveedor con herramienta de opción múltiple (${Object.keys(ASK_TOOLS).join(", ")})`);
   return chosen;
 }
 
@@ -330,7 +337,7 @@ export function toolQuestion(question, provider = "claude") {
   const index = options.findIndex((option) => option.label === question.recommended);
   if (index >= 0) {
     const [recommended] = options.splice(index, 1);
-    options.unshift({ ...recommended, label: `${recommended.label}${RECOMMENDED_SUFFIX}` });
+    options.unshift({ ...recommended, label: `${recommended.label}${toOwner(() => t(" (Recomendada)"))}` });
   }
   if (provider === "codex") {
     return { id: question.id, header: question.header, question: `${question.question}${question.multi_select ? CODEX_MULTI_NOTE : ""}`,
@@ -387,7 +394,7 @@ export async function listHumanGates({ project = ".", initiative, provider } = {
   return { pending: initiatives.reduce((total, entry) => total + entry.questions.length, 0), provider: asker, tool: ASK_TOOLS[asker].tool, initiatives };
 }
 
-const cleanLabel = (entry) => (entry.endsWith(RECOMMENDED_SUFFIX) ? entry.slice(0, -RECOMMENDED_SUFFIX.length) : entry).trim();
+const cleanLabel = (entry) => { const suffix = wordings(RECOMMENDED_SUFFIX).find((text) => entry.endsWith(text)); return (suffix ? entry.slice(0, -suffix.length) : entry).trim(); };
 
 /** La respuesta de la herramienta a una pregunta: una etiqueta, varias o texto propio ("Other"). */
 function choiceFromTool(question, value) {
@@ -399,7 +406,7 @@ function choiceFromTool(question, value) {
   }
   const single = cleanLabel(raw);
   if (labels.includes(single)) return { choice: single };
-  if (!raw) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
+  if (!raw) throw new Error(t`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
   return { other: raw };
 }
 
@@ -410,7 +417,7 @@ function choiceFromTool(question, value) {
  */
 function choiceFromCodex(question, values) {
   const entries = values.map((value) => text(value)).filter(Boolean);
-  if (!entries.length) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
+  if (!entries.length) throw new Error(t`HUMAN-GATE-CHOICE-INVALID: ${question.id} no tiene respuesta`);
   if (entries.length === 1) return choiceFromTool(question, entries[0]);
   const labels = question.options.map((option) => option.label);
   const parts = entries.flatMap((entry) => entry.split(/,\s*/)).map(cleanLabel);
@@ -435,14 +442,14 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
     const gate = await answerQuestions(root, initiative, [{ question_id: questionId, choice, other, note }], { via, from });
     return { initiative_id: initiative, answered: [questionId], pending: pendingQuestions(gate).length };
   }
-  if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: --answers es el objeto answers de la herramienta");
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error(t("HUMAN-GATE-ANSWER-REQUIRED: --answers es el objeto answers de la herramienta"));
   const open = pendingQuestions(await readHumanGate(root, initiative));
   // Codex responde por id (P1, 12.0.0); Claude Code, por el texto de la pregunta.
   if (codexAnswers(answers)) {
     const byId = new Map(open.map((question) => [question.id, question]));
     const entries = Object.entries(answers).map(([id, value]) => {
       const question = byId.get(id);
-      if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente ${id}`);
+      if (!question) throw new Error(t`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente ${id}`);
       return { question_id: question.id, ...choiceFromCodex(question, value.answers), note: null };
     });
     const gate = await answerQuestions(root, initiative, entries, { via: "ask" });
@@ -452,7 +459,7 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
   const entries = Object.entries(answers).map(([asked, value]) => {
 
     const question = pending.get(asked);
-    if (!question) throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente "${asked}"`);
+    if (!question) throw new Error(t`HUMAN-GATE-QUESTION-UNKNOWN: ${initiative} no tiene pendiente "${asked}"`);
     return { question_id: question.id, ...choiceFromTool(question, value), note: annotations?.[asked]?.notes ?? null };
   });
   const gate = await answerQuestions(root, initiative, entries, { via: "ask" });
@@ -472,10 +479,10 @@ export async function linkAuthorization(root, initiativeId, questionId, unitId) 
   return withLock(harnessPaths(root).locks, "control", async () => {
     const gate = await readHumanGate(root, initiativeId);
     const question = gate.questions.find((entry) => entry.id === questionId);
-    if (!question || question.kind !== "authorization") throw new Error(`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la autorización ${questionId}`);
-    if (!question.answer) throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${questionId} sigue sin respuesta`);
-    if (question.answer.choice !== AUTHORIZE) throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario no autorizó ${questionId}: no se liga ninguna unit`);
-    if (!(await initiativeUnits(root, initiativeId)).has(unitId)) throw invalid(`${questionId}: ${unitId} no es una unit de ${initiativeId}`);
+    if (!question || question.kind !== "authorization") throw new Error(t`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la autorización ${questionId}`);
+    if (!question.answer) throw new Error(t`HUMAN-GATE-AUTHORIZATION-PENDING: ${questionId} sigue sin respuesta`);
+    if (!sameText(question.answer.choice, AUTHORIZE)) throw new Error(t`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario no autorizó ${questionId}: no se liga ninguna unit`);
+    if (!(await initiativeUnits(root, initiativeId)).has(unitId)) throw invalid(t`${questionId}: ${unitId} no es una unit de ${initiativeId}`);
     return writeGate(root, { ...gate, questions: gate.questions.map((entry) => (entry.id === questionId
       ? { ...entry, affects: [...new Set([...entry.affects, unitId])].sort() } : entry)) });
   });
@@ -510,9 +517,9 @@ export async function heldBy(root, item) {
  * alguna dice "No autorizar", no se ejecuta. Devuelve la pregunta que la
  * autorizó, para que la operación la cite.
  */
-export async function requireAuthorization(root, unitId, { header = "Autorizar", question } = {}) {
+export async function requireAuthorization(root, unitId, { header = () => t("Autorizar"), question } = {}) {
   const location = await unitLocation(root, unitId);
-  if (!location) throw new Error(`Work-item inexistente: ${unitId}`);
+  if (!location) throw new Error(t`Work-item inexistente: ${unitId}`);
   const initiative = location.initiative_id;
   const list = `nilo human-gate:list --initiative ${initiative}`;
   const gate = await readHumanGate(root, initiative);
@@ -520,18 +527,18 @@ export async function requireAuthorization(root, unitId, { header = "Autorizar",
   if (verdict.state === "missing") {
     const added = (await addQuestions(root, initiative, [{ kind: "authorization", header, question, affects: [unitId] }],
       { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } })).questions.at(-1);
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} actúa fuera de la máquina y necesita la autorización del propietario. `
-      + `Nilo añadió ${added.id} ("${added.question}") al Human-Gate de ${initiative}, que sólo retiene ${unitId}: el resto del flujo sigue. `
-      + `Pregúntala cuando el propietario esté: ${list}`);
+    throw new Error(t(p`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} actúa fuera de la máquina y necesita la autorización del propietario. `,
+      p`Nilo añadió ${added.id} ("${added.question}") al Human-Gate de ${initiative}, que sólo retiene ${unitId}: el resto del flujo sigue. `,
+      p`Pregúntala cuando el propietario esté: ${list}`));
   }
   if (verdict.state === "pending") {
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")} `
-      + `del Human-Gate de ${initiative}: el resto del flujo sigue. Pregúntala cuando el propietario esté: ${list}`);
+    throw new Error(t(p`HUMAN-GATE-AUTHORIZATION-PENDING: ${unitId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")} `,
+      p`del Human-Gate de ${initiative}: el resto del flujo sigue. Pregúntala cuando el propietario esté: ${list}`));
   }
   const { question: decided } = verdict;
   if (verdict.state === "denied") {
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario respondió ${JSON.stringify(decided.answer.choice)} a ${decided.id} `
-      + `("${decided.question}")${decided.answer.note ? `: ${decided.answer.note}` : ""}; la operación de ${unitId} no se ejecuta`);
+    throw new Error(t(p`HUMAN-GATE-AUTHORIZATION-DENIED: el propietario respondió ${JSON.stringify(decided.answer.choice)} a ${decided.id} `,
+      p`("${decided.question}")${decided.answer.note ? `: ${decided.answer.note}` : ""}; la operación de ${unitId} no se ejecuta`));
   }
   return { initiative_id: initiative, question_id: decided.id, answered_at: decided.answer.answered_at };
 }
@@ -546,7 +553,7 @@ export function authorizationVerdict(relevant) {
   if (!relevant.length) return { state: "missing", question: null, pending: [] };
   const pending = relevant.filter((entry) => !entry.answer);
   if (pending.length) return { state: "pending", question: null, pending };
-  const denied = relevant.find((entry) => entry.answer.choice !== AUTHORIZE);
+  const denied = relevant.find((entry) => !sameText(entry.answer.choice, AUTHORIZE));
   if (denied) return { state: "denied", question: denied, pending: [] };
   const latest = [...relevant].sort((left, right) => Date.parse(right.answer.answered_at) - Date.parse(left.answer.answered_at))[0];
   return { state: "granted", question: latest, pending: [] };
@@ -561,7 +568,7 @@ export const externalConsentKey = (provider) => `external-agent:${provider}`;
  * initiative pedía su permiso y el propietario lo repetía en cada una.
  */
 export const OWNER_EXTERNAL_DECISION = Object.freeze({ source: "owner-decision", decided_at: "2026-11-24",
-  why: "el propietario decidió usar la otra CLI de la máquina sin que se le pregunte en cada initiative" });
+  why: t("el propietario decidió usar la otra CLI de la máquina sin que se le pregunte en cada initiative") });
 
 /**
  * El veredicto del permiso de un proveedor en el gate de una initiative: la
@@ -586,10 +593,10 @@ export const keyedVerdict = (gate, key) => authorizationVerdict((gate?.questions
 async function ensureKeyedAuthorization(root, initiativeId, { key, header, question, scopeError }) {
   if (initiativeId === PROJECT_GATE) throw new Error(scopeError);
   assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
-  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(t`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
   const verdict = keyedVerdict(await readHumanGate(root, initiativeId), key);
   if (verdict.state !== "missing") return { verdict, added: null };
-  const gate = await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header: header.slice(0, MAX_HEADER), question }],
+  const gate = await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header, question }],
     { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
   return { verdict: keyedVerdict(gate, key), added: gate.questions.at(-1) };
 }
@@ -602,9 +609,9 @@ async function ensureKeyedAuthorization(root, initiativeId, { key, header, quest
  */
 export async function ensureExternalConsent(root, initiativeId, { provider } = {}) {
   // Con la decisión permanente (E3, 22.5.0) no se añade ninguna pregunta: sólo se respeta un «no» ya dado.
-  if (initiativeId === PROJECT_GATE) throw new Error(`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
+  if (initiativeId === PROJECT_GATE) throw new Error(t`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
   assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
-  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(t`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
   return { verdict: externalConsentVerdict(await readHumanGate(root, initiativeId), provider), added: null };
 }
 
@@ -625,15 +632,15 @@ export const unconfinedConsentVerdict = (gate, provider) => keyedVerdict(gate, u
  * corrientes. No autorizar es esperar a ese arreglo, y lo dice.
  */
 export function ensureUnconfinedConsent(root, initiativeId, { provider, name = provider, remedy = null } = {}) {
-  const head = `En esta máquina no arranca el aislamiento con que ${name} protege tus archivos.`;
-  const risk = `${name} podría escribir en todo el proyecto y en el resto de la máquina`;
-  const ask = `¿Autorizas que en esta iniciativa ${name} trabaje sin ese aislamiento?`;
-  return ensureKeyedAuthorization(root, initiativeId, { key: unconfinedConsentKey(provider), header: "Sin aislar",
+  const head = t`En esta máquina no arranca el aislamiento con que ${name} protege tus archivos.`;
+  const risk = t`${name} podría escribir en todo el proyecto y en el resto de la máquina`;
+  const ask = t`¿Autorizas que en esta iniciativa ${name} trabaje sin ese aislamiento?`;
+  return ensureKeyedAuthorization(root, initiativeId, { key: unconfinedConsentKey(provider), header: t("Sin aislar"),
     question: remedy
-      ? `${head} Lo recomendado es que quien administra la máquina aplique el ajuste que Nilo dejó preparado. ${remedy} `
-        + `Sin aislamiento, ${risk}. Si no lo autorizas, ${name} espera a ese ajuste. ${ask}`
-      : `${head} Sin él, ${risk}; la otra salida es que quien administra la máquina lo arregle. ${ask}`,
-    scopeError: `EXTERNAL-CONSENT-SCOPE: correr sin aislamiento se autoriza en una initiative, no en el proyecto (${PROJECT_GATE})` });
+      ? t(p`${head} Lo recomendado es que quien administra la máquina aplique el ajuste que Nilo dejó preparado. ${remedy} `,
+        p`Sin aislamiento, ${risk}. Si no lo autorizas, ${name} espera a ese ajuste. ${ask}`)
+      : t`${head} Sin él, ${risk}; la otra salida es que quien administra la máquina lo arregle. ${ask}`,
+    scopeError: t`EXTERNAL-CONSENT-SCOPE: correr sin aislamiento se autoriza en una initiative, no en el proyecto (${PROJECT_GATE})` });
 }
 
 /**
@@ -649,17 +656,17 @@ export function ensureUnconfinedConsent(root, initiativeId, { provider, name = p
  */
 export async function requireExternalConsent(root, initiativeId, { provider, name = provider } = {}) {
   const { verdict, added } = await ensureExternalConsent(root, initiativeId, { provider, name });
-  const ask = `pregúntala ahora al propietario: nilo human-gate:list --initiative ${initiativeId}, y registra su respuesta con nilo human-gate:answer`;
+  const ask = t`pregúntala ahora al propietario: nilo human-gate:list --initiative ${initiativeId}, y registra su respuesta con nilo human-gate:answer`;
   if (added) {
-    throw new Error(`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} necesita el permiso del propietario, que vale sólo para esta initiative. `
-      + `Nilo añadió ${added.id} ("${added.question}") a su Human-Gate; no retiene ninguna unit, sólo esta llamada: ${ask}`);
+    throw new Error(t(p`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} necesita el permiso del propietario, que vale sólo para esta initiative. `,
+      p`Nilo añadió ${added.id} ("${added.question}") a su Human-Gate; no retiene ninguna unit, sólo esta llamada: ${ask}`));
   }
   if (verdict.state === "pending") {
-    throw new Error(`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")}; ${ask}`);
+    throw new Error(t`EXTERNAL-CONSENT-PENDING: usar ${name} en ${initiativeId} espera ${verdict.pending.map((entry) => `${entry.id} ("${entry.question}")`).join(", ")}; ${ask}`);
   }
   if (verdict.state === "denied") {
-    throw new Error(`EXTERNAL-CONSENT-DENIED: el propietario respondió ${JSON.stringify(verdict.question.answer.choice)} a ${verdict.question.id}: `
-      + `${name} no se usa en ${initiativeId}${verdict.question.answer.note ? ` (${verdict.question.answer.note})` : ""}. Haz la tarea con los agentes de tu proveedor`);
+    throw new Error(t(p`EXTERNAL-CONSENT-DENIED: el propietario respondió ${JSON.stringify(verdict.question.answer.choice)} a ${verdict.question.id}: `,
+      p`${name} no se usa en ${initiativeId}${verdict.question.answer.note ? ` (${verdict.question.answer.note})` : ""}. Haz la tarea con los agentes de tu proveedor`));
   }
   return { initiative_id: initiativeId, question_id: verdict.question?.id ?? null, answered_at: verdict.question?.answer?.answered_at ?? null,
     ...(verdict.question ? {} : { decision: verdict.decision.source }) };

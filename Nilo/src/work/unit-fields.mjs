@@ -18,6 +18,7 @@
  * 1.7.0 (1.4.0, NT2): `notes`, las notas que la unit resuelve, opcional; `upgrade`
  * sólo cambia la versión.
  */
+import { t } from "#core/texts";
 export const UNIT_SCHEMA_VERSION = "1.7.0";
 
 /**
@@ -29,12 +30,12 @@ export const PREVIOUS_UNIT_SCHEMA_VERSIONS = Object.freeze(["1.5.0", "1.6.0"]);
 
 /** Las clases de campo, con quién los cambia. */
 export const FIELD_CLASSES = Object.freeze({
-  identity: "fija al crear la unit: nadie la cambia",
-  contract: "del planner: lo que la unit se compromete a entregar; cambiarlo cierra el run abierto",
-  planning: "del planner: cómo se gobierna y se ordena la unit",
-  placement: "del planner: la posición en el árbol, que vive en initiative.json y no en la unit",
-  runtime: "sólo de Nilo: la escriben sus comandos (estado, hallazgos, decisiones, constancias), no el planner",
-  legacy: "heredada y de sólo lectura: ya nadie la escribe",
+  identity: t("fija al crear la unit: nadie la cambia"),
+  contract: t("del planner: lo que la unit se compromete a entregar; cambiarlo cierra el run abierto"),
+  planning: t("del planner: cómo se gobierna y se ordena la unit"),
+  placement: t("del planner: la posición en el árbol, que vive en initiative.json y no en la unit"),
+  runtime: t("sólo de Nilo: la escriben sus comandos (estado, hallazgos, decisiones, constancias), no el planner"),
+  legacy: t("heredada y de sólo lectura: ya nadie la escribe"),
 });
 
 /**

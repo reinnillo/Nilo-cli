@@ -7,6 +7,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
 import { runHeavy } from "#core/machine-load";
 import { runOwned } from "#core/owned-command";
+import { t } from "#core/texts";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
 
 export { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries };
@@ -106,12 +107,12 @@ export async function operationFromCommand(root, id, command, options = {}) {
   await useProjectDocker(root);
   const environment = sanitizedEnvironment(root, options.environment_allowlist ?? []);
   const cwd = options.cwd ?? ".";
-  if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw usageError("cwd debe ser relativa y no vacía");
+  if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw usageError(t("cwd debe ser relativa y no vacía"));
   const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
   const resolvedExecutable = projectBinding?.executable ?? await resolveExecutable(parsed.executable, environment, underRoot(options.execution_root ?? root, cwd));
   const binding = projectBinding ?? await executableBinding(parsed.executable, resolvedExecutable, environment);
   const networkPolicy = options.network_policy ?? "deny";
-  if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(`network_policy inválida: ${networkPolicy}`);
+  if (!NETWORK_POLICIES.has(networkPolicy)) throw new Error(t`network_policy inválida: ${networkPolicy}`);
   return {
     id,
     requested_executable: parsed.executable,
@@ -149,11 +150,11 @@ export async function verifyExecutable(operation, root) {
       || basename(operation.executable).toLowerCase() !== "node.exe"
       || typeof operation.npm_cli.sha256 !== "string") throw new Error("EXECUTION-NPM-BINDING-INVALID");
     const npmCliDigest = sha256(await readFile(operation.npm_cli.path));
-    if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(`npm-cli.js cambió: ${operation.npm_cli.path}`);
+    if (npmCliDigest !== operation.npm_cli.sha256) throw new Error(t`npm-cli.js cambió: ${operation.npm_cli.path}`);
   }
   if (!operation.executable_sha256) return;
   const digest = sha256(await readFile(operation.executable));
-  if (digest !== operation.executable_sha256) throw new Error(`ejecutable cambió: ${operation.executable}`);
+  if (digest !== operation.executable_sha256) throw new Error(t`ejecutable cambió: ${operation.executable}`);
   if (operation.nilo_cli) {
     if (operation.requested_executable !== "nilo" || operation.npm_cli
       || typeof operation.nilo_cli.path !== "string" || typeof operation.nilo_cli.sha256 !== "string") {
@@ -164,7 +165,7 @@ export async function verifyExecutable(operation, root) {
     catch { throw new Error("EXECUTION-NILO-BINDING-OUTSIDE-PROJECT"); }
     if (resolve(path) !== resolve(operation.nilo_cli.path) || !(await stat(path)).isFile()) throw new Error("EXECUTION-NILO-BINDING-INVALID");
     const digest = sha256(await readFile(path));
-    if (digest !== operation.nilo_cli.sha256) throw new Error(`nilo local cambió: ${operation.nilo_cli.path}`);
+    if (digest !== operation.nilo_cli.sha256) throw new Error(t`nilo local cambió: ${operation.nilo_cli.path}`);
   }
 }
 
@@ -203,7 +204,7 @@ async function spawnCaptured(operation, { root, tree = null }) {
   const result = await lightCommand(argv, cwd) ? await runOwned(options) : await runHeavy({ ...options, program: argv.join(" ").slice(0, 80), minimum: await minimumFreeMemory(root) });
   const times = { ...(result.waited_ms >= 1_000 ? { waited_ms: result.waited_ms } : {}), started_at: result.started_at, finished_at: result.finished_at, enforcement };
   if (!result.started) return { exit_code: -1, started: false, stdout: result.stdout, stderr: result.error, ...times };
-  const cut = `COMMAND-TIMEOUT: Nilo cortó el comando a los ${minutes} min sin que terminara (config.execution.command_timeout_minutes)`;
+  const cut = t`COMMAND-TIMEOUT: Nilo cortó el comando a los ${minutes} min sin que terminara (config.execution.command_timeout_minutes)`;
   return { exit_code: result.timedOut ? -1 : result.code ?? -1, ...(result.timedOut ? { timed_out: true } : {}), stdout: result.stdout,
     stderr: result.timedOut ? `${result.stderr}${result.stderr && !result.stderr.endsWith("\n") ? "\n" : ""}${cut}\n` : result.stderr,
     ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}), ...times };

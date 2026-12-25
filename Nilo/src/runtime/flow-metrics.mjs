@@ -2,6 +2,7 @@ import { resolveProject } from "#core/paths";
 import { agentPaths, listDelegations, readDirectory } from "#agents/delegation-store";
 import { listUnattended } from "#autonomy/unattended-store";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";
+import { t } from "#core/texts";
 import { readRunDocuments } from "#execution/routing-trace";
 import { readOutcomes, unitMeasures } from "#runtime/outcomes";
 import { readStageSummary, readStages } from "#runtime/timing-ledger";
@@ -46,12 +47,12 @@ const round = (value, digits = 2) => (value === null ? null : Math.round(value *
 /** Una medida: su valor y su fuente; sin valor, por qué no se pudo medir. */
 function measure(value, source, detail = {}, reason = null) {
   return { value: value === null || value === undefined ? null : round(value), source, ...detail,
-    ...(value === null || value === undefined ? { unmeasured: `sin medir: ${reason}` } : {}) };
+    ...(value === null || value === undefined ? { unmeasured: t`sin medir: ${reason}` } : {}) };
 }
 
 function checkDate(name, value) {
   if (value !== undefined && value !== null && Number.isNaN(Date.parse(value))) {
-    throw Object.assign(new Error(`METRICS-FLOW-FILTER: --${name} debe ser una fecha ISO, no ${JSON.stringify(value)}`), { code: "METRICS-FLOW-FILTER" });
+    throw Object.assign(new Error(t`METRICS-FLOW-FILTER: --${name} debe ser una fecha ISO, no ${JSON.stringify(value)}`), { code: "METRICS-FLOW-FILTER" });
   }
 }
 
@@ -68,7 +69,7 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
   checkDate("since", since);
   checkDate("until", until);
   if (since && until && Date.parse(since) > Date.parse(until)) {
-    throw Object.assign(new Error("METRICS-FLOW-FILTER: --since va después de --until"), { code: "METRICS-FLOW-FILTER" });
+    throw Object.assign(new Error(t("METRICS-FLOW-FILTER: --since va después de --until")), { code: "METRICS-FLOW-FILTER" });
   }
   const root = await resolveProject(project);
   const inPeriod = (at) => {
@@ -88,9 +89,9 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
   const tokensPerUnit = (() => {
     const measures = unitMeasures(outcomes, usage.filter((entry) => entry.source !== "session"));
     const measured = done.map((item) => measures.get(item.id)?.tokens).filter(Number.isFinite);
-    return measure(mean(measured), "registro de consumo (.Nilo/runtime/metrics/usage.jsonl) de las units terminadas en el periodo, con todo lo que gastaron",
+    return measure(mean(measured), t("registro de consumo (.Nilo/runtime/metrics/usage.jsonl) de las units terminadas en el periodo, con todo lo que gastaron"),
       { done_units: done.length, measured_units: measured.length },
-      done.length ? "ninguna unit terminada tiene consumo medido" : "ninguna unit terminó en el periodo");
+      done.length ? t("ninguna unit terminada tiene consumo medido") : t("ninguna unit terminó en el periodo"));
   })();
 
   const tokensPerSubagent = (() => {
@@ -99,10 +100,10 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
     const measured = executions.filter((entry) => entry.tokens);
     const byRole = {};
     for (const entry of measured) (byRole[entry.role ?? "sin-delegacion"] ??= []).push(totalTokens(entry.tokens));
-    return measure(mean(measured.map((entry) => totalTokens(entry.tokens))), "registro de consumo: ejecuciones de subagentes y runs de rol en el periodo",
+    return measure(mean(measured.map((entry) => totalTokens(entry.tokens))), t("registro de consumo: ejecuciones de subagentes y runs de rol en el periodo"),
       { executions: executions.length, measured: measured.length,
         by_role: Object.fromEntries(Object.entries(byRole).sort(([left], [right]) => left.localeCompare(right)).map(([role, values]) => [role, round(mean(values))])) },
-      executions.length ? "ninguna ejecución informó su consumo" : "ningún subagente trabajó en el periodo");
+      executions.length ? t("ninguna ejecución informó su consumo") : t("ningún subagente trabajó en el periodo"));
   })();
 
   const wakes = (() => {
@@ -115,10 +116,10 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
       if (set) for (const unit of delegation.work_item_id ? [delegation.work_item_id] : delegation.work_item_ids ?? []) set.add(unit);
     }
     const counts = [...unitsOf.values()].map((set) => set.size);
-    return measure(launched.length ? mean(counts) : null, "sesiones desatendidas (.Nilo/runtime/unattended/), sus sesiones de orchestrator y sus delegaciones",
+    return measure(launched.length ? mean(counts) : null, t("sesiones desatendidas (.Nilo/runtime/unattended/), sus sesiones de orchestrator y sus delegaciones"),
       { wakes: launched.length, units_launched: counts.reduce((sum, value) => sum + value, 0),
         exhausted: launched.filter((session) => session.status === "EXHAUSTED").length },
-      "ningún despertar abrió una sesión en el periodo");
+      t("ningún despertar abrió una sesión en el periodo"));
   })();
 
   const preexisting = (() => {
@@ -135,9 +136,9 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
     const classified = failed.filter((status) => CLASSIFIED.has(status));
     const count = classified.filter((status) => status === "PREEXISTENTE").length;
     return measure(classified.length ? (count / classified.length) * 100 : null,
-      "auditorías en el run de código de cada unit (audit.acceptance_comparison)",
+      t("auditorías en el run de código de cada unit (audit.acceptance_comparison)"),
       { unit: "%", acceptance_failures: failed.length, compared: classified.length, preexisting: count, not_compared: failed.length - classified.length },
-      failed.length ? "ningún fallo de aceptación se comparó con la base" : "ninguna aceptación falló en el periodo");
+      failed.length ? t("ningún fallo de aceptación se comparó con la base") : t("ninguna aceptación falló en el periodo"));
   })();
 
   const planSignals = await (async () => {
@@ -155,8 +156,8 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
       return [signal, { registered: with_.length, corrected: open.length - pending, pending, closed: with_.length - open.length }];
     }));
     return measure(registered.length ? flagged.length : null,
-      "las señales con que se registró cada unit (plan_signals, desde 1.5.0) contra las que nilo plan:lint ve ahora",
-      { registered_units: registered.length, by_signal: bySignal }, "ninguna unit se registró en el periodo");
+      t("las señales con que se registró cada unit (plan_signals, desde 1.5.0) contra las que nilo plan:lint ve ahora"),
+      { registered_units: registered.length, by_signal: bySignal }, t("ninguna unit se registró en el periodo"));
   })();
 
   const orchestratorTurns = (() => {
@@ -164,20 +165,20 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
       && (!initiative || entry.initiative === initiative));
     const turns = lines.map((entry) => entry.turns).filter(Number.isFinite);
     const total = turns.reduce((sum, value) => sum + value, 0);
-    return measure(turns.length && done.length ? total / done.length : null, "registro de consumo: mediciones de sesión del orchestrator",
+    return measure(turns.length && done.length ? total / done.length : null, t("registro de consumo: mediciones de sesión del orchestrator"),
       { turns: turns.length ? total : null, sessions: lines.length, done_units: done.length },
-      !done.length ? "ninguna unit terminó en el periodo" : initiative && !lines.length
-        ? "las sesiones interactivas no se atribuyen a una initiative" : "ninguna sesión informó sus turnos");
+      !done.length ? t("ninguna unit terminó en el periodo") : initiative && !lines.length
+        ? t("las sesiones interactivas no se atribuyen a una initiative") : t("ninguna sesión informó sus turnos"));
   })();
 
   const nextTurns = (() => {
     const calls = stages.filter((stage) => stage.source === "next" && stage.stage === "turno" && inPeriod(stage.started_at));
     const bytes = calls.map((stage) => stage.bytes).filter(Number.isFinite);
     const seconds = calls.map((stage) => stage.duration_ms).filter(Number.isFinite).map((value) => value / 1000);
-    return { ...measure(bytes.length ? mean(bytes) : null, "registro de tiempos (.Nilo/runtime/metrics/stages.jsonl): una etapa next/turno por llamada",
+    return { ...measure(bytes.length ? mean(bytes) : null, t("registro de tiempos (.Nilo/runtime/metrics/stages.jsonl): una etapa next/turno por llamada"),
       { unit: "bytes", calls: calls.length, seconds: round(mean(seconds)), max_bytes: bytes.length ? Math.max(...bytes) : null,
-        ...(initiative ? { scope: "proyecto: next decide sobre todas las initiatives" } : {}) },
-    "ninguna llamada a next registrada en el periodo (se registran desde 1.5.0)") };
+        ...(initiative ? { scope: t("proyecto: next decide sobre todas las initiatives") } : {}) },
+    t("ninguna llamada a next registrada en el periodo (se registran desde 1.5.0)")) };
   })();
 
   const reservations = (() => {
@@ -185,8 +186,8 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
     const stopped = delegations.filter((entry) => entry.status === "DISPATCHED" && entry.agent_ended_at && inPeriod(entry.agent_ended_at)
       && (!initiative || entry.plan === initiative || ofInitiative(entry.work_item_id ?? null, entry.work_item_ids ?? [])));
     return {
-      expired_claims: measure(expired.length, "registro de tiempos: etapas claim con outcome EXPIRED"),
-      stopped_delegations: measure(stopped.length, "delegaciones DISPATCHED cuyo agente terminó sin entregar (agent_ended_at, desde 1.5.0)",
+      expired_claims: measure(expired.length, t("registro de tiempos: etapas claim con outcome EXPIRED")),
+      stopped_delegations: measure(stopped.length, t("delegaciones DISPATCHED cuyo agente terminó sin entregar (agent_ended_at, desde 1.5.0)"),
         { delegations: stopped.map((entry) => entry.delegation_id) }),
     };
   })();
@@ -196,7 +197,7 @@ export async function flowMetrics({ project = ".", since = null, until = null, i
   const partial = through && (!since || Date.parse(since) < Date.parse(through)) ? { detail_since: through } : {};
   return {
     schema_version: "1.0.0",
-    ...(partial.detail_since ? { notes: [`next_per_turn y expired_claims sólo cuentan desde ${through}: lo anterior está resumido por mes en .Nilo/runtime/metrics/stages-by-month.json`] } : {}),
+    ...(partial.detail_since ? { notes: [t`next_per_turn y expired_claims sólo cuentan desde ${through}: lo anterior está resumido por mes en .Nilo/runtime/metrics/stages-by-month.json`] } : {}),
     filters: { since: since ?? null, until: until ?? null, initiative: initiative ?? null },
     measures: {
       tokens_per_done_unit: tokensPerUnit,

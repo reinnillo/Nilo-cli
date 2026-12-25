@@ -3,6 +3,7 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
+import { t } from "#core/texts";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { chatPaths } from "#chat/conversation";
 
@@ -16,7 +17,7 @@ const CHANNEL_ID = /^[a-z][a-z0-9-]{1,30}$/;
 
 const directory = (env) => join(chatPaths(env).home, "channels");
 const connectionPath = (id, env) => {
-  if (!CHANNEL_ID.test(String(id))) throw new Error(`CHAT-CHANNEL-UNKNOWN: ${JSON.stringify(id ?? null)} no es un canal`);
+  if (!CHANNEL_ID.test(String(id))) throw new Error(t`CHAT-CHANNEL-UNKNOWN: ${JSON.stringify(id ?? null)} no es un canal`);
   return join(directory(env), `${id}.json`);
 };
 const statePath = (id, env) => connectionPath(id, env).replace(/\.json$/, ".state.json");

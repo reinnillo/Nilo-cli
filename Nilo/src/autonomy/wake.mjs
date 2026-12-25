@@ -10,6 +10,7 @@ import { describePause, providerPause } from "#agents/external-providers";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { executableStep } from "#agents/relay";
 import { admissionCapacity } from "#agents/admission";
+import { either, p, t } from "#core/texts";
 import { describeBudget } from "#runtime/usage-budget";
 import { launchWaitingAuditors } from "#execution/auditor-launch";
 import { nextAction } from "#work/next";
@@ -56,12 +57,12 @@ const skip = (reason, why, extra = {}) => ({ outcome: "skipped", reason, why, ..
 async function decideProject(project, { now, scope, env, off = null, retryAuditors }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
-  if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
+  if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", t`${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
   // La que perdió a su supervisor se cierra y suelta lo suyo, para que otra lo retome (AG1, 1.8.0).
   await closeLostUnattended(root, { env, now });
   // Un chat del propietario abierto no detiene la autonomía (AU4, 1.3.0): `next` deja fuera las initiatives que trabaja otra sesión viva.
   const pause = await accountPause(project, now, env);
-  if (pause) return { ...base, ...skip("account-paused", `la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
+  if (pause) return { ...base, ...skip("account-paused", t`la cuenta ${project.account} está en pausa: ${pause.why}`, { pause: { reason: pause.reason, until: pause.until } }) };
   // Sin la autonomía de initiatives no se consulta el trabajo: sólo puede tocar la inspección, que tiene su interruptor (AU2, 1.3.0).
   if (off) return { ...base, ...skip(off.reason, off.why) };
   // El presupuesto de consumo (CO2, 1.5.0), antes de leer el trabajo: al llegar a su corte no se lanza nada,
@@ -96,7 +97,7 @@ async function decideProject(project, { now, scope, env, off = null, retryAudito
       payload = await decide();
     }
   } catch (error) {
-    return { ...base, outcome: "failed", reason: "next-failed", why: `next no respondió: ${error.message}` };
+    return { ...base, outcome: "failed", reason: "next-failed", why: t`next no respondió: ${error.message}` };
   }
   if (auditors.length) base.auditors = auditors;
   const executable = executableStep(payload);
@@ -105,20 +106,20 @@ async function decideProject(project, { now, scope, env, off = null, retryAudito
   // Lo que queda lo trabaja otra sesión viva (AU4, 1.3.0): se dice quién, y la inspección no lo sustituye.
   const held = payload.held_elsewhere ?? [];
   if (!executable.ok && held.length) {
-    return { ...base, ...skip("held-elsewhere", `${held.map((lease) => `${lease.initiative} la trabaja la sesión ${lease.holder} hasta ${lease.until}`).join("; ")}`, { held_elsewhere: held }) };
+    return { ...base, ...skip("held-elsewhere", `${held.map((lease) => t`${lease.initiative} la trabaja la sesión ${lease.holder} hasta ${lease.until}`).join("; ")}`, { held_elsewhere: held }) };
   }
   // Todo lo que podría avanzar espera una respuesta (WK1, 1.5.0): el motivo lo dice con sus initiatives y preguntas.
   // Hasta 1.4.1 era `nothing-executable` y la inspección lo tapaba con su propio motivo (`inspect-off`).
   if (!executable.ok && waiting.owner_waiting) {
     const pending = payload.human_gate.pending;
-    return { ...base, ...skip("owner-waiting", `todo lo ejecutable espera al propietario: ${waiting.owner_waiting.initiatives.join(", ")} `
-      + `(${pending} pregunta${pending === 1 ? "" : "s"}); se responden con nilo human-gate:list`, waiting) };
+    return { ...base, ...skip("owner-waiting", t(p`todo lo ejecutable espera al propietario: ${waiting.owner_waiting.initiatives.join(", ")} `,
+      p`(${pending} pregunta${either(pending === 1, "", "s")}); se responden con nilo human-gate:list`), waiting) };
   }
-  if (!executable.ok) return { ...base, ...skip("nothing-executable",`next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
+  if (!executable.ok) return { ...base, ...skip("nothing-executable",t`next no tiene nada ejecutable sin el propietario: ${executable.reason}`, waiting) };
   const memoryReview = payload.next?.maintenance === "memory" ? payload.memory_maintenance : null;
   const lastDispatch = Date.parse(memoryReview?.last_dispatched_at ?? "");
   if (memoryReview?.review && Number.isFinite(lastDispatch) && now.getTime() - lastDispatch < 3_600_000) {
-    return { ...base, ...skip("nothing-executable", "la revisión ya abrió una sesión durante la última hora") };
+    return { ...base, ...skip("nothing-executable", t("la revisión ya abrió una sesión durante la última hora")) };
   }
   const initiative = payload.active?.initiative_id ?? null;
   return { ...base, outcome: "ready", priority: await initiativePriority(root, initiative), step: { do: payload.next.do, command: payload.next.command, initiative,
@@ -132,25 +133,25 @@ async function decideProject(project, { now, scope, env, off = null, retryAudito
 async function inspectionDecision(project, decision, { env, now }) {
   // Lo que espera al propietario conserva su motivo: la inspección sólo lo sustituye si se lanza.
   const reason = (own) => (decision.reason === "owner-waiting" ? "owner-waiting" : own);
-  if (!inspectionOf(project).enabled) return { ...decision, reason: reason("inspect-off"), why: `${decision.why}; la inspección de este proyecto está apagada` };
+  if (!inspectionOf(project).enabled) return { ...decision, reason: reason("inspect-off"), why: t`${decision.why}; la inspección de este proyecto está apagada` };
   const due = await inspectionDue(project.root, { env, now });
   if (!due.due) {
     return { ...decision, reason: reason("inspect-not-due"), next_inspection_at: due.next_at,
-      why: `${decision.why}; la inspección ya se lanzó el ${due.last_at} y vence de nuevo el ${due.next_at}` };
+      why: t`${decision.why}; la inspección ya se lanzó el ${due.last_at} y vence de nuevo el ${due.next_at}` };
   }
   return { ...decision, outcome: "ready", reason: null, motive: INSPECT_MOTIVE, priority: null,
-    step: { do: "Inspeccionar el proyecto: la revisión diaria", command: "nilo inspect", initiative: null } };
+    step: { do: t("Inspeccionar el proyecto: la revisión diaria"), command: "nilo inspect", initiative: null } };
 }
 
 /** En una PC, ¿está inactiva y enchufada? null si se puede seguir; si no, el motivo. */
 async function pcReason(machine, probe) {
   if (machine.type !== "pc") return null;
   const observed = await probe();
-  if (observed.on_ac === false) return skip("on-battery", "la PC funciona con batería: sólo se trabaja enchufada", { probe: observed });
-  if (observed.on_ac === null) return skip("pc-unknown", "no se pudo saber si la PC está enchufada: sin saberlo no se trabaja", { probe: observed });
-  if (observed.idle_minutes === null) return skip("pc-unknown", "no se pudo leer la inactividad de la PC: sin saberlo no se trabaja", { probe: observed });
+  if (observed.on_ac === false) return skip("on-battery", t("la PC funciona con batería: sólo se trabaja enchufada"), { probe: observed });
+  if (observed.on_ac === null) return skip("pc-unknown", t("no se pudo saber si la PC está enchufada: sin saberlo no se trabaja"), { probe: observed });
+  if (observed.idle_minutes === null) return skip("pc-unknown", t("no se pudo leer la inactividad de la PC: sin saberlo no se trabaja"), { probe: observed });
   if (observed.idle_minutes < machine.idle_minutes) {
-    return skip("pc-busy", `alguien usó la PC hace ${observed.idle_minutes} min: sólo se trabaja tras ${machine.idle_minutes} min inactiva`, { probe: observed });
+    return skip("pc-busy", t`alguien usó la PC hace ${observed.idle_minutes} min: sólo se trabaja tras ${machine.idle_minutes} min inactiva`, { probe: observed });
   }
   return null;
 }
@@ -160,24 +161,24 @@ async function pcReason(machine, probe) {
  * resumen; `probe` lee la PC. Los dos se sustituyen en las pruebas.
  */
 export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub, takeMail = takeMailbox, retryAuditors = launchWaitingAuditors } = {}) {
-  if (typeof launch !== "function") throw new Error("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida");
+  if (typeof launch !== "function") throw new Error(t("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida"));
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
   const at = now();
   const record = (outcome, reason, why, projects = [], hub = null, reasons = null) => writeWakeRecord(env, { schema_version: "1.0.0", wake_id: wakeId, at: at.toISOString(),
     outcome, reason, why, ...(reasons ? { reasons } : {}), projects, ...(hub ? { hub } : {}) });
   const switched = await wakeSwitch(timerEnv);
-  if (switched.disabled) return record("skipped", "disabled", `el apagado de administrador está puesto (${switched.source})`);
+  if (switched.disabled) return record("skipped", "disabled", t`el apagado de administrador está puesto (${switched.source})`);
   const machine = await readMachine(env).catch((error) => ({ invalid: error.message }));
-  if (!machine) return record("skipped", "not-installed", "esta máquina no tiene proyectos registrados: nilo autonomy:install");
+  if (!machine) return record("skipped", "not-installed", t("esta máquina no tiene proyectos registrados: nilo autonomy:install"));
   if (machine.invalid) return record("failed", "machine-invalid", machine.invalid);
   // Un agente que perdió a quien lo llevaba no espera a que alguien lo busque (AG1, 1.8.0). Es una limpieza: si falla, el despertar sigue y se reintenta.
-  await closeLostAgents({ env }).catch((error) => console.error(`No se pudo cerrar un agente huérfano: ${error.message}`));
+  await closeLostAgents({ env }).catch((error) => console.error(t`No se pudo cerrar un agente huérfano: ${error.message}`));
   try {
     return await withLock(machinePaths(env).locks, "wake", async () => {
       const states = await Promise.all(machine.projects.map((project) => projectAutonomy(project.root, { env })));
       if (!states.some((state) => state.active) && !machine.projects.some((project) => inspectionOf(project).enabled)) {
-        return record("skipped", "inactive", "ningún proyecto tiene la autonomía ni la inspección encendidas");
+        return record("skipped", "inactive", t("ningún proyecto tiene la autonomía ni la inspección encendidas"));
       }
       const pc = await pcReason(machine, probe);
       if (pc) return record("skipped", pc.reason, pc.why);
@@ -204,11 +205,11 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       const busy = new Map();
       for (const project of machine.projects) {
         const live = await liveUnattended(project.root, { now: at.getTime() });
-        if (live && !busy.has(project.account)) busy.set(project.account, `la sesión desatendida ${live.session_id} de ${project.root} sigue con ella`);
+        if (live && !busy.has(project.account)) busy.set(project.account, t`la sesión desatendida ${live.session_id} de ${project.root} sigue con ella`);
       }
       for (const { decision, index } of ready) {
         if (busy.has(decision.account)) {
-          projects[index] = { ...decision, ...skip("account-busy", `la cuenta ${decision.account} ya trabaja: ${busy.get(decision.account)}`) };
+          projects[index] = { ...decision, ...skip("account-busy", t`la cuenta ${decision.account} ya trabaja: ${busy.get(decision.account)}`) };
           continue;
         }
         try {
@@ -216,10 +217,10 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
           if (decision.step.memory_review_id) await markMemoryReviewDispatch({ project: decision.root, id: decision.step.memory_review_id, now: () => at });
           const session = await launch({ root: decision.root, account: decision.account, step: decision.step, motive, wakeId, env, machine, now: at });
           projects[index] = { ...decision, outcome: "launched", reason: "launched", motive, session,
-            why: motive === INSPECT_MOTIVE ? `sin trabajo de initiatives y con la inspección vencida: ${decision.step.do}` : `next tiene trabajo ejecutable: ${decision.step.do}` };
-          busy.set(decision.account, `este despertar abrió su sesión en ${decision.root}${decision.priority ? `, de prioridad ${decision.priority}` : ""}`);
+            why: motive === INSPECT_MOTIVE ? t`sin trabajo de initiatives y con la inspección vencida: ${decision.step.do}` : t`next tiene trabajo ejecutable: ${decision.step.do}` };
+          busy.set(decision.account, t`este despertar abrió su sesión en ${decision.root}${decision.priority ? t`, de prioridad ${decision.priority}` : ""}`);
         } catch (error) {
-          projects[index] = { ...decision, outcome: "failed", reason: "launch-failed", why: `no se pudo lanzar la sesión desatendida: ${error.message}` };
+          projects[index] = { ...decision, outcome: "failed", reason: "launch-failed", why: t`no se pudo lanzar la sesión desatendida: ${error.message}` };
         }
       }
       // Lo urgente abre un issue en el repo del proyecto (A2), salvo donde alguien tiene el mando y ya lo ve.
@@ -237,7 +238,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
       return record(outcome, reason, why, projects, hub, reasons);
     }, { timeoutMs: 0, staleMs: 10 * 60_000 });
   } catch (error) {
-    if (error.code === "LOCK-BUSY") return record("skipped", "locked", "otro wake está decidiendo en esta máquina: dos ticks a la vez no lanzan dos sesiones");
+    if (error.code === "LOCK-BUSY") return record("skipped", "locked", t("otro wake está decidiendo en esta máquina: dos ticks a la vez no lanzan dos sesiones"));
     throw error;
   }
 }

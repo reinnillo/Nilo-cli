@@ -1,5 +1,7 @@
+import { agentRuns } from "#core/language";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { t } from "#core/texts";
 
 /**
  * La terminal de quien lee a Nilo (TR3, 1.7.3): si hay una persona delante, y
@@ -56,18 +58,11 @@ export function wrap(text, width) {
   return lines;
 }
 
-/**
- * Las marcas de que quien lee es un agente aunque haya una terminal: Codex puede
- * ejecutar órdenes en una pseudoterminal. Las de Nilo, la de Claude Code y las
- * que Codex pone a sus comandos (contrastadas en el binario de 0.178.0).
- */
-const AGENT_MARKS = Object.freeze(["NILO_AGENT", "NILO_PROVIDER", "NILO_EXTERNAL_RUN", "NILO_UNATTENDED", "NILO_CHAT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"]);
-
 /** ¿Lee una persona? Sólo con una terminal en la salida y sin ninguna marca de agente. */
-export const humanReads = (stream, env = process.env) => Boolean(stream?.isTTY) && !AGENT_MARKS.some((mark) => env[mark]);
+export const humanReads = (stream, env = process.env) => Boolean(stream?.isTTY) && !agentRuns(env);
 
 const UNICODE = Object.freeze({ ok: "✓", warn: "!", fail: "✗", info: "·", next: "→", bullet: "•", clip: "…", rule: "─", select: "›", updown: "↑↓", full: "█", empty: "░" });
-const ASCII = Object.freeze({ ok: "+", warn: "!", fail: "x", info: "-", next: ">", bullet: "*", clip: "...", rule: "-", select: ">", updown: "Flechas", full: "#", empty: "." });
+const ASCII = Object.freeze({ ok: "+", warn: "!", fail: "x", info: "-", next: ">", bullet: "*", clip: "...", rule: "-", select: ">", get updown() { return t("Flechas"); }, full: "#", empty: "." });
 
 /** ¿Dibuja la consola los símbolos? Las de Windows anteriores a Windows Terminal y la consola de Linux, no todas. */
 function drawsSymbols(env, platform) {
@@ -88,14 +83,14 @@ export function ask(question, { input = process.stdin, output = process.stdout, 
   return new Promise((resolve, reject) => {
     const lines = createInterface({ input, output, ...(raw === undefined ? {} : { terminal: raw }) });
     let answered = false;
-    lines.once("close", () => { if (!answered) reject(Object.assign(new Error("CANCELLED: lo dejaste sin terminar; no se ha cambiado nada"), { code: "CANCELLED" })); });
+    lines.once("close", () => { if (!answered) reject(Object.assign(new Error(t("CANCELLED: lo dejaste sin terminar; no se ha cambiado nada")), { code: "CANCELLED" })); });
     lines.question(question, (answer) => { answered = true; lines.close(); resolve(answer.trim()); });
   });
 }
 
 /** Como `ask`, sin enseñar lo que se escribe o se pega: se dice, para que no parezca que no llega. */
 export async function askSecret(question, { input = process.stdin, output = process.stdout } = {}) {
-  output.write(`${question}(no se verá lo que pegues) `);
+  output.write(t`${question}(no se verá lo que pegues) `);
   const silent = Object.assign(new Writable({ write: (chunk, encoding, done) => done() }), { columns: output.columns, isTTY: output.isTTY });
   try { return await ask("", { input, output: silent, terminal: input.isTTY === true }); } finally { output.write("\n"); }
 }

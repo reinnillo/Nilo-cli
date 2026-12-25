@@ -1,4 +1,5 @@
 import { sha256 } from "#core/json";
+import { t } from "#core/texts";
 
 /**
  * La huella sólo señala cambios para revisar; nunca demuestra equivalencia semántica.
@@ -34,7 +35,7 @@ const pairKey = (names) => [...names].sort().join("\0");
 export async function memoryReviewCandidates(entries, { neighbors, maxEntries = 200, maxPairs = 40, cursor = 0, since = null, judged = {}, sourcesChanged = [] } = {}) {
   if (typeof neighbors !== "function" || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isSafeInteger(maxPairs) || maxPairs < 1
     || !Number.isSafeInteger(cursor) || cursor < 0) {
-    throw new RangeError("Los presupuestos de revisión deben ser enteros positivos");
+    throw new RangeError(t("Los presupuestos de revisión deben ser enteros positivos"));
   }
   const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
   const byName = new Map(sorted.map((entry) => [entry.name, entry]));

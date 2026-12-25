@@ -9,7 +9,7 @@ async function postAction(name, data = {}) {
   let response;
   try {
     response = await fetch(`/api/act/${name}`, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", "X-Nilo-Key": memory.get(ACT_KEY) ?? "" }, body: JSON.stringify(data) });
-  } catch { throw new Error("La página no llega a Nilo: ábrela otra vez con nilo view."); }
+  } catch { throw new Error(t("La página no llega a Nilo: ábrela otra vez con nilo view.")); }
   const body = await response.json().catch(() => null);
   if (response.ok) return body;
   const error = new Error(body?.error?.message ?? `HTTP ${response.status}`);
@@ -45,7 +45,7 @@ const acting = {
       memory.set(ACT_KEY, (await postAction("pair", { code })).key);
       // Sin almacenamiento, la clave no se guarda y el navegador no queda autorizado: se dice, y no se da por hecho.
       await this.check();
-      this.pairing = { code: "", busy: false, error: this.authorized ? null : "Tu navegador no deja guardar nada de esta página, así que no puede recordar el permiso." };
+      this.pairing = { code: "", busy: false, error: this.authorized ? null : t("Tu navegador no deja guardar nada de esta página, así que no puede recordar el permiso.") };
     } catch (error) { this.pairing = { code: "", busy: false, error: error.message }; }
   },
   async forget() {
@@ -77,7 +77,7 @@ const acting = {
     if (going) connecting.timer = setTimeout(() => this.connectingAsk("chat:connecting", {}, ctx, { quiet: true }), CONNECTING_EVERY_MS);
     connecting.value = going ? value : null;
     if (value?.status === "failed") connecting.error = value.error;
-    if (value?.status === "connected") { this.settings.at = 0; toast(`${value.result.name} está conectado: ya puedes escribirle a Nilo`); }
+    if (value?.status === "connected") { this.settings.at = 0; toast(t`${value.result.name} está conectado: ya puedes escribirle a Nilo`); }
     if (!quiet || JSON.stringify(connecting.value) !== before) ctx.repaint();
     // Una pregunta nueva llega sola: el foco va a ella, una vez.
     if (value?.ask && value.ask.turn !== turn) focusDecision();
@@ -117,22 +117,22 @@ function pairingCard(what) {
   const { busy, error, code } = acting.pairing;
   return `<form class="card pairing" data-key="pairing" data-form="pair">
     <div class="row"><b>${icon("check")} ${esc(what)}</b></div>
-    <p class="small">Nilo sólo obedece al navegador que tú autorizas. Escribe esto en tu terminal, dentro del proyecto, y copia aquí el código que te da:</p>
+    <p class="small">${t("Nilo sólo obedece al navegador que tú autorizas. Escribe esto en tu terminal, dentro del proyecto, y copia aquí el código que te da:")}</p>
     ${commandBox("nilo view:allow")}
-    <div class="row"><label class="small" for="pair-code">Código</label>
+    <div class="row"><label class="small" for="pair-code">${t("Código")}</label>
       <input id="pair-code" name="code" class="field code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123 456" value="${esc(code)}" ${busy ? "disabled" : ""} required>
-      <button class="button primary" type="submit" ${busy ? "disabled" : ""}>${busy ? "Comprobando…" : "Autorizar este navegador"}</button></div>
+      <button class="button primary" type="submit" ${busy ? "disabled" : ""}>${busy ? t("Comprobando…") : t("Autorizar este navegador")}</button></div>
     ${error ? `<p class="small problem" role="alert">${icon("alert")} ${esc(error)}</p>` : ""}
   </form>`;
 }
 
 /** Que este navegador puede actuar, y cómo dejar de autorizarlo. */
 const allowedLine = () => (acting.live && acting.authorized
-  ? `<p class="muted small allowed">${icon("check")} Este navegador puede contestar y decidir por ti en este proyecto. <button class="link-button small" type="button" data-action="forget">Dejar de autorizarlo</button></p>` : "");
+  ? `<p class="muted small allowed">${t`${icon("check")} Este navegador puede contestar y decidir por ti en este proyecto.`} <button class="link-button small" type="button" data-action="forget">${t("Dejar de autorizarlo")}</button></p>` : "");
 
 /** Leer lo que se va a hacer y confirmarlo: la misma caja en una pregunta y en un ajuste. */
-const confirmBox = (key, text, { busy = false, label = "Confirmar", back = "Cambiar" } = {}) => `<div class="confirm" role="group" aria-label="${esc(label)}">${text}
-      <div class="row"><button class="button primary" type="button" data-do="send" data-act="${esc(key)}" data-focus ${busy ? "disabled" : ""}>${busy ? "Guardando…" : esc(label)}</button>
+const confirmBox = (key, text, { busy = false, label = t("Confirmar"), back = t("Cambiar") } = {}) => `<div class="confirm" role="group" aria-label="${esc(label)}">${text}
+      <div class="row"><button class="button primary" type="button" data-do="send" data-act="${esc(key)}" data-focus ${busy ? "disabled" : ""}>${busy ? t("Guardando…") : esc(label)}</button>
       <button class="button" type="button" data-do="back" data-act="${esc(key)}" ${busy ? "disabled" : ""}>${esc(back)}</button></div></div>`;
 
 /**
@@ -148,10 +148,10 @@ const decisions = new Map();
  * lo que falta elegir y, con `preview`, `effect` recibe además lo que contesta
  * la acción sin cambiar nada. `after(resultado, ctx)` son los avisos que deja.
  */
-function decision(key, { label, name, data = () => ({}), effect, problem = () => null, preview = false, after = () => [], done = "Hecho", primary = false }) {
+function decision(key, { label, name, data = () => ({}), effect, problem = () => null, preview = false, after = () => [], done = t("Hecho"), primary = false }) {
   decisions.set(key, { name, data, problem, preview, after, done });
   const draft = acting.draft(key);
-  if (draft.confirm || draft.busy) return confirmBox(key, effect(draft, draft.preview).map((line) => `<p>${line}</p>`).join(""), { busy: draft.busy, label, back: "Cancelar" });
+  if (draft.confirm || draft.busy) return confirmBox(key, effect(draft, draft.preview).map((line) => `<p>${line}</p>`).join(""), { busy: draft.busy, label, back: t("Cancelar") });
   const notes = (draft.notes ?? []).map((note) => `<p class="small muted" role="status">${icon("alert")} ${esc(note)}</p>`).join("");
   return `${draft.error ? `<p class="small problem" role="alert">${icon("alert")} ${esc(draft.error)}</p>` : ""}${notes}
     <button class="button ${primary ? "primary" : ""}" type="button" data-do="ask" data-act="${esc(key)}" ${draft.asking ? "disabled" : ""}>${draft.asking ? "Mirando…" : esc(label)}</button>`;

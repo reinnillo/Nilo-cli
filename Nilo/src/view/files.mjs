@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { redactSecrets } from "#execution/code-run";
 import { REPORT_FILE } from "#knowledge/exploration-report";
@@ -24,27 +25,27 @@ const MAX_JSONL_LINES = 500;
 function areas(root) {
   const paths = harnessPaths(root);
   return [
-    { label: "Estado actual", file: paths.current },
-    { label: "Relevo", file: paths.handoff },
-    { label: "Configuración", file: paths.config },
-    { label: "Plan de trabajo", file: paths.workPlan },
-    { label: "Initiatives y units", directory: paths.queue },
-    { label: "Trabajo archivado", directory: join(paths.work, "history") },
-    { label: "Diario del almacén", directory: join(paths.work, "journal") },
-    { label: "Human-Gate del proyecto", file: join(paths.work, "human-gate.json") },
-    { label: "Runs de código", directory: paths.codeRuns },
-    { label: "Auditorías de bloque", directory: join(paths.runtime, "block-audits") },
-    { label: "Delegaciones y sesiones", directory: paths.agents },
+    { label: t("Estado actual"), file: paths.current },
+    { label: t("Relevo"), file: paths.handoff },
+    { label: t("Configuración"), file: paths.config },
+    { label: t("Plan de trabajo"), file: paths.workPlan },
+    { label: t("Initiatives y units"), directory: paths.queue },
+    { label: t("Trabajo archivado"), directory: join(paths.work, "history") },
+    { label: t("Diario del almacén"), directory: join(paths.work, "journal") },
+    { label: t("Human-Gate del proyecto"), file: join(paths.work, "human-gate.json") },
+    { label: t("Runs de código"), directory: paths.codeRuns },
+    { label: t("Auditorías de bloque"), directory: join(paths.runtime, "block-audits") },
+    { label: t("Delegaciones y sesiones"), directory: paths.agents },
     // El registro de cada run de otro proveedor (V3, 22.2.0): la vista y el Observatorio enlazan su run.json. Lo que
     // el agente produjo no se lista: es salida de un agente externo, no estado de Nilo.
-    { label: "Runs de otro proveedor", directory: join(paths.runtime, "external"), only: "run.json" },
+    { label: t("Runs de otro proveedor"), directory: join(paths.runtime, "external"), only: "run.json" },
     { label: "Claims", directory: paths.claims },
-    { label: "Hallazgos de auditoría", directory: paths.findings },
-    { label: "Despliegue", file: join(paths.runtime, "deploy.json") },
-    { label: "Métricas", directory: join(paths.runtime, "metrics") },
-    { label: "Exploración", directory: paths.exploration },
-    { label: "Informe de exploración", file: join(root, REPORT_FILE) },
-    { label: "Memoria", directory: join(root, MEMORY_DIRECTORY) },
+    { label: t("Hallazgos de auditoría"), directory: paths.findings },
+    { label: t("Despliegue"), file: join(paths.runtime, "deploy.json") },
+    { label: t("Métricas"), directory: join(paths.runtime, "metrics") },
+    { label: t("Exploración"), directory: paths.exploration },
+    { label: t("Informe de exploración"), file: join(root, REPORT_FILE) },
+    { label: t("Memoria"), directory: join(root, MEMORY_DIRECTORY) },
   ];
 }
 
@@ -76,7 +77,7 @@ export async function niloFiles(project = ".") {
 export async function readNiloFile(project = ".", path) {
   const root = await resolveProject(project);
   const entry = (await niloFiles(root)).find((file) => file.path === path);
-  if (!entry) throw Object.assign(new Error(`VIEW-FILE-NOT-LISTED: ${path} no es un fichero de Nilo que la vista muestre`), { code: "VIEW-FILE-NOT-LISTED" });
+  if (!entry) throw Object.assign(new Error(t`VIEW-FILE-NOT-LISTED: ${path} no es un fichero de Nilo que la vista muestre`), { code: "VIEW-FILE-NOT-LISTED" });
   return readListed(root, entry);
 }
 

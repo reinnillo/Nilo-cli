@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { connect } from "node:net";
+import { t } from "#core/texts";
 
 /**
  * Corre dentro del encierro, en el sitio de `git` y `gh` (CH2, 1.7.5): pide por la
@@ -20,7 +21,7 @@ const run = (words, { quiet = false } = {}) => new Promise((resolve) => {
 const ask = (words) => new Promise((resolve) => {
   const socket = connect("/run/nilo/door/gate.sock");
   let text = "";
-  const lost = { code: 1, stdout: "", stderr: "Nilo no contestó a la petición de permiso.\n" };
+  const lost = { code: 1, stdout: "", stderr: t("Nilo no contestó a la petición de permiso.\n") };
   socket.setEncoding("utf8").on("data", (chunk) => { text += chunk; });
   socket.on("error", () => resolve(lost));
   socket.on("end", () => { try { resolve(JSON.parse(text)); } catch { resolve(lost); } });

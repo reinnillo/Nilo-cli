@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolveProject } from "#core/paths";
 import { delegationOfPrompt, listDelegations } from "#agents/delegation-store";
 import { modelMismatch } from "#agents/roles";
+import { t } from "#core/texts";
 import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
@@ -81,14 +82,14 @@ export function transcriptMetrics(text) {
 async function recordWithoutTranscript(root, input, { known, env }) {
   const agentId = input.agent_id ?? null;
   const delegation = agentId ? (await listDelegations(root)).find((entry) => entry.runtime_agent_id === agentId) ?? null : null;
-  if (!known && !delegation) return { recorded: false, reason: "un agente del host que Nilo no lanzó, sin transcript" };
+  if (!known && !delegation) return { recorded: false, reason: t("un agente del host que Nilo no lanzó, sin transcript") };
   // Una parada anterior sí se midió: sus tokens son lo último que se sabe, y no se borran.
   const previous = agentId ? (await readSubagentMetrics(root)).find((entry) => entry.agent_id === agentId) ?? null : null;
-  if (previous?.tokens) return { recorded: false, reason: "su última parada ya está medida" };
+  if (previous?.tokens) return { recorded: false, reason: t("su última parada ya está medida") };
   const line = await recordUsage(root, { source: "subagent", provider: "claude", account: await sessionAccount("claude", env), agent_id: agentId,
     agent_type: input.agent_type ?? null, session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null,
     role: delegation?.to_role ?? null, unit: delegation?.work_item_id ?? null, stops: (previous?.stops ?? 0) + 1,
-    unmeasured: `el transcript del subagente no existe: ${input.agent_transcript_path}` });
+    unmeasured: t`el transcript del subagente no existe: ${input.agent_transcript_path}` });
   return { recorded: true, line };
 }
 
@@ -98,7 +99,7 @@ async function recordWithoutTranscript(root, input, { known, env }) {
  */
 export async function recordSubagentMetrics({ project = ".", input = {}, known = false, env = process.env } = {}) {
   const root = await resolveProject(project);
-  if (!input.agent_transcript_path) return { recorded: false, reason: "sin agent_transcript_path" };
+  if (!input.agent_transcript_path) return { recorded: false, reason: t("sin agent_transcript_path") };
   let transcript;
   try { transcript = await readFile(input.agent_transcript_path, "utf8"); }
   catch (error) {
@@ -149,7 +150,7 @@ export async function subagentModelWarnings(root) {
   return (await readSubagentMetrics(root)).filter((entry) => entry.model_mismatch === true).map((entry) => ({
     agent_id: entry.agent_id, delegation_id: entry.delegation_id, role: entry.role,
     expected_model: entry.expected_model, model: entry.model, model_source: entry.model_source,
-    detail: `la delegación esperaba ${entry.expected_model}, pero el subagente corrió ${entry.model}`,
+    detail: t`la delegación esperaba ${entry.expected_model}, pero el subagente corrió ${entry.model}`,
   }));
 }
 

@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { interfaceHolds } from "#work/interfaces";
 import { UNIT_REF, assertString } from "#core/json";
 import { withLock } from "#core/lock";
@@ -46,28 +47,28 @@ export async function openReferences(root, item, initiativeId, { leaving = new S
   const references = [];
   const add = (kind, ref, detail, remedy) => references.push({ kind, ref, detail, remedy });
   const live = [...(await unitLocations(root)).values()];
-  for (const hold of interfaceHolds((await readInitiativeTree(root, initiativeId))?.tree, item.id)) add("interfaz", hold.id, hold.detail, hold.remedy);
+  for (const hold of interfaceHolds((await readInitiativeTree(root, initiativeId))?.tree, item.id)) add(t("interfaz"), hold.id, hold.detail, hold.remedy);
   for (const { item: dependent } of live.filter((entry) => isOpenStatus(entry.item.status) && (entry.item.depends_on ?? []).includes(item.id))) {
     const rest = dependent.depends_on.filter((dependency) => dependency !== item.id);
-    add("dependiente", dependent.id, `está ${dependent.status} y depende de ${item.id}`,
-      `quita la dependencia: nilo work:update --id ${dependent.id} --from FILE --reason TEXT, con FILE ${JSON.stringify({ depends_on: rest })}`);
+    add("dependiente", dependent.id, t`está ${dependent.status} y depende de ${item.id}`,
+      t`quita la dependencia: nilo work:update --id ${dependent.id} --from FILE --reason TEXT, con FILE ${JSON.stringify({ depends_on: rest })}`);
   }
   for (const { finding } of await listFindings(root, item.id)) {
     if (finding?.body?.classification !== "DIRECT-CANDIDATE" || finding.lifecycle?.status !== "OPEN") continue;
-    add("hallazgo", finding.body.finding_id, `DIRECT-CANDIDATE abierto con origen en ${item.id}`,
-      `que el auditor lo resuelva (nilo finding:resolve) o acepte su límite (nilo finding:accept-limitation --id ${item.id} --finding-id ${finding.body.finding_id} ...)`);
+    add(t("hallazgo"), finding.body.finding_id, t`DIRECT-CANDIDATE abierto con origen en ${item.id}`,
+      t`que el auditor lo resuelva (nilo finding:resolve) o acepte su límite (nilo finding:accept-limitation --id ${item.id} --finding-id ${finding.body.finding_id} ...)`);
   }
   for (const relation of (item.relations ?? []).filter((entry) => entry.direction === "inbound")) {
     const found = (await listFindings(root, relation.work_item_id)).find(({ finding }) => finding?.body?.finding_id === relation.finding_id);
     if (found && found.finding.lifecycle?.status !== "OPEN") continue;
-    add("hallazgo", relation.finding_id, `${relation.type} de ${relation.work_item_id} con destino en ${item.id}: la unit asumió esa deuda y se cierra al terminarla`,
-      `lleva ${item.id} a DONE con ese trabajo o, si el plan cambió, cambia su contrato con nilo work:update en vez de retirarla`);
+    add(t("hallazgo"), relation.finding_id, t`${relation.type} de ${relation.work_item_id} con destino en ${item.id}: la unit asumió esa deuda y se cierra al terminarla`,
+      t`lleva ${item.id} a DONE con ese trabajo o, si el plan cambió, cambia su contrato con nilo work:update en vez de retirarla`);
   }
   for (const followUp of (await openBlockFollowUps(root)).filter((entry) => (entry.units ?? []).includes(item.id))) {
     const source = followUp.units.find((unit) => unit !== item.id) ?? item.id;
-    add("seguimiento", followUp.id, `abierto en el bloque ${followUp.block} sobre ${followUp.units.join(", ")}: ${followUp.detail}`,
-      followUp.kind === "missing-validation" ? `registra la validación: nilo quality:validation:add --category ${followUp.category} ...`
-        : `crea la unit que lo asume y enlázalo: nilo finding:add --id ${source} --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP ... --target-id UNIT`);
+    add(t("seguimiento"), followUp.id, t`abierto en el bloque ${followUp.block} sobre ${followUp.units.join(", ")}: ${followUp.detail}`,
+      followUp.kind === "missing-validation" ? t`registra la validación: nilo quality:validation:add --category ${followUp.category} ...`
+        : t`crea la unit que lo asume y enlázalo: nilo finding:add --id ${source} --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP ... --target-id UNIT`);
   }
   // Una pregunta sin `affects` retiene toda la initiative: sostiene la unit si es la última que le queda en queue/.
   // `leaving`: las que salen con ella de la initiative (work:split, PL2 1.4.1); tampoco le quedan.
@@ -75,17 +76,17 @@ export async function openReferences(root, item, initiativeId, { leaving = new S
   for (const question of pendingQuestions(await readHumanGate(root, initiativeId))) {
     const named = question.affects.includes(item.id);
     if (!named && !(last && !question.affects.length)) continue;
-    add("pregunta", question.id, named ? `del Human-Gate de ${initiativeId}, pendiente y la nombra en affects`
-      : `del Human-Gate de ${initiativeId}, pendiente sobre toda la initiative, y ${item.id} es su última unit viva`,
-    `que el propietario la responda: ${answerCommand(initiativeId, question.id)}`);
+    add(t("pregunta"), question.id, named ? t`del Human-Gate de ${initiativeId}, pendiente y la nombra en affects`
+      : t`del Human-Gate de ${initiativeId}, pendiente sobre toda la initiative, y ${item.id} es su última unit viva`,
+    t`que el propietario la responda: ${answerCommand(initiativeId, question.id)}`);
   }
   for (const claim of (await liveUnitClaims(root)).filter((entry) => entry.work_item_id === item.id)) {
-    add("claim", claim.claim_id, `${claim.owner} tiene el claim vivo de ${claim.role}`,
-      `que lo suelte: nilo release --id ${item.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`);
+    add("claim", claim.claim_id, t`${claim.owner} tiene el claim vivo de ${claim.role}`,
+      t`que lo suelte: nilo release --id ${item.id} --claim-id ${claim.claim_id} --owner ${claim.owner}`);
   }
   for (const delegation of (await listDelegations(root, { includeArchived: false })).filter((entry) => ["PREPARED", "DISPATCHED"].includes(entry.status) && delegationCovers(entry, item.id))) {
-    add("delegación", delegation.delegation_id, `${delegation.status} a ${delegation.agent_id} (${delegation.to_role})`,
-      `espera a que termine o ciérrala: nilo delegation:complete --delegation-id ${delegation.delegation_id} --outcome FAILED`);
+    add(t("delegación"), delegation.delegation_id, `${delegation.status} a ${delegation.agent_id} (${delegation.to_role})`,
+      t`espera a que termine o ciérrala: nilo delegation:complete --delegation-id ${delegation.delegation_id} --outcome FAILED`);
   }
   return references;
 }
@@ -119,13 +120,13 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     if (DELIVERED_STATUSES.includes(item.status)) {
-      throw new Error(`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que se juzga con su bloque; `
-        + "no se retira. Lo que sobre va en otra unit (nilo work:add --from FILE)");
+      throw new Error(t(p`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que se juzga con su bloque; `,
+        "no se retira. Lo que sobre va en otra unit (nilo work:add --from FILE)"));
     }
-    if (isClosed(item.status)) throw new Error(`WORK-REMOVE-CLOSED: ${id} ya está ${item.status}; no hay nada que retirar`);
+    if (isClosed(item.status)) throw new Error(t`WORK-REMOVE-CLOSED: ${id} ya está ${item.status}; no hay nada que retirar`);
     const references = await openReferences(root, item, initiativeId);
     if (references.length) {
-      const error = new Error(`WORK-REMOVE-REFERENCED: ${references.length} referencia(s) abiertas a ${id}; no se retiró nada:\n`
+      const error = new Error(t`WORK-REMOVE-REFERENCED: ${references.length} referencia(s) abiertas a ${id}; no se retiró nada:\n`
         + references.map((entry) => `  - ${entry.kind} ${entry.ref}: ${entry.detail}; ${entry.remedy}`).join("\n"));
       error.references = references;
       throw error;
@@ -141,7 +142,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
       status_when_removed: item.status, run: run ? { run_id: run.run_id, state: run.state, round: run.round } : null, working_tree_changes: changes };
     // El run abierto audita una unit que deja de existir en el plan: se cierra antes de retirarla.
     if (run && !TERMINAL_RUN_STATES.has(run.state)) {
-      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `unit retirada: ${removal.reason}`, event: UNIT_REMOVE_EVENT });
+      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: t`unit retirada: ${removal.reason}`, event: UNIT_REMOVE_EVENT });
     }
     await dropReservation(root, id);
     // Se relee: cerrar el run mueve el estado de la unit.
@@ -149,7 +150,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     const removed = validateWorkItem({ ...location.item, status: "REMOVED", removal, updated_at: removal.removed_at });
     const archive = await archiveRemovedUnit(root, { location, item: removed, tree, left, actor: actor.agent_id });
     return { status: "removed", work_item_id: id, removal, item: removed, archived: archive.archived, queue_removed: archive.queue_removed,
-      ...(changes.length ? { working_tree_changes: changes, next: `${changes.length} ruta(s) de su reserva siguen cambiadas sin commitear; `
-        + "Nilo no las revierte: decide quien las ve (descartarlas o una unit que las asuma)" } : {}) };
+      ...(changes.length ? { working_tree_changes: changes, next: t(p`${changes.length} ruta(s) de su reserva siguen cambiadas sin commitear; `,
+        "Nilo no las revierte: decide quien las ve (descartarlas o una unit que las asuma)") } : {}) };
   });
 }

@@ -7,6 +7,7 @@ import { exists, resolveProject, safeRelativePath } from "#core/paths";
 import { takeTurn } from "#core/machine-load";
 import { runOwned } from "#core/owned-command";
 import { pidExists } from "#core/process-table";
+import { either, t } from "#core/texts";
 import { insideWall } from "#core/wall";
 import { minimumFreeMemory } from "#agents/admission";
 import { machineDockerEnvironment, readProjectDocker } from "#execution/docker-access";
@@ -69,7 +70,7 @@ export async function containerTouched(root, { file, context = "." }, paths) {
 async function connect(root) {
   const own = await useProjectDocker(root);
   if (own?.problem) return { why: own.problem.split("\n")[0] };
-  if (insideWall() && !process.env.DOCKER_HOST) return { why: "desde el chat no se alcanza el Docker del equipo, y este proyecto no tiene el suyo (nilo docker:on)" };
+  if (insideWall() && !process.env.DOCKER_HOST) return { why: t("desde el chat no se alcanza el Docker del equipo, y este proyecto no tiene el suyo (nilo docker:on)") };
   const environment = { ...(own || insideWall() ? process.env : machineDockerEnvironment(process.env)), ...own?.environment };
   const env = { ...Object.fromEntries(Object.entries(environment).filter(([name]) => PASSED.test(name))), COMPOSE_ANSI: "never" };
   /** Lo que tarda y puede quedarse a medias: construir y arrancar. */
@@ -79,7 +80,7 @@ async function connect(root) {
     execFile("docker", args, { cwd, env, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => done({ code: error ? (typeof error.code === "number" ? error.code : -1) : 0, started: error?.code !== "ENOENT", stdout, stderr }));
   });
   const version = await run(["version", "--format", "{{.Server.Version}}"]);
-  if (version.code !== 0) return { why: version.started ? `Docker no contesta: ${tail(version.stderr, 1)}` : "este equipo no tiene Docker" };
+  if (version.code !== 0) return { why: version.started ? t`Docker no contesta: ${tail(version.stderr, 1)}` : t("este equipo no tiene Docker") };
   // Un constructor propio del equipo puede no dejar la imagen donde se arranca si no se le pide; el antiguo no conoce la opción.
   const load = (await run(["buildx", "version"])).code === 0 ? ["--load"] : [];
   return { run, work, load, address: env.NILO_DOCKER_ADDRESS ?? null };
@@ -109,15 +110,15 @@ function reaches(config, tree) {
   const outside = (path) => { const at = relative(tree, resolve(tree, path)); return at === ".." || at.startsWith(`..${sep}`) || resolve(at) === at; };
   const found = [];
   for (const [name, service] of Object.entries(config.services ?? {})) {
-    for (const volume of service.volumes ?? []) if (volume.type === "bind" && outside(volume.source)) found.push(`${name} monta ${volume.source}`);
-    for (const field of ["network_mode", "pid", "ipc", "uts", "userns_mode"]) if (/^(?:host$|container:)/.test(service[field] ?? "")) found.push(`${name} usa ${field}: ${service[field]}`);
-    if (service.privileged) found.push(`${name} pide privileged`);
-    if (service.devices?.length) found.push(`${name} usa dispositivos del equipo`);
-    if ((service.volumes_from ?? []).some((from) => from.startsWith("container:"))) found.push(`${name} usa los volúmenes de otro contenedor`);
-    if (service.build?.context && !/^\w+:\/\/|^git@/.test(service.build.context) && outside(service.build.context)) found.push(`${name} se construye desde ${service.build.context}`);
+    for (const volume of service.volumes ?? []) if (volume.type === "bind" && outside(volume.source)) found.push(t`${name} monta ${volume.source}`);
+    for (const field of ["network_mode", "pid", "ipc", "uts", "userns_mode"]) if (/^(?:host$|container:)/.test(service[field] ?? "")) found.push(t`${name} usa ${field}: ${service[field]}`);
+    if (service.privileged) found.push(t`${name} pide privileged`);
+    if (service.devices?.length) found.push(t`${name} usa dispositivos del equipo`);
+    if ((service.volumes_from ?? []).some((from) => from.startsWith("container:"))) found.push(t`${name} usa los volúmenes de otro contenedor`);
+    if (service.build?.context && !/^\w+:\/\/|^git@/.test(service.build.context) && outside(service.build.context)) found.push(t`${name} se construye desde ${service.build.context}`);
   }
-  for (const [name, volume] of Object.entries(config.volumes ?? {})) if (volume?.driver_opts) found.push(`el volumen ${name} apunta a un sitio del equipo`);
-  for (const [name, value] of Object.entries({ ...config.secrets, ...config.configs })) if (value?.file && outside(value.file)) found.push(`${name} lee ${value.file}`);
+  for (const [name, volume] of Object.entries(config.volumes ?? {})) if (volume?.driver_opts) found.push(t`el volumen ${name} apunta a un sitio del equipo`);
+  for (const [name, value] of Object.entries({ ...config.secrets, ...config.configs })) if (value?.file && outside(value.file)) found.push(t`${name} lee ${value.file}`);
   return found;
 }
 
@@ -163,22 +164,22 @@ async function waitReady(docker, { filter, port, compose, readyMs = READY_MS }) 
     let how = "running";
     let opened = !port;
     for (const box of boxes) {
-      const name = box.Config.Labels["com.docker.compose.service"] ?? "el contenedor";
+      const name = box.Config.Labels["com.docker.compose.service"] ?? t("el contenedor");
       const { Status: state, ExitCode: code, Health: health, StartedAt: started, OOMKilled: starved } = box.State;
       if (state === "exited" || state === "dead") {
         if (code === 0 && compose) continue;
-        return failure("container-start", `${name} se cerró nada más arrancar (código ${code}${starved ? ", sin memoria" : ""})`, await last(box.Id));
+        return failure("container-start", t`${name} se cerró nada más arrancar (código ${code}${either(starved, ", sin memoria", "")})`, await last(box.Id));
       }
-      if (health?.Status === "unhealthy") return failure("container-start", `${name} arranca, pero su comprobación de salud falla: ${tail(health.Log?.at(-1)?.Output, 2)}`, await last(box.Id));
+      if (health?.Status === "unhealthy") return failure("container-start", t`${name} arranca, pero su comprobación de salud falla: ${tail(health.Log?.at(-1)?.Output, 2)}`, await last(box.Id));
       const published = port ? box.NetworkSettings.Ports?.[`${port}/tcp`]?.[0]?.HostPort : null;
       if (published && await listening(address ?? "127.0.0.1", Number(published))) opened = true;
-      if (health) { how = "healthy"; if (health.Status !== "healthy") waiting.push({ id: box.Id, why: `${name} no llega a estar sano` }); }
-      else if (!published && Date.now() - Date.parse(started) < STEADY_MS) waiting.push({ id: box.Id, why: `${name} no se queda en marcha` });
+      if (health) { how = "healthy"; if (health.Status !== "healthy") waiting.push({ id: box.Id, why: t`${name} no llega a estar sano` }); }
+      else if (!published && Date.now() - Date.parse(started) < STEADY_MS) waiting.push({ id: box.Id, why: t`${name} no se queda en marcha` });
     }
     if (boxes.length && !waiting.length && opened) return { status: "PASS", how: how === "running" && port ? "port" : how };
     if (Date.now() < limit) continue;
     const [first] = waiting;
-    return failure("container-start", `${opened ? first?.why ?? "no arrancó ningún contenedor" : `nadie contesta en el puerto ${port}`} tras ${readyMs / 1000} s`, boxes.length ? await last(first?.id ?? boxes[0].Id) : "");
+    return failure("container-start", t`${opened ? first?.why ?? t("no arrancó ningún contenedor") : t`nadie contesta en el puerto ${port}`} tras ${readyMs / 1000} s`, boxes.length ? await last(first?.id ?? boxes[0].Id) : "");
   }
 }
 
@@ -186,33 +187,33 @@ async function waitReady(docker, { filter, port, compose, readyMs = READY_MS }) 
 async function build(root, docker, { check, tree, name, labels, scratch, readyMs }) {
   const { run } = docker;
   const { file, context = ".", port = null, env_file: envFile = null, build_only: buildOnly = false } = check;
-  if (!await exists(join(tree, file))) return failure("container-build", `${file} no está guardado en el proyecto`);
-  if (envFile && !await exists(join(tree, envFile))) return failure("container-build", `${envFile} no está guardado en el proyecto`);
+  if (!await exists(join(tree, file))) return failure("container-build", t`${file} no está guardado en el proyecto`);
+  if (envFile && !await exists(join(tree, envFile))) return failure("container-build", t`${envFile} no está guardado en el proyecto`);
   const timeoutMs = await commandTimeoutMinutes(root) * 60_000;
-  const step = async (cause, detail, args, options) => { const result = await docker.work(args, { cwd: tree, timeoutMs, ...options }); return result.code === 0 ? null : failure(cause, result.timedOut ? `${detail}: tardaba más de ${timeoutMs / 60_000} min` : detail, tail(result.output)); };
+  const step = async (cause, detail, args, options) => { const result = await docker.work(args, { cwd: tree, timeoutMs, ...options }); return result.code === 0 ? null : failure(cause, result.timedOut ? t`${detail}: tardaba más de ${timeoutMs / 60_000} min` : detail, tail(result.output)); };
   const flags = labels.flatMap((label) => ["--label", label]);
   if (!isCompose(file)) {
-    const broken = await step("container-build", `no se puede construir ${file} con lo que guarda el proyecto`, ["build", ...docker.load, "-t", name, ...flags, "-f", join(tree, file), join(tree, context)]);
+    const broken = await step("container-build", t`no se puede construir ${file} con lo que guarda el proyecto`, ["build", ...docker.load, "-t", name, ...flags, "-f", join(tree, file), join(tree, context)]);
     if (broken) return broken;
     if (buildOnly) return { status: "PASS", how: "built" };
-    const stopped = await step("container-start", "el contenedor no arranca", ["run", "-d", ...flags, ...(port ? ["-p", docker.address ? String(port) : `127.0.0.1::${port}`] : []), ...(envFile ? ["--env-file", join(tree, envFile)] : []), name], { timeoutMs: 120_000 });
+    const stopped = await step("container-start", t("el contenedor no arranca"), ["run", "-d", ...flags, ...(port ? ["-p", docker.address ? String(port) : `127.0.0.1::${port}`] : []), ...(envFile ? ["--env-file", join(tree, envFile)] : []), name], { timeoutMs: 120_000 });
     return stopped ?? waitReady(docker, { filter: labels[0], port, compose: false, readyMs });
   }
   // Un compose puede nombrar el `.env` del equipo, que no se guarda: el de ejemplo ocupa su sitio.
   if (envFile && !await exists(join(dirname(join(tree, file)), ".env"))) await copyFile(join(tree, envFile), join(dirname(join(tree, file)), ".env"));
   const read = await run(["compose", "-f", join(tree, file), ...(envFile ? ["--env-file", join(tree, envFile)] : []), "config", "--format", "json"], { cwd: tree });
-  if (read.code !== 0) return /is not a docker command|unknown (?:shorthand )?flag/.test(read.stderr) ? unchecked("este Docker no tiene compose") : failure("container-build", `${file} no se puede leer con lo que guarda el proyecto`, tail(read.stderr));
+  if (read.code !== 0) return /is not a docker command|unknown (?:shorthand )?flag/.test(read.stderr) ? unchecked(t("este Docker no tiene compose")) : failure("container-build", t`${file} no se puede leer con lo que guarda el proyecto`, tail(read.stderr));
   const config = JSON.parse(read.stdout);
   const outside = reaches(config, tree);
-  if (outside.length && !buildOnly) return unchecked(`arrancarlo tocaría el equipo: ${outside.slice(0, 3).join("; ")}. Se puede comprobar sólo que se construye (--build-only)`);
-  if (port && !Object.values(config.services ?? {}).some((service) => (service.ports ?? []).some((entry) => Number(entry.target) === port))) return failure("container-start", `ningún servicio de ${file} abre el puerto ${port}`);
+  if (outside.length && !buildOnly) return unchecked(t`arrancarlo tocaría el equipo: ${outside.slice(0, 3).join("; ")}. Se puede comprobar sólo que se construye (--build-only)`);
+  if (port && !Object.values(config.services ?? {}).some((service) => (service.ports ?? []).some((entry) => Number(entry.target) === port))) return failure("container-start", t`ningún servicio de ${file} abre el puerto ${port}`);
   const own = join(scratch, "compose.json");
   await writeFile(own, JSON.stringify(isolated(config, { name, labels: Object.fromEntries(labels.map((label) => label.split("="))), port, address: docker.address })));
   const compose = (...args) => ["compose", "-p", name, "-f", own, "--project-directory", tree, ...args];
-  const broken = await step("container-build", `no se puede construir ${file} con lo que guarda el proyecto`, compose("build"));
+  const broken = await step("container-build", t`no se puede construir ${file} con lo que guarda el proyecto`, compose("build"));
   if (broken) return broken;
   if (buildOnly) return { status: "PASS", how: "built" };
-  const stopped = await step("container-start", `${file} no arranca`, compose("up", "-d", "--no-build"));
+  const stopped = await step("container-start", t`${file} no arranca`, compose("up", "-d", "--no-build"));
   return stopped ?? waitReady(docker, { filter: labels[0], port, compose: true, readyMs });
 }
 
@@ -226,7 +227,7 @@ export async function runContainerChecks(root, { checks, mount, readyMs }) {
   const docker = await connect(root);
   if (!docker.run) return checks.map((check) => ({ ...check, result: unchecked(docker.why) }));
   const results = [];
-  const turn = await takeTurn({ program: `contenedor ${checks.map((check) => check.id).join(", ")}`, root, minimum: await minimumFreeMemory(root) });
+  const turn = await takeTurn({ program: t`contenedor ${checks.map((check) => check.id).join(", ")}`, root, minimum: await minimumFreeMemory(root) });
   try {
     await sweepLost(docker.run);
     for (const check of checks) {
@@ -244,7 +245,7 @@ export async function runContainerChecks(root, { checks, mount, readyMs }) {
 }
 
 /** Lo que un resultado dice en una línea. */
-const HOW = Object.freeze({ healthy: "arrancó y su comprobación de salud pasa", port: "arrancó y contesta en su puerto", running: "arrancó y siguió en marcha", built: "se construye; no se comprobó que arranque" });
+const HOW = Object.freeze({ healthy: t("arrancó y su comprobación de salud pasa"), port: t("arrancó y contesta en su puerto"), running: t("arrancó y siguió en marcha"), built: t("se construye; no se comprobó que arranque") });
 
 /** Un resultado, como lo lee la comprobación conjunta de un bloque: una validación más. */
 export const asSuiteEntry = ({ id, command, units, result }) => ({ id, category: "container", command, units, exit_code: result.status === "PASS" ? 0 : 1, stdout: "",
@@ -258,17 +259,17 @@ export const asSuiteEntry = ({ id, command, units, result }) => ({ id, category:
 export async function checkProjectContainer({ project = ".", id = "container", file, context, port, envFile, buildOnly = false, apply = false, readyMs } = {}) {
   const root = await resolveProject(project);
   const known = (await listQualityValidations(root)).validations.find((entry) => entry.id === id && entry.container);
-  if (!file && !known) throw new Error("CONTAINER-FILE-REQUIRED: di con qué se construye: --file Dockerfile, o --file compose.yml");
-  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535)) throw new Error("CONTAINER-PORT-INVALID: --port es el puerto que el programa abre dentro del contenedor");
+  if (!file && !known) throw new Error(t("CONTAINER-FILE-REQUIRED: di con qué se construye: --file Dockerfile, o --file compose.yml"));
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65_535)) throw new Error(t("CONTAINER-PORT-INVALID: --port es el puerto que el programa abre dentro del contenedor"));
   const inside = (value, flag) => slashes(safeRelativePath(value, flag));
   const container = !file ? known.container : { file: inside(file, "--file"), ...(context && context !== "." ? { context: inside(context, "--context") } : {}), ...(port ? { port } : {}),
     ...(envFile ? { env_file: inside(envFile, "--env-file") } : {}), ...(buildOnly ? { build_only: true } : {}) };
   let unsaved = [];
   const [{ result }] = await runContainerChecks(root, { checks: [{ id, container }], readyMs, mount: async (options) => { const tree = await mountSavedTree(root, options); unsaved = tree.changes; return tree; } });
   if (apply && result.status !== "PASS") {
-    throw new Error(`CONTAINER-NOT-PROVEN: no se registró, porque ahora no pasa: ${result.why ?? `${result.cause}: ${result.detail}`}${result.output ? `\n${result.output}` : ""}`);
+    throw new Error(t`CONTAINER-NOT-PROVEN: no se registró, porque ahora no pasa: ${result.why ?? `${result.cause}: ${result.detail}`}${result.output ? `\n${result.output}` : ""}`);
   }
   const saved = apply ? await saveContainerValidation(root, { id, container }) : null;
   return { status: result.status, ...(result.status === "PASS" ? { checked: HOW[result.how] } : result.status === "FAIL" ? { cause: result.cause, detail: result.detail, output: result.output } : { why: result.why }),
-    seconds: result.seconds ?? 0, id, container, registered: Boolean(saved ?? known), ...(unsaved.length ? { uncommitted: unsaved.slice(0, 20), note: "lo de uncommitted se probó, pero aún no está en git" } : {}) };
+    seconds: result.seconds ?? 0, id, container, registered: Boolean(saved ?? known), ...(unsaved.length ? { uncommitted: unsaved.slice(0, 20), note: t("lo de uncommitted se probó, pero aún no está en git") } : {}) };
 }

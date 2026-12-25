@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
@@ -23,8 +24,8 @@ export const BLOCK_AUDIT_SCHEMA_VERSION = "3.0.0";
 
 /** Un bloque cuya suite falló espera al debugger: ni se audita ni lo toma un auditor hasta el diagnóstico. */
 export function blockAwaitsDiagnosis(ref) {
-  return new Error(`BLOCK-AWAITS-DIAGNOSIS: la suite del proyecto falló con el bloque ${ref} entero; antes de otra auditoría `
-    + `el debugger nombra al culpable con nilo code:block:diagnose --block ${ref}`);
+  return new Error(t(p`BLOCK-AWAITS-DIAGNOSIS: la suite del proyecto falló con el bloque ${ref} entero; antes de otra auditoría `,
+    p`el debugger nombra al culpable con nilo code:block:diagnose --block ${ref}`));
 }
 
 /**

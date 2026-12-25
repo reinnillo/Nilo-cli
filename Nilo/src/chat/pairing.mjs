@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { assertAttending } from "#core/dialog";
+import { t } from "#core/texts";
 
 /**
  * Saber que quien escribe es el propietario (CH4, 1.7.5). La terminal enseña un código
@@ -42,5 +43,5 @@ export async function waitForOwner({ next, code, expiresAt, now = Date.now, retr
     const owner = now() < expiresAt ? ownerFrom(batch.events, code) : null;
     if (owner) return { owner, cursor: batch.cursor ?? null };
   }
-  throw Object.assign(new Error("CHAT-CODE-EXPIRED: el código caducó sin que llegara; no se ha guardado nada. Repite nilo chat:connect"), { code: "CHAT-CODE-EXPIRED" });
+  throw Object.assign(new Error(t("CHAT-CODE-EXPIRED: el código caducó sin que llegara; no se ha guardado nada. Repite nilo chat:connect")), { code: "CHAT-CODE-EXPIRED" });
 }

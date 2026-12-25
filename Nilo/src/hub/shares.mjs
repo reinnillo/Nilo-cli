@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { INITIATIVE_ID, assertString, canonicalJson } from "#core/json";
 import { containingProject, exists, resolveProject } from "#core/paths";
 import { sameRoot } from "#autonomy/machine";
+import { p, t } from "#core/texts";
 import { createComposedUnit } from "#work/work-items";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -51,20 +52,20 @@ export async function shareInitiative({ project = ".", initiative, part, objecti
   const root = await resolveProject(project);
   await requirePlanningAuthority(root, { sessionId, adds: initiative, env });
   assertString(initiative, "--initiative", { pattern: INITIATIVE_ID });
-  if (!(await readInitiativeTree(root, initiative))) throw shareError("SHARE-INITIATIVE-UNKNOWN", `no hay initiative activa ${initiative} en este proyecto: la compartida es una initiative local que coordina`);
+  if (!(await readInitiativeTree(root, initiative))) throw shareError("SHARE-INITIATIVE-UNKNOWN", t`no hay initiative activa ${initiative} en este proyecto: la compartida es una initiative local que coordina`);
   assertString(objective, "--objective", { min: OBJECTIVE_MIN });
-  if (contract !== null && contract !== undefined && !CONTRACT_ID.test(contract)) throw shareError("SHARE-CONTRACT-INVALID", `--contract es el id del contrato que la parte publicará (MAYÚSCULAS), no ${JSON.stringify(contract)}`);
+  if (contract !== null && contract !== undefined && !CONTRACT_ID.test(contract)) throw shareError("SHARE-CONTRACT-INVALID", t`--contract es el id del contrato que la parte publicará (MAYÚSCULAS), no ${JSON.stringify(contract)}`);
   // Antes de escribir el encargo: la ficha de este proyecto en el hub (lo hace casa del coordinador) y lo último de las demás.
   await publishHub({ project: root, env, now });
   const { machine_id: machine } = await machineIdentity(env);
   const { project_id: coordinator } = await projectIdentity(root);
-  if (!HUB_SEGMENT.test(part ?? "") || part === coordinator) throw shareError("SHARE-PART-INVALID", `--part es el id de un proyecto de otra máquina en el hub (nilo hub:show), no ${JSON.stringify(part ?? null)}`);
+  if (!HUB_SEGMENT.test(part ?? "") || part === coordinator) throw shareError("SHARE-PART-INVALID", t`--part es el id de un proyecto de otra máquina en el hub (nilo hub:show), no ${JSON.stringify(part ?? null)}`);
   const owner = await projectOwner(hubPaths(env).clone, coordinator);
-  if (owner !== machine) throw shareError("SHARE-NOT-HOME", `la casa de ${coordinator} en el hub es ${owner}: coordina desde esa máquina`);
+  if (owner !== machine) throw shareError("SHARE-NOT-HOME", t`la casa de ${coordinator} en el hub es ${owner}: coordina desde esa máquina`);
   const partCard = await readHubFile(env, `projects/${part}/card.json`);
-  if (!partCard?.machine) throw shareError("SHARE-PART-UNKNOWN", `${part} no está en el hub: su máquina tiene que unirse (nilo hub:join --project RUTA) antes de recibir encargos`);
+  if (!partCard?.machine) throw shareError("SHARE-PART-UNKNOWN", t`${part} no está en el hub: su máquina tiene que unirse (nilo hub:join --project RUTA) antes de recibir encargos`);
   if (partCard.machine === machine) {
-    throw shareError("SHARE-PART-SAME-MACHINE", `${part} vive en esta misma máquina: no hace falta compartir; trabájalo como una initiative más de ese proyecto`);
+    throw shareError("SHARE-PART-SAME-MACHINE", t`${part} vive en esta misma máquina: no hace falta compartir; trabájalo como una initiative más de ese proyecto`);
   }
   const share = shareId(coordinator, initiative);
   const path = requestPath(share, part);
@@ -74,10 +75,10 @@ export async function shareInitiative({ project = ".", initiative, part, objecti
   const terms = ({ coordinator: c, part: p, objective: o, expected_contract: e }) => canonicalJson({ c, p, o, e });
   const same = current && terms(current) === terms(request);
   const result = { share_id: share, part: request.part, dependency: partRef(share, part),
-    next: `una unit de ${initiative} que necesite esta parte la espera con depends_on ["${partRef(share, part)}"] (nilo work:update)` };
+    next: t`una unit de ${initiative} que necesite esta parte la espera con depends_on ["${partRef(share, part)}"] (nilo work:update)` };
   if (same) return { status: "unchanged", revision: current.revision, ...result };
   await writeHubFile(env, path, { schema_version: "1.0.0", ...request, author: machine, revision: (current?.revision ?? 0) + 1, requested_at: now.toISOString() });
-  const sync = await hubSync({ env, message: `${machine}: encarga a ${part} su parte de ${share}` });
+  const sync = await hubSync({ env, message: t`${machine}: encarga a ${part} su parte de ${share}` });
   return { status: current ? "re-requested" : "requested", revision: (current?.revision ?? 0) + 1, pushed: sync.pushed, ...result };
 }
 
@@ -111,20 +112,20 @@ async function freeInitiativeName(root, coordinatorInitiative) {
 async function createPartUnit(root, initiative, request, { revised }) {
   const contract = request.expected_contract;
   const acceptance = [
-    `La parte queda planificada en units de la initiative ${initiative} (nilo work:add) que la trabajan en este proyecto`,
-    contract ? `Al terminarla, el contrato ${contract} está publicado en el hub (nilo hub:contract:publish --id ${contract} --from FILE)`
-      : "Al terminarla, lo que espera el coordinador está publicado en el hub",
-    `La entrega se marca con nilo hub:part:deliver --share ${request.share_id}${contract ? ` --contract ${contract}` : ""}`,
+    t`La parte queda planificada en units de la initiative ${initiative} (nilo work:add) que la trabajan en este proyecto`,
+    contract ? t`Al terminarla, el contrato ${contract} está publicado en el hub (nilo hub:contract:publish --id ${contract} --from FILE)`
+      : t("Al terminarla, lo que espera el coordinador está publicado en el hub"),
+    t`La entrega se marca con nilo hub:part:deliver --share ${request.share_id}${contract ? ` --contract ${contract}` : ""}`,
   ];
-  const goal = `${revised ? `Replanificar la parte con el encargo revisado (revisión ${request.revision})` : "Planificar y trabajar la parte"} de la initiative compartida `
-    + `${request.share_id}, que coordina ${request.coordinator.project_id}: ${request.objective}`;
+  const goal = t(p`${revised ? t`Replanificar la parte con el encargo revisado (revisión ${request.revision})` : t("Planificar y trabajar la parte")} de la initiative compartida `,
+    p`${request.share_id}, que coordina ${request.coordinator.project_id}: ${request.objective}`);
   const existing = await readInitiativeTree(root, initiative);
-  const placement = existing ? { phaseTitle: `Revisión ${request.revision} del encargo`, phaseKind: "planeacion", phaseDeliverable: "Las units que trabajan la parte revisada",
-    phaseExitCriteria: "La parte revisada está planificada", blockTitle: "Plan de la parte revisada", blockScope: [PART_SCOPE] }
-    : { initiativePurpose: `La parte de este proyecto en la initiative compartida ${request.share_id}: ${request.objective}`,
-      initiativeRelease: `${request.coordinator.project_id} recibe ${contract ? `el contrato ${contract}` : "la entrega"} publicado en el hub`,
-      phaseTitle: "Planeación de la parte", phaseKind: "planeacion", phaseDeliverable: "Las units que trabajan la parte", phaseExitCriteria: "La parte está planificada",
-      blockTitle: "Plan de la parte", blockScope: [PART_SCOPE] };
+  const placement = existing ? { phaseTitle: t`Revisión ${request.revision} del encargo`, phaseKind: "planeacion", phaseDeliverable: t("Las units que trabajan la parte revisada"),
+    phaseExitCriteria: t("La parte revisada está planificada"), blockTitle: t("Plan de la parte revisada"), blockScope: [PART_SCOPE] }
+    : { initiativePurpose: t`La parte de este proyecto en la initiative compartida ${request.share_id}: ${request.objective}`,
+      initiativeRelease: t`${request.coordinator.project_id} recibe ${contract ? t`el contrato ${contract}` : t("la entrega")} publicado en el hub`,
+      phaseTitle: t("Planeación de la parte"), phaseKind: "planeacion", phaseDeliverable: t("Las units que trabajan la parte"), phaseExitCriteria: t("La parte está planificada"),
+      blockTitle: t("Plan de la parte"), blockScope: [PART_SCOPE] };
   return createComposedUnit(root, { goal, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator", writeSet: [PART_SCOPE], acceptance,
     initiativeId: initiative, ...placement }, { createdBy: null });
 }
@@ -165,7 +166,7 @@ export async function takeMailbox({ env = process.env, now = new Date() } = {}) 
     const request = await readHubFile(env, path);
     if (request?.part?.machine !== machine) continue;
     const root = projects.get(request.part.project_id);
-    if (!root) { skipped.push({ share, part: request.part.project_id, why: `${request.part.project_id} no es un proyecto de esta máquina en el hub` }); continue; }
+    if (!root) { skipped.push({ share, part: request.part.project_id, why: t`${request.part.project_id} no es un proyecto de esta máquina en el hub` }); continue; }
     const record = await readPartRecord(root, share);
     if (record && record.revision >= request.revision) continue;
     const initiative = record?.initiative ?? await freeInitiativeName(root, request.coordinator.initiative);
@@ -175,7 +176,7 @@ export async function takeMailbox({ env = process.env, now = new Date() } = {}) 
       expected_contract: request.expected_contract ?? null, revision: request.revision, taken_at: now.toISOString(), delivered: record?.delivered ?? null });
     taken.push({ share, project: root, initiative, unit: unit.id, revision: request.revision });
   }
-  return { status: offline ? "offline" : "synced", ...(offline ? { why: `se leyó lo último que bajó esta máquina: ${offline}` } : {}), taken, ...(skipped.length ? { skipped } : {}) };
+  return { status: offline ? "offline" : "synced", ...(offline ? { why: t`se leyó lo último que bajó esta máquina: ${offline}` } : {}), taken, ...(skipped.length ? { skipped } : {}) };
 }
 
 /**
@@ -188,18 +189,18 @@ export async function takeMailbox({ env = process.env, now = new Date() } = {}) 
 export async function deliverPart({ project = ".", share, contract = null, sessionId, env = process.env, now = new Date() } = {}) {
   const root = await resolveProject(project);
   const record = HUB_SEGMENT.test(share ?? "") ? await readPartRecord(root, share) : null;
-  if (!record) throw shareError("PART-UNKNOWN", `este proyecto no trabaja ninguna parte de ${JSON.stringify(share ?? null)}: sus partes las toma wake del hub`);
+  if (!record) throw shareError("PART-UNKNOWN", t`este proyecto no trabaja ninguna parte de ${JSON.stringify(share ?? null)}: sus partes las toma wake del hub`);
   await requirePlanningAuthority(root, { sessionId, adds: record.initiative, env });
   const expected = contract ?? record.expected_contract;
   if (record.expected_contract && expected !== record.expected_contract) {
-    throw shareError("PART-CONTRACT-MISMATCH", `el encargo espera el contrato ${record.expected_contract}, no ${expected}`);
+    throw shareError("PART-CONTRACT-MISMATCH", t`el encargo espera el contrato ${record.expected_contract}, no ${expected}`);
   }
   let delivered = null;
   if (expected) {
     const { project_id: projectId } = await projectIdentity(root);
     const published = await readHubFile(env, `projects/${projectId}/contracts/${expected}.json`);
-    if (!published) throw shareError("PART-CONTRACT-MISSING", `${expected} no está publicado en el hub: nilo hub:contract:publish --id ${expected} --from FILE, y después entrega`);
-    assertHubContract(published, "el contrato publicado");
+    if (!published) throw shareError("PART-CONTRACT-MISSING", t`${expected} no está publicado en el hub: nilo hub:contract:publish --id ${expected} --from FILE, y después entrega`);
+    assertHubContract(published, t("el contrato publicado"));
     delivered = { project_id: projectId, id: expected, contract_sha256: published.contract_sha256, revision: published.revision };
   }
   await writePartRecord(root, { ...record, delivered: { at: now.toISOString(), ...(delivered ? { contract: delivered } : {}) } });

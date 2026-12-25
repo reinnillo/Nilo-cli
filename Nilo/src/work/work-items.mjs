@@ -6,6 +6,7 @@ import { INITIATIVE_ID, NOTE_ID, UNIT_REF, UPPER_ID, assertObject, describePatte
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
+import { p, t } from "#core/texts";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
 import { assertStoreIntegrity } from "#work/store-journal";
 import { SESSION_RETIRED_ERROR, assertInitiativeTree, isNodeNumber, locateUnitInTree, normalizePlacement, placementWarning, readArchivedTree, readInitiativeTree, requiredPlacementError, reviewUnitPlacement } from "#work/unit-placement";
@@ -67,8 +68,8 @@ function addOversizeSignals(baseReview, item, { created = [] } = {}) {
   const limit = limits[declared] ?? 999;
   if (writeSet.length > limit) {
     signals.push(
-      `write-set de ${writeSet.length} archivos excede lo típico para riesgo ${declared} ` +
-      `(esperado <= ${limit}): revisa si hay múltiples entregables o si la unit podría dividirse`
+      t(p`write-set de ${writeSet.length} archivos excede lo típico para riesgo ${declared} `,
+      p`(esperado <= ${limit}): revisa si hay múltiples entregables o si la unit podría dividirse`)
     );
   }
 
@@ -76,8 +77,8 @@ function addOversizeSignals(baseReview, item, { created = [] } = {}) {
   // Nota: 4 aceptaciones es normal (4 criterios sobre 1 feature). 5+ es sospechoso.
   if (acceptance.length >= 5) {
     signals.push(
-      `${acceptance.length} criterios de aceptación: verifica que todos hablen del MISMO entregable ` +
-      `en lugar de múltiples features independientes`
+      t(p`${acceptance.length} criterios de aceptación: verifica que todos hablen del MISMO entregable `,
+      `en lugar de múltiples features independientes`)
     );
   }
 
@@ -120,9 +121,9 @@ export async function assertHotspotsAddressed(root, item, initiativeId) {
   const unaddressed = hot.filter((finding) => !covered(finding.subject));
   if (!unaddressed.length) return;
   const named = unaddressed.map((finding) => `${finding.subject} (${finding.id}: ${finding.proof})`).join("; ");
-  throw new Error(`WORK-HOTSPOT-UNADDRESSED: la unit suma trabajo a lo que ya acumula: ${named}. Antes, una de dos: `
-    + `que dependa (depends_on) de una unit intent refactor de ${initiativeId ?? "su initiative"} cuyo write_paths cubra ese archivo, `
-    + "o structure_decision con el motivo por el que no se reorganiza ahora (work:add --from con \"structure_decision\": \"...\")");
+  throw new Error(t(p`WORK-HOTSPOT-UNADDRESSED: la unit suma trabajo a lo que ya acumula: ${named}. Antes, una de dos: `,
+    p`que dependa (depends_on) de una unit intent refactor de ${initiativeId ?? t("su initiative")} cuyo write_paths cubra ese archivo, `,
+    "o structure_decision con el motivo por el que no se reorganiza ahora (work:add --from con \"structure_decision\": \"...\")"));
 }
 
 /**
@@ -144,16 +145,16 @@ export async function assertArchitectureAdmits(root, item, initiativeId) {
   const writes = item.code_unit?.scope?.write_paths ?? item.write_set ?? [];
   const guarded = writes.flatMap((write) => protectedHits(contracts, write, { initiativeId }).map((hit) => ({ write, ...hit })));
   if (guarded.length) {
-    throw new Error(`WORK-ARCHITECTURE-PROTECTED: ${guarded.map((hit) => `${hit.write} cae en ${hit.pattern}, que protege el contrato de arquitectura de la app ${hit.contract.app}`).join("; ")}. `
-      + "Sólo lo cambia la unit de su adopción o de su migración; si la tarea lo necesita, el cambio de arquitectura lo decide el propietario (nilo architecture:propose --change)");
+    throw new Error(t(p`WORK-ARCHITECTURE-PROTECTED: ${guarded.map((hit) => t`${hit.write} cae en ${hit.pattern}, que protege el contrato de arquitectura de la app ${hit.contract.app}`).join("; ")}. `,
+      "Sólo lo cambia la unit de su adopción o de su migración; si la tarea lo necesita, el cambio de arquitectura lo decide el propietario (nilo architecture:propose --change)"));
   }
   // Cada archivo nuevo cae en un lugar del contrato (A5): por rutas, sin depender del lenguaje. Lo que ya existe sólo lo juzga su check.
   const outside = misplacedPaths([...contracts, ...provisional], writes.filter((write) => isNewPath(root, write)), { initiativeId });
   const misplaced = outside.filter(({ contract }) => !contract.provisional);
   if (misplaced.length) {
-    throw new Error(`WORK-ARCHITECTURE-PLACEMENT: ${misplaced.map(({ path: write, contract }) => `${write} no cae en ningún lugar del contrato de la app ${contract.app} `
-      + `(${contract.architecture}); sus lugares: ${describePlacement(contract)}`).join(". ")}. Dos remedios: recoloca el archivo en el lugar de su tipo de código, `
-      + "o pide al propietario un cambio de arquitectura (nilo architecture:propose --change --app APP); el contrato no lo cambia nadie más");
+    throw new Error(t(p`WORK-ARCHITECTURE-PLACEMENT: ${misplaced.map(({ path: write, contract }) => t(p`${write} no cae en ningún lugar del contrato de la app ${contract.app} `,
+      p`(${contract.architecture}); sus lugares: ${describePlacement(contract)}`)).join(". ")}. Dos remedios: recoloca el archivo en el lugar de su tipo de código, `,
+      "o pide al propietario un cambio de arquitectura (nilo architecture:propose --change --app APP); el contrato no lo cambia nadie más"));
   }
   return outside.filter(({ contract }) => contract.provisional).map(placementAdvisory);
 }
@@ -173,9 +174,9 @@ function isNewPath(root, write) {
 /** La decisión de no reorganizar ahora (F2, 22.8.0), con su fecha; null o ausente la quita. Sólo la lleva una unit de código. */
 export function normalizeStructureDecision(text, kind = "code") {
   if (text === undefined || text === null) return undefined;
-  if (kind !== "code") throw new Error("WORK-STRUCTURE-DECISION-INVALID: structure_decision sólo se declara en una unit kind=code");
+  if (kind !== "code") throw new Error(t("WORK-STRUCTURE-DECISION-INVALID: structure_decision sólo se declara en una unit kind=code"));
   if (typeof text !== "string" || text.trim().length < 12) {
-    throw new Error("WORK-STRUCTURE-DECISION-INVALID: structure_decision dice en al menos 12 caracteres por qué no se reorganiza ahora el archivo que acumula");
+    throw new Error(t("WORK-STRUCTURE-DECISION-INVALID: structure_decision dice en al menos 12 caracteres por qué no se reorganiza ahora el archivo que acumula"));
   }
   return { decision: text.trim(), decided_at: now() };
 }
@@ -226,34 +227,34 @@ function assertCodeUnitAlignment(item, codeUnit) {
   // planificación, pero el contrato que ejecuta el flujo nunca puede leer o
   // escribir fuera de ese envolvente persistido.
   if (!scopeFitsWorkSet(item.read_set, codeUnit.scope.read_paths)) {
-    throw new Error("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.read_paths sale de work-item.read_set");
+    throw new Error(t("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.read_paths sale de work-item.read_set"));
   }
   if (!scopeFitsWorkSet(item.write_set, codeUnit.scope.write_paths)) {
-    throw new Error("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.write_paths sale de work-item.write_set");
+    throw new Error(t("CODE-UNIT-SCOPE-MISMATCH: code_unit.scope.write_paths sale de work-item.write_set"));
   }
   if (!(item.tests ?? []).includes(codeUnit.acceptance.test_command)) {
-    throw new Error("CODE-UNIT-TEST-MISMATCH: work-item.tests debe incluir code_unit.acceptance.test_command");
+    throw new Error(t("CODE-UNIT-TEST-MISMATCH: work-item.tests debe incluir code_unit.acceptance.test_command"));
   }
   if (!isCodeRole(item.assigned_role)) {
-    throw new Error(`CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a ${CODE_ROLES.join(" o ")}`);
+    throw new Error(t`CODE-UNIT-ROLE-MISMATCH: kind=code debe asignarse a ${CODE_ROLES.join(t(" o "))}`);
   }
 }
 
 function normalizeKindAndCodeUnit(item, { legacy = false } = {}) {
   if (item.kind === undefined && legacy) return { kind: undefined, code_unit: item.code_unit };
   const kind = item.kind ?? "general";
-  if (!UNIT_KINDS.has(kind)) throw new Error(`work-item.kind desconocido: ${kind}`);
+  if (!UNIT_KINDS.has(kind)) throw new Error(t`work-item.kind desconocido: ${kind}`);
   if (kind === "general" && hasProductWriteSet(item.write_set)) {
-    throw new Error("CODE-UNIT-KIND-MISMATCH: una unit con write_set de producto debe declarar kind=code");
+    throw new Error(t("CODE-UNIT-KIND-MISMATCH: una unit con write_set de producto debe declarar kind=code"));
   }
   if (kind === "code") {
-    if (item.code_unit === undefined || item.code_unit === null) throw new Error("CODE-UNIT-REQUIRED: kind=code exige code_unit");
+    if (item.code_unit === undefined || item.code_unit === null) throw new Error(t("CODE-UNIT-REQUIRED: kind=code exige code_unit"));
     const codeUnit = validateCodeUnit(item.code_unit);
-    if (codeUnit.id !== item.id) throw new Error(`CODE-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${item.id})`);
+    if (codeUnit.id !== item.id) throw new Error(t`CODE-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${item.id})`);
     assertCodeUnitAlignment(item, codeUnit);
     return { kind, code_unit: codeUnit };
   }
-  if (item.code_unit !== undefined && item.code_unit !== null) throw new Error("CODE-UNIT-KIND-MISMATCH: code_unit solo se admite con kind=code");
+  if (item.code_unit !== undefined && item.code_unit !== null) throw new Error(t("CODE-UNIT-KIND-MISMATCH: code_unit solo se admite con kind=code"));
   return { kind, code_unit: null };
 }
 
@@ -282,8 +283,8 @@ export async function unitWriteOutsideProblem(root, item) {
 
 /** Por qué una unit abierta que escribe fuera no se abre, y lo que hace quien planifica (G1, 11.0.0). */
 export function outsideWriteRetention(id, problem) {
-  return `UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que la sesión del orchestrator la replanifique. ${problem}. `
-    + `Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve dentro, o nilo work:remove --id ${id} si ya no hace falta`;
+  return t(p`UNIT-WRITES-OUTSIDE-PROJECT: ${id} no se abre hasta que la sesión del orchestrator la replanifique. ${problem}. `,
+    p`Con nilo work:update --id ${id} --from FILE su write_set (y su code_unit) vuelve dentro, o nilo work:remove --id ${id} si ya no hace falta`);
 }
 
 /**
@@ -302,17 +303,17 @@ export async function validatePathScope(root, item, { writing = false } = {}) {
   if (ui) throw Object.assign(new Error(ui.message), { code: ui.code });
   for (const value of item.read_set ?? []) {
     const child = relative(root, resolve(root, value));
-    if (child.startsWith("..") || isAbsolute(child)) throw new Error(`work-item.read_set sale de la instalación: ${value}`);
+    if (child.startsWith("..") || isAbsolute(child)) throw new Error(t`work-item.read_set sale de la instalación: ${value}`);
   }
   return item;
 }
 
 function normalizeRelations(relations = []) {
-  if (!Array.isArray(relations)) throw usageError("work-item.relations debe ser una lista");
+  if (!Array.isArray(relations)) throw usageError(t("work-item.relations debe ser una lista"));
   return relations.map((relation, index) => {
     const value = assertObject(relation, `work-item.relations[${index}]`);
-    if (value.type !== "RELATED-FOLLOW-UP") throw new Error(`Relacion desconocida: ${value.type}`);
-    if (!RELATION_DIRECTIONS.has(value.direction)) throw new Error(`Direccion de relacion desconocida: ${value.direction}`);
+    if (value.type !== "RELATED-FOLLOW-UP") throw new Error(t`Relacion desconocida: ${value.type}`);
+    if (!RELATION_DIRECTIONS.has(value.direction)) throw new Error(t`Direccion de relacion desconocida: ${value.direction}`);
     assertString(value.work_item_id, `work-item.relations[${index}].work_item_id`, { pattern: UNIT_REF });
     assertString(value.finding_id, `work-item.relations[${index}].finding_id`, { pattern: ID });
     return value;
@@ -322,14 +323,14 @@ function normalizeRelations(relations = []) {
 function normalizeSecurityProfile(profile, tests) {
   if (profile === null || profile === undefined) return null;
   const value = assertObject(profile, "work-item.security");
-  if (value.level !== "L5") throw new Error("work-item.security.level debe ser L5");
-  if (!new Set(["passive", "active"]).has(value.mode)) throw new Error("work-item.security.mode debe ser passive o active");
-  if (!new Set(["discovery", "mitigation-retest"]).has(value.phase)) throw new Error("work-item.security.phase desconocida");
+  if (value.level !== "L5") throw new Error(t("work-item.security.level debe ser L5"));
+  if (!new Set(["passive", "active"]).has(value.mode)) throw new Error(t("work-item.security.mode debe ser passive o active"));
+  if (!new Set(["discovery", "mitigation-retest"]).has(value.phase)) throw new Error(t("work-item.security.phase desconocida"));
   const surfaces = [...new Set(assertStringArray(value.surfaces ?? [], "work-item.security.surfaces"))].sort();
-  if (!surfaces.length) throw new Error("L5 requiere al menos una superficie de seguridad");
+  if (!surfaces.length) throw new Error(t("L5 requiere al menos una superficie de seguridad"));
   assertString(value.rollback, "work-item.security.rollback", { min: 12 });
   assertString(value.safe_test, "work-item.security.safe_test", { min: 3 });
-  if (!tests.includes(value.safe_test)) throw new Error("work-item.security.safe_test debe existir en work-item.tests");
+  if (!tests.includes(value.safe_test)) throw new Error(t("work-item.security.safe_test debe existir en work-item.tests"));
   return value;
 }
 
@@ -338,47 +339,47 @@ export function validateWorkItem(value) {
   if (item.schema_version !== UNIT_SCHEMA_VERSION) {
     // Una unit anterior la convierte upgrade, viva o archivada: no se lee de dos formas.
     throw new Error(/^1\.[0-6]\.0$/.test(item.schema_version)
-      ? `WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior al vigente; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
-      : `work-item.schema_version desconocido: ${item.schema_version}`);
+      ? t`WORK-ITEM-SCHEMA-OUTDATED: ${item.id ?? "work-item"} está en el schema ${item.schema_version}, anterior al vigente; nilo upgrade --apply la lleva a ${UNIT_SCHEMA_VERSION}`
+      : t`work-item.schema_version desconocido: ${item.schema_version}`);
   }
   assertString(item.id, "work-item.id", { pattern: UNIT_REF });
   assertString(item.goal, "work-item.goal", { min: 12 });
-  if (!STATUSES.has(item.status)) throw new Error(`work-item.status desconocido: ${item.status}`);
-  if (!RISKS.has(item.risk)) throw new Error(`work-item.risk desconocido: ${item.risk}`);
+  if (!STATUSES.has(item.status)) throw new Error(t`work-item.status desconocido: ${item.status}`);
+  if (!RISKS.has(item.risk)) throw new Error(t`work-item.risk desconocido: ${item.risk}`);
   normalizePaths(item.read_set, "work-item.read_set");
   normalizePaths(item.write_set, "work-item.write_set");
   const codeContract = normalizeKindAndCodeUnit(item, { legacy: item.kind === undefined });
   if (item.plan_signals !== undefined && (!Array.isArray(item.plan_signals) || !item.plan_signals.length
     || item.plan_signals.some((signal) => !PLAN_LINT_SIGNALS.includes(signal)) || new Set(item.plan_signals).size !== item.plan_signals.length)) {
-    throw new Error(`work-item.plan_signals son las señales con que se registró, sin repetir: ${PLAN_LINT_SIGNALS.join(", ")}`);
+    throw new Error(t`work-item.plan_signals son las señales con que se registró, sin repetir: ${PLAN_LINT_SIGNALS.join(", ")}`);
   }
   if (item.visual !== undefined && (item.kind !== "code" || typeof item.visual !== "boolean")) {
-    throw new Error("work-item.visual debe ser boolean y sólo se admite con kind=code");
+    throw new Error(t("work-item.visual debe ser boolean y sólo se admite con kind=code"));
   }
   // Un perfil sólo existe para una unit de código y sólo vale si es lo que el
   // code_unit y la declaración del planner derivan: la ruta no se escribe a mano.
   if (item.execution_profile !== undefined && item.execution_profile !== null) {
-    if (!admitsField("execution_profile", item.kind)) throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code");
+    if (!admitsField("execution_profile", item.kind)) throw new Error(t("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code"));
     assertExecutionProfile(item.execution_profile, codeContract.code_unit);
   }
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");
   normalizeRelations(item.relations ?? []);
-  if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(`work-item.assigned_role desconocido: ${item.assigned_role}`);
+  if (item.assigned_role !== undefined && item.assigned_role !== null && !ASSIGNABLE_ROLES.has(item.assigned_role)) throw retiredRoleError(item.assigned_role) ?? new Error(t`work-item.assigned_role desconocido: ${item.assigned_role}`);
   const dependencies = item.depends_on ?? [];
-  if (!Array.isArray(dependencies)) throw usageError("work-item.depends_on debe ser una lista");
+  if (!Array.isArray(dependencies)) throw usageError(t("work-item.depends_on debe ser una lista"));
   for (const dependency of dependencies) {
     // Las peticiones entre servicios salen en 16.0.0 (U4): la que quedó la quita upgrade.
     if (typeof dependency === "string" && dependency.startsWith("request:")) {
-      throw new Error(`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones ya no existen `
-        + "y nilo upgrade --apply quita esa dependencia y la lista para replanificarla");
+      throw new Error(t(p`REQUEST-DEPENDENCY-RETIRED: ${item.id ?? "work-item"} espera ${dependency}, una petición a otro servicio; las peticiones ya no existen `,
+        "y nilo upgrade --apply quita esa dependencia y la lista para replanificarla"));
     }
     // Una parte de una initiative compartida (S3, 22.0.0): part:<compartida>/<proyecto>.
     if (!isPartRef(dependency)) assertString(dependency, "work-item.depends_on", { pattern: UNIT_REF });
   }
   const security = normalizeSecurityProfile(item.security ?? null, item.tests ?? []);
-  if (item.risk === "l5" && !security) throw new Error("work-item L5 requiere perfil security");
-  if (item.risk !== "l5" && security) throw new Error("perfil security sólo se admite para riesgo l5");
+  if (item.risk === "l5" && !security) throw new Error(t("work-item L5 requiere perfil security"));
+  if (item.risk !== "l5" && security) throw new Error(t("perfil security sólo se admite para riesgo l5"));
 
   // Lo que la unit necesita de otro proveedor (W1, 21.3.0): opcional; sin él, nada.
   if (item.needs_external !== undefined && item.needs_external !== null) {
@@ -387,18 +388,18 @@ export function validateWorkItem(value) {
   }
   // Las notas que resuelve (NT2, 1.4.0): que existan y sigan abiertas lo comprueba quien escribe (`assertNotesLinkable`).
   if (item.notes !== undefined) {
-    if (!Array.isArray(item.notes)) throw usageError("work-item.notes debe ser una lista de números de nota (N-NNN)");
+    if (!Array.isArray(item.notes)) throw usageError(t("work-item.notes debe ser una lista de números de nota (N-NNN)"));
     for (const note of item.notes) assertString(note, "work-item.notes", { pattern: NOTE_ID });
-    if (new Set(item.notes).size !== item.notes.length) throw new Error("work-item.notes repite una nota");
+    if (new Set(item.notes).size !== item.notes.length) throw new Error(t("work-item.notes repite una nota"));
   }
   if (item.structure_decision !== undefined) {
     const decision = assertObject(item.structure_decision, "work-item.structure_decision");
     if (typeof decision.decision !== "string" || decision.decision.trim().length < 12) {
-      throw new Error("work-item.structure_decision.decision dice en al menos 12 caracteres por qué no se reorganiza ahora");
+      throw new Error(t("work-item.structure_decision.decision dice en al menos 12 caracteres por qué no se reorganiza ahora"));
     }
     assertString(decision.decided_at, "work-item.structure_decision.decided_at");
     const extra = Object.keys(decision).filter((key) => !["decision", "decided_at"].includes(key));
-    if (extra.length) throw new Error(`work-item.structure_decision no admite ${extra.join(", ")}`);
+    if (extra.length) throw new Error(t`work-item.structure_decision no admite ${extra.join(", ")}`);
   }
   // `human_gate`, `awaiting_owner` y `owner_decisions` son de 7.x: upgrade los
   // convierte en las units abiertas (M1) y nadie los lee, así que no se validan.
@@ -406,21 +407,21 @@ export function validateWorkItem(value) {
   if (item.decisions !== undefined && !(Array.isArray(item.decisions) && item.decisions.every((entry) => entry && typeof entry === "object"
     && typeof entry.role === "string" && typeof entry.agent_id === "string" && typeof entry.decision === "string"
     && Number.isFinite(Date.parse(entry.decided_at))))) {
-    throw usageError("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }");
+    throw usageError(t("work-item.decisions debe ser una lista de { role, agent_id, decision, decided_at }"));
   }
   // Quién creó la unit (10.0.0): null en las anteriores, que no lo guardaban. El
   // planner la crea con su delegación; el orchestrator, con su sesión (F1, 15.0.0).
-  if (item.created_by === undefined) throw new Error("work-item.created_by es obligatorio: quién la creó, o null si no se sabe");
+  if (item.created_by === undefined) throw new Error(t("work-item.created_by es obligatorio: quién la creó, o null si no se sabe"));
   if (item.created_by !== null) {
     const creator = assertObject(item.created_by, "work-item.created_by");
     const keys = ["agent_id", Object.hasOwn(creator, "session_id") ? "session_id" : "delegation_id", "planning_context"];
     for (const key of keys) assertString(creator[key], `work-item.created_by.${key}`);
     const extra = Object.keys(creator).filter((key) => !keys.includes(key));
-    if (extra.length) throw new Error(`work-item.created_by no admite ${extra.join(", ")}`);
+    if (extra.length) throw new Error(t`work-item.created_by no admite ${extra.join(", ")}`);
   }
   // La constancia de work:remove (10.0.0): la lleva la unit retirada, y sólo ella.
   if ((item.status === "REMOVED") !== (item.removal !== undefined)) {
-    throw new Error(item.removal === undefined ? "work-item REMOVED requiere removal" : "work-item.removal sólo se admite en una unit REMOVED");
+    throw new Error(item.removal === undefined ? t("work-item REMOVED requiere removal") : t("work-item.removal sólo se admite en una unit REMOVED"));
   }
   if (item.removal !== undefined) {
     const removal = assertObject(item.removal, "work-item.removal");
@@ -428,7 +429,7 @@ export function validateWorkItem(value) {
     const by = Object.hasOwn(removal, "session_id") ? "session_id" : "delegation_id";
     for (const key of ["reason", "agent_id", by, "removed_at", "status_when_removed"]) assertString(removal[key], `work-item.removal.${key}`);
     const extra = Object.keys(removal).filter((key) => !REMOVAL_KEYS.includes(key));
-    if (extra.length) throw new Error(`work-item.removal no admite ${extra.join(", ")}`);
+    if (extra.length) throw new Error(t`work-item.removal no admite ${extra.join(", ")}`);
     if (removal.moved_to !== undefined) assertString(removal.moved_to, "work-item.removal.moved_to", { pattern: UNIT_REF });
   }
   // La unit que work:split recreó en otra initiative (PL2, 1.4.1): de cuál viene, por qué y cuándo.
@@ -437,22 +438,22 @@ export function validateWorkItem(value) {
     assertString(moved.work_item_id, "work-item.moved_from.work_item_id", { pattern: UNIT_REF });
     for (const key of ["initiative_id", "reason", "moved_at"]) assertString(moved[key], `work-item.moved_from.${key}`);
     const extra = Object.keys(moved).filter((key) => !MOVED_FROM_KEYS.includes(key));
-    if (extra.length) throw new Error(`work-item.moved_from no admite ${extra.join(", ")}`);
+    if (extra.length) throw new Error(t`work-item.moved_from no admite ${extra.join(", ")}`);
   }
   if (item.deliverable !== undefined && item.deliverable !== null && !DELIVERABLES.has(item.deliverable)) {
-    throw new Error(`work-item.deliverable desconocido: ${item.deliverable}`);
+    throw new Error(t`work-item.deliverable desconocido: ${item.deliverable}`);
   }
   // Una unit kind=code recorre el ciclo developer→auditor y se certifica
   // ejecutando su acceptance.test_command. Un informe no se certifica
   // ejecutando nada, así que declararlo aquí es decir que el ciclo va a probar
   // algo que no puede probar. Se rechaza al crearla, no al entregarla.
   if (item.deliverable === "report" && item.kind === "code") {
-    throw new Error("CODE-UNIT-DELIVERABLE-MISMATCH: una unit kind=code entrega código ejecutable; "
-      + "para un informe usa kind=general con el rol que lo escribe, o parte la unit en las dos entregas");
+    throw new Error(t("CODE-UNIT-DELIVERABLE-MISMATCH: una unit kind=code entrega código ejecutable; ",
+      "para un informe usa kind=general con el rol que lo escribe, o parte la unit en las dos entregas"));
   }
   // La constancia de work:update (10.0.0): una entrada por cambio, y sólo crece.
   // Sustituye a `risk_corrections` y `contract_amendments`, que upgrade trae aquí.
-  if (!Array.isArray(item.changes)) throw usageError("work-item.changes debe ser una lista");
+  if (!Array.isArray(item.changes)) throw usageError(t("work-item.changes debe ser una lista"));
   return { ...item, ...codeContract };
 }
 
@@ -461,7 +462,7 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun = false,
   agentId, claimId, delegationId, planningContext, sessionId }) {
   const root = await resolveProject(project);
-  if (!(await exists(harnessPaths(root).config))) throw new Error("Nilo no esta instalado");
+  if (!(await exists(harnessPaths(root).config))) throw new Error(t("Nilo no esta instalado"));
   // La autoridad va primero, siempre. Quien no puede planificar no tiene por
   // que enterarse de si su ubicacion era valida: el rechazo por autoridad es
   // cerrado y no se puede sondear con peticiones bien formadas.
@@ -488,9 +489,9 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   const paths = harnessPaths(root);
   // 7.0.0: la referencia de la unit la asigna Nilo (`<initiative>/U-000`). Un id
   // elegido por el planner repetiría números y no diría el nivel.
-  if (id !== undefined && id !== null) throw new Error(`WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit (${initiativeId ?? "INITIATIVE"}/U-000); quita --id`);
+  if (id !== undefined && id !== null) throw new Error(t`WORK-ADD-ID-ASSIGNED: Nilo asigna la referencia de la unit (${initiativeId ?? "INITIATIVE"}/U-000); quita --id`);
   if (codeUnit && typeof codeUnit === "object" && codeUnit.id !== undefined) {
-    throw new Error("WORK-ADD-ID-ASSIGNED: code_unit.id es la referencia de la unit y la asigna Nilo; quítalo del code_unit");
+    throw new Error(t("WORK-ADD-ID-ASSIGNED: code_unit.id es la referencia de la unit y la asigna Nilo; quítalo del code_unit"));
   }
   const placement = normalizePlacement({ initiativePurpose, initiativeRelease, initiativeSignals, phase, phaseTitle, phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope });
   // 5.0.0: la ubicacion dejo de ser una advertencia. 4.2.0 la admitia omitida
@@ -499,17 +500,17 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   // reales nace fuera del plan, y el unico gate que lo cazaba -`close`- llegaba
   // al final, cuando el trabajo ya estaba hecho.
   if (!placement) throw new Error(requiredPlacementError(initiativeId));
-  if (!initiativeId) throw new Error("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase y un bloque viven dentro de una initiative; declara --initiative");
+  if (!initiativeId) throw new Error(t("UNIT-PLACEMENT-INITIATIVE-REQUIRED: una fase y un bloque viven dentro de una initiative; declara --initiative"));
   // El kind decide qué fase admite la unit: sin él no cabe en ninguna. Una unit
   // sin kind sólo existe en un proyecto anterior a los contratos de código.
-  if (kind === undefined || kind === null) throw usageError("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code");
+  if (kind === undefined || kind === null) throw usageError(t("WORK-ITEM-KIND-REQUIRED: work:add exige --kind general|code"));
   // Una initiative nueva se nombra con un slug y no puede chocar con otra: se
   // comprueba antes de validar nada más, también en --dry-run.
   await assertInitiativeAvailable(root, initiativeId);
   if (stream !== undefined) {
     const prior = (await readInitiativeTree(root, initiativeId))?.tree ?? await readArchivedTree(root, initiativeId);
     const streamId = typeof stream === "string" ? stream : stream?.id;
-    if (prior && prior.stream !== streamId) throw new Error("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign");
+    if (prior && prior.stream !== streamId) throw new Error(t("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign"));
     if (prior) stream = undefined;
     else placement.stream = (await prepareStream(root, stream, { summary: stream?.summary, sessionId: createdBy?.session_id })).stream.id;
   }
@@ -521,7 +522,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   const preview = await previewInitiativeUnit(root, initiativeId, shape, placement);
   const { item, definition, build } = await reviewNewWorkItem(root, input, preview.node.work_item_id);
   if (requireStream && stream === undefined && !(await readInitiativeTree(root, initiativeId)) && !(await readArchivedTree(root, initiativeId))) {
-    throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+    throw new Error(t("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título"));
   }
   // Una initiative no espera a otra (N2, 19.0.0): la unit no depende de una sin terminar de otra initiative.
   await assertNoCrossInitiativeWait(root, [{ id: item.id, initiative: initiativeId, item }]);
@@ -551,7 +552,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     const assigned = locked.node.work_item_id;
     const final = stamped(assigned === item.id ? item : build(assigned));
     const locations = await unitLocations(root);
-    if (locations.has(final.id)) throw new Error(`El work-item ya existe: ${final.id}`);
+    if (locations.has(final.id)) throw new Error(t`El work-item ya existe: ${final.id}`);
     const directory = await ensureInitiative(root, initiativeId);
     const taken = new Set([...locations.values()].map((entry) => entry.file.replace(/\.json$/, "")));
     const path = join(directory, unitFileName(final.id, taken));
@@ -562,7 +563,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
     // para `work:review`.
     try {
       const registered = await registerInitiativeUnit(root, initiativeId, final, placement, record);
-      if (registered.node?.work_item_id !== final.id) throw new Error(`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
+      if (registered.node?.work_item_id !== final.id) throw new Error(t`UNIT-PLACEMENT-FAILED: el árbol asignó ${registered.node?.work_item_id} y la unit es ${final.id}`);
     } catch (error) {
       await removeUnitFile(root, path, record);
       throw error;
@@ -613,9 +614,9 @@ export function testsWithoutChange(item, initiativeId, locations) {
   const changing = locations.filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id && isOpenStatus(entry.item.status))
     .flatMap((entry) => (entry.item.write_set ?? []).filter((path) => !isTestPath(path)));
   if (subjects.some((subject) => changing.some((write) => patternsIntersect(subject, write)))) return null;
-  return `sólo escribe pruebas, y ninguna otra unit abierta de ${initiativeId} escribe lo que prueban (${subjects.join(", ")}): `
-    + "una línea base de código que no va a cambiar no protege ningún cambio. Prueba sólo lo que un write_set del plan toca, "
-    + "o justifica en el execution_profile por qué hace falta";
+  return t(p`sólo escribe pruebas, y ninguna otra unit abierta de ${initiativeId} escribe lo que prueban (${subjects.join(", ")}): `,
+    "una línea base de código que no va a cambiar no protege ningún cambio. Prueba sólo lo que un write_set del plan toca, ",
+    "o justifica en el execution_profile por qué hace falta");
 }
 
 export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSet = [], writeSet = [], acceptance = [], tests = [],
@@ -627,7 +628,7 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   // code_unit y sólo lo semántico lo declara el planner. Una unit que no es de
   // código no tiene perfil que declarar.
   if (kind !== "code" && executionProfile !== undefined) {
-    throw new Error("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code");
+    throw new Error(t("EXECUTION-PROFILE-KIND-MISMATCH: el perfil de ejecución sólo se declara con kind=code"));
   }
   // El peso que el árbol tiene ahora (T1, 22.8.0): lo nuevo del write-set no agranda la unit y lo pesado es una señal del perfil.
   const planned = await plannedWeight(root, kind === "code" && Array.isArray(codeUnit?.scope?.write_paths) ? codeUnit.scope.write_paths
@@ -693,9 +694,9 @@ export async function reviewNewWorkItem(root, { goal, risk: declaredRisk, readSe
   const definition = reviewDefinition(item, { created: planned.created });
   if (!definition.ok) throw new Error(`UNIT-DEFINITION-INCOMPLETE: ${definition.blocking.join("; ")}`);
   for (const dependency of item.depends_on) {
-    if (dependency === item.id) throw new Error("Una unit no puede depender de sí misma");
+    if (dependency === item.id) throw new Error(t("Una unit no puede depender de sí misma"));
     if (isPartRef(dependency)) {
-      if ((await partVerdict(dependency)).status === null) throw new Error(`depends_on: ${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea)`);
+      if ((await partVerdict(dependency)).status === null) throw new Error(t`depends_on: ${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea)`);
     } else await getWorkItem(root, dependency);
   }
   return { item, definition, build };
@@ -719,15 +720,15 @@ const RETIRED_PLACEMENT_KEYS = Object.freeze(["session", "session_title", "sessi
 const PLACEMENT_KEYS = ["initiative", "initiative_signals", "stream", "phase", "phase_title", "block", "block_title", ...FLAT_DECLARATIONS.map(([key]) => key), ...RETIRED_PLACEMENT_KEYS];
 const SPEC_KEYS = new Set(["id", "goal", "kind", "visual", "risk", "deliverable", "placement", ...PLACEMENT_KEYS, "execution_profile", "code_unit", "depends_on",
   "read_set", "write_set", "acceptance", "tests", "assigned_role", "security", "needs_external", "structure_decision", "notes"]);
-const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: '"El helper de rutas normalizado y probado"',
-  exit_criteria: '"La suite del helper pasa en verde"', goal: '"Normalizar las rutas del helper"', scope: '["src/paths.mjs"]' });
+const DECLARATION_EXAMPLES = Object.freeze({ kind: '"desarrollo"', deliverable: t('"El helper de rutas normalizado y probado"'),
+  exit_criteria: t('"La suite del helper pasa en verde"'), goal: t('"Normalizar las rutas del helper"'), scope: '["src/paths.mjs"]' });
 const EXAMPLES = Object.freeze({
-  id: null, goal: '"Normalizar las rutas del proyecto en el helper compartido"', kind: '"code" o "general"',
-  risk: '"low", "medium" o "high"', deliverable: '"code" o "report"', initiative: '"normalizacion-rutas"',
-  phase: '"P-000" (una fase que ya existe) o {"title":"Implementación","kind":"desarrollo","deliverable":"...","exit_criteria":"..."} (una nueva)',
-  block: '"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo)', title: '"Normalización de rutas"',
-  execution_profile: '{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}',
-  depends_on: '["normalizacion-rutas/U-000"]', notes: '["N-001"]', code_unit: '{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"',
+  id: null, goal: t('"Normalizar las rutas del proyecto en el helper compartido"'), kind: t('"code" o "general"'),
+  risk: t('"low", "medium" o "high"'), deliverable: t('"code" o "report"'), initiative: '"normalizacion-rutas"',
+  phase: t('"P-000" (una fase que ya existe) o {"title":"Implementación","kind":"desarrollo","deliverable":"...","exit_criteria":"..."} (una nueva)'),
+  block: t('"B-000" (un bloque que ya existe) o {"title":"Normalizar","scope":["src/paths.mjs"]} (uno nuevo)'), title: t('"Normalización de rutas"'),
+  execution_profile: t('{"deterministic":true,"ambiguity":"low","architecture_dependency":false,"justification":"Cambio acotado con aceptación por comando"}'),
+  depends_on: '["normalizacion-rutas/U-000"]', notes: '["N-001"]', code_unit: t('{"title":"...","scope":{...},"acceptance":{"checks":[...],"test_command":"npm test"}, ...} o "ruta/a/code-unit.json"'),
 });
 
 /** Una referencia válida de la initiative para revisar la unit antes de que Nilo le asigne la suya. */
@@ -742,7 +743,7 @@ const sameSet = (left, right) => JSON.stringify([...new Set(left)].sort()) === J
  */
 export function placementWhere(placement, fail, flat = {}) {
   const where = { ...(placement && typeof placement === "object" && !Array.isArray(placement) ? placement : {}) };
-  for (const key of Object.keys(where)) if (!PLACEMENT_KEYS.includes(key)) fail(`placement.${key}`, "no es un campo de la ubicación", null);
+  for (const key of Object.keys(where)) if (!PLACEMENT_KEYS.includes(key)) fail(`placement.${key}`, t("no es un campo de la ubicación"), null);
   for (const key of PLACEMENT_KEYS) if (flat[key] !== undefined) where[key] ??= flat[key];
   return where;
 }
@@ -754,7 +755,7 @@ export function placementWhere(placement, fail, flat = {}) {
  */
 export function reviewPlacementNodes(where, fail) {
   const newNodes = {};
-  if (typeof where.initiative !== "string" || !INITIATIVE_ID.test(where.initiative)) fail("placement.initiative", `falta o tiene formato inválido: ${JSON.stringify(where.initiative)} (${describePattern(INITIATIVE_ID)})`);
+  if (typeof where.initiative !== "string" || !INITIATIVE_ID.test(where.initiative)) fail("placement.initiative", t`falta o tiene formato inválido: ${JSON.stringify(where.initiative)} (${describePattern(INITIATIVE_ID)})`);
   // Cada nivel referencia un nodo que existe por su número o declara uno nuevo;
   // el id de un nodo nuevo lo asigna Nilo.
   // Un nodo nuevo declara lo que lo define (tipo, entregable, objetivo,
@@ -767,23 +768,23 @@ export function reviewPlacementNodes(where, fail) {
     const flat = Object.fromEntries(FLAT_DECLARATIONS.filter(([key, level]) => level === node && where[key] !== undefined).map(([key, , field]) => [field, where[key]]));
     let declared = null;
     if (typeof value === "string") {
-      if (!isNodeNumber(value, node)) fail(`placement.${node}`, `${JSON.stringify(value)} no es un número de ${node} asignado por Nilo; referencia uno existente o declara uno nuevo con su título`);
-      else if (title !== undefined && title !== null) fail(`placement.${node}_title`, `${value} ya existe; un título sólo declara una ${node} nueva`, null);
-      for (const field of Object.keys(flat)) fail(`placement.${node}_${field}`, `${value} ya existe y lo tiene declarado; ${node}_${field} sólo declara una ${node} nueva`, null);
+      if (!isNodeNumber(value, node)) fail(`placement.${node}`, t`${JSON.stringify(value)} no es un número de ${node} asignado por Nilo; referencia uno existente o declara uno nuevo con su título`);
+      else if (title !== undefined && title !== null) fail(`placement.${node}_title`, t`${value} ya existe; un título sólo declara una ${node} nueva`, null);
+      for (const field of Object.keys(flat)) fail(`placement.${node}_${field}`, t`${value} ya existe y lo tiene declarado; ${node}_${field} sólo declara una ${node} nueva`, null);
     } else if (value && typeof value === "object" && !Array.isArray(value)) {
-      if (value.id !== undefined) fail(`placement.${node}.id`, "una nueva no trae id: Nilo le asigna el número", null);
+      if (value.id !== undefined) fail(`placement.${node}.id`, t("una nueva no trae id: Nilo le asigna el número"), null);
       for (const field of Object.keys(value).filter((key) => !["id", "title", ...Object.keys(NODE_DECLARATIONS[node])].includes(key))) {
-        fail(`placement.${node}.${field}`, `no es un campo de una ${node} nueva (declara title, ${Object.keys(NODE_DECLARATIONS[node]).join(", ")})`, null);
+        fail(`placement.${node}.${field}`, t`no es un campo de una ${node} nueva (declara title, ${Object.keys(NODE_DECLARATIONS[node]).join(", ")})`, null);
       }
-      if (typeof value.title !== "string" || value.title.trim().length < 3) fail(`placement.${node}.title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+      if (typeof value.title !== "string" || value.title.trim().length < 3) fail(`placement.${node}.title`, t("necesita al menos 3 caracteres"), EXAMPLES.title);
       declared = { ...flat, ...value };
     } else if (value === undefined || value === null) {
       if (title === undefined || title === null) {
-        if (!Object.keys(flat).length) { fail(`placement.${node}`, "falta: referencia una existente o declara una nueva"); continue; }
-        fail(`placement.${node}_title`, "una nueva declara su título (al menos 3 caracteres)", EXAMPLES.title);
-      } else if (String(title).trim().length < 3) fail(`placement.${node}_title`, "necesita al menos 3 caracteres", EXAMPLES.title);
+        if (!Object.keys(flat).length) { fail(`placement.${node}`, t("falta: referencia una existente o declara una nueva")); continue; }
+        fail(`placement.${node}_title`, t("una nueva declara su título (al menos 3 caracteres)"), EXAMPLES.title);
+      } else if (String(title).trim().length < 3) fail(`placement.${node}_title`, t("necesita al menos 3 caracteres"), EXAMPLES.title);
       declared = { ...flat, title };
-    } else fail(`placement.${node}`, `tiene formato inválido: ${JSON.stringify(value)}`);
+    } else fail(`placement.${node}`, t`tiene formato inválido: ${JSON.stringify(value)}`);
     if (!declared) continue;
     newNodes[node] = declared;
     for (const { field, problem } of declarationErrors(node, declared)) fail(`placement.${node}.${field}`, problem, DECLARATION_EXAMPLES[field]);
@@ -807,47 +808,47 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   const root = await resolveProject(project);
   const { errors, fail } = specErrors();
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
-    fail("(fichero)", "debe ser un objeto JSON con la unit", '{"goal":"...","kind":"code","placement":{...},...}');
+    fail(t("(fichero)"), t("debe ser un objeto JSON con la unit"), '{"goal":"...","kind":"code","placement":{...},...}');
     return { errors, options: null };
   }
   for (const key of Object.keys(spec)) {
     if (key === "human_gate") {
-      fail(key, "ya no existe: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative "
-        + "(nilo human-gate:add --initiative ID --from FILE)", null);
-    } else if (!SPEC_KEYS.has(key)) fail(key, "no es un campo de work:add --from", null);
+      fail(key, t("ya no existe: lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative ",
+        "(nilo human-gate:add --initiative ID --from FILE)"), null);
+    } else if (!SPEC_KEYS.has(key)) fail(key, t("no es un campo de work:add --from"), null);
   }
   const where = placementWhere(spec.placement, fail, spec);
-  if (spec.id !== undefined) fail("id", `Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
-  if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", "necesita al menos 12 caracteres que digan qué se entrega");
-  if (!UNIT_KINDS.has(spec.kind)) fail("kind", `falta o es desconocido: ${JSON.stringify(spec.kind)}`);
-  if (spec.risk !== undefined && !RISKS.has(spec.risk)) fail("risk", `desconocido: ${JSON.stringify(spec.risk)} (${[...RISKS].join("|")})`);
-  if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", `desconocido: ${JSON.stringify(spec.deliverable)}`);
-  if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", "una unit kind=code entrega código ejecutable, no un informe", '"code"');
+  if (spec.id !== undefined) fail("id", t`Nilo asigna la referencia de la unit (${where.initiative ?? "INITIATIVE"}/U-000); quita id del fichero`, null);
+  if (typeof spec.goal !== "string" || spec.goal.trim().length < 12) fail("goal", t("necesita al menos 12 caracteres que digan qué se entrega"));
+  if (!UNIT_KINDS.has(spec.kind)) fail("kind", t`falta o es desconocido: ${JSON.stringify(spec.kind)}`);
+  if (spec.risk !== undefined && !RISKS.has(spec.risk)) fail("risk", t`desconocido: ${JSON.stringify(spec.risk)} (${[...RISKS].join("|")})`);
+  if (spec.deliverable !== undefined && spec.deliverable !== null && !DELIVERABLES.has(spec.deliverable)) fail("deliverable", t`desconocido: ${JSON.stringify(spec.deliverable)}`);
+  if (spec.kind === "code" && spec.deliverable === "report") fail("deliverable", t("una unit kind=code entrega código ejecutable, no un informe"), '"code"');
   const newNodes = reviewPlacementNodes(where, fail);
   if (spec.needs_external !== undefined && spec.needs_external !== null) {
     for (const problem of externalNeedProblems(spec.needs_external)) fail("needs_external", problem);
   }
   if (spec.notes !== undefined && (!Array.isArray(spec.notes) || spec.notes.some((note) => typeof note !== "string" || !NOTE_ID.test(note)))) {
-    fail("notes", "es la lista de las notas que la unit resuelve, por su número");
+    fail("notes", t("es la lista de las notas que la unit resuelve, por su número"));
   }
   const dependencies = spec.depends_on ?? [];
-  if (!Array.isArray(dependencies)) fail("depends_on", "debe ser una lista de ids");
+  if (!Array.isArray(dependencies)) fail("depends_on", t("debe ser una lista de ids"));
   else {
     for (const dependency of dependencies) {
       if (typeof dependency === "string" && isPartRef(dependency)) {
-        if ((await partVerdict(dependency)).status === null) fail("depends_on", `${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea; nilo hub:sync baja lo último)`);
+        if ((await partVerdict(dependency)).status === null) fail("depends_on", t`${dependency} no es un encargo del hub de esta máquina (nilo initiative:share lo crea; nilo hub:sync baja lo último)`);
         continue;
       }
-      if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", `id inválido: ${JSON.stringify(dependency)}`); continue; }
-      await getWorkItem(root, dependency).catch(() => fail("depends_on", `no existe la unit ${dependency}`));
+      if (typeof dependency !== "string" || !UNIT_REF.test(dependency)) { fail("depends_on", t`id inválido: ${JSON.stringify(dependency)}`); continue; }
+      await getWorkItem(root, dependency).catch(() => fail("depends_on", t`no existe la unit ${dependency}`));
     }
   }
   let derived = {};
   if (spec.kind === "code") {
     const unit = codeUnit ?? spec.code_unit;
-    if (unit === undefined || unit === null) fail("code_unit", "kind=code exige el code_unit (el objeto o la ruta a su JSON)");
+    if (unit === undefined || unit === null) fail("code_unit", t("kind=code exige el code_unit (el objeto o la ruta a su JSON)"));
     else if (unit && typeof unit === "object" && unit.id !== undefined) {
-      fail("code_unit.id", "es la referencia de la unit y la asigna Nilo; quítalo del code_unit", null);
+      fail("code_unit.id", t("es la referencia de la unit y la asigna Nilo; quítalo del code_unit"), null);
     } else {
       // Se revisa con una referencia de muestra: la real se asigna al crearla.
       const review = reviewCodeUnit(unit && typeof unit === "object" ? { ...unit, id: sampleRef(where.initiative) } : unit);
@@ -859,26 +860,26 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
         // Lo que el code_unit ya dice no se repite; si se repite, tiene que coincidir.
         for (const field of ["read_set", "write_set", "acceptance", "tests"]) {
           if (spec[field] !== undefined && (!Array.isArray(spec[field]) || !sameSet(spec[field], derived[field]))) {
-            fail(field, `contradice al code_unit, que declara ${JSON.stringify(derived[field])}; omítelo y se deriva`, JSON.stringify(derived[field]));
+            fail(field, t`contradice al code_unit, que declara ${JSON.stringify(derived[field])}; omítelo y se deriva`, JSON.stringify(derived[field]));
           }
         }
         if (spec.assigned_role !== undefined && spec.assigned_role !== null && !isCodeRole(spec.assigned_role)) {
-          fail("assigned_role", `kind=code se asigna a ${CODE_ROLES.join(" o ")}, no a ${spec.assigned_role}; omítelo y es ${DEFAULT_CODE_ROLE}`, '"developer"');
+          fail("assigned_role", t`kind=code se asigna a ${CODE_ROLES.join(t(" o "))}, no a ${spec.assigned_role}; omítelo y es ${DEFAULT_CODE_ROLE}`, '"developer"');
         }
       }
     }
     try { normalizeSemanticProfile(spec.execution_profile); }
     catch (error) { fail("execution_profile", error.message.replace(/^EXECUTION-PROFILE-[A-Z]+: /, "")); }
   } else if (spec.kind === "general") {
-    if (spec.code_unit !== undefined && spec.code_unit !== null) fail("code_unit", "sólo se admite con kind=code", null);
-    if (spec.execution_profile !== undefined) fail("execution_profile", "sólo se declara con kind=code", null);
+    if (spec.code_unit !== undefined && spec.code_unit !== null) fail("code_unit", t("sólo se admite con kind=code"), null);
+    if (spec.execution_profile !== undefined) fail("execution_profile", t("sólo se declara con kind=code"), null);
     for (const field of ["read_set", "write_set", "acceptance", "tests"]) {
       if (spec[field] !== undefined && (!Array.isArray(spec[field]) || spec[field].some((value) => typeof value !== "string" || !value.trim()))) {
-        fail(field, "debe ser una lista de textos no vacíos", '["docs/guia.md"]');
+        fail(field, t("debe ser una lista de textos no vacíos"), '["docs/guia.md"]');
       }
     }
     if (Array.isArray(spec.write_set) && hasProductWriteSet(spec.write_set)) {
-      fail("write_set", "incluye rutas de producto: una unit que cambia producto es kind=code", '["docs/guia.md"]');
+      fail("write_set", t("incluye rutas de producto: una unit que cambia producto es kind=code"), '["docs/guia.md"]');
     }
   }
   // Lo que la unit exige a sus nodos nuevos: que la fase la admita y que el
@@ -887,7 +888,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (newNodes.phase && isPhaseKind(newNodes.phase.kind) && UNIT_KINDS.has(spec.kind)) {
     const mismatches = phaseKindMismatches(newNodes.phase.kind, { kind: spec.kind, deliverable: DELIVERABLES.has(spec.deliverable) ? spec.deliverable : null,
       assigned_role: spec.kind === "code" ? (isCodeRole(spec.assigned_role) ? spec.assigned_role : DEFAULT_CODE_ROLE) : spec.assigned_role ?? null });
-    if (mismatches.length) fail("placement.phase.kind", `PHASE-KIND-MISMATCH: ${newNodes.phase.kind} no admite ${mismatches.join(", ")}`, null);
+    if (mismatches.length) fail("placement.phase.kind", t`PHASE-KIND-MISMATCH: ${newNodes.phase.kind} no admite ${mismatches.join(", ")}`, null);
   }
   const writeSet = spec.write_set ?? derived.write_set ?? [];
   // Sin `risk`, el mínimo que exige el alcance (E2, 20.1.0); uno desconocido ya es error.
@@ -895,7 +896,7 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
   if (newNodes.block && !declarationErrors("block", newNodes.block).length && Array.isArray(writeSet)) {
     const scope = normalizeScope(newNodes.block.scope);
     const outside = writeSet.filter((path) => typeof path === "string" && !scopeFitsWorkSet(scope, [path]));
-    if (outside.length) fail("placement.block.scope", `WORK-TREE-SCOPE: la unit escribe ${outside.join(", ")} fuera del ámbito del bloque (${scope.join(", ")})`, JSON.stringify(writeSet));
+    if (outside.length) fail("placement.block.scope", t`WORK-TREE-SCOPE: la unit escribe ${outside.join(", ")} fuera del ámbito del bloque (${scope.join(", ")})`, JSON.stringify(writeSet));
   }
   const options = { goal: spec.goal, kind: spec.kind, visual: spec.visual, risk, deliverable: spec.deliverable ?? null,
     ...placementOptions(where),
@@ -926,8 +927,8 @@ export async function reviewWorkAddSpec({ project = ".", spec, codeUnit = undefi
 }
 
 export function workAddSpecError(errors, source, code = "WORK-ADD-INVALID") {
-  const lines = errors.map((entry) => `  - ${entry.field}: ${entry.problem}${entry.example ? ` (ejemplo: ${entry.example})` : ""}`);
-  const error = usageError(`${code}: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
+  const lines = errors.map((entry) => `  - ${entry.field}: ${entry.problem}${entry.example ? t` (ejemplo: ${entry.example})` : ""}`);
+  const error = usageError(t`${code}: ${errors.length} error(es) en ${source}; no se escribió nada:\n${lines.join("\n")}`);
   error.code = code;
   error.errors = errors;
   return error;
@@ -940,11 +941,11 @@ export async function addWorkItemFromSpec({ project = ".", spec, source = "--fro
   const root = await resolveProject(project);
   const current = (await readInitiativeTree(root, options.initiativeId))?.tree;
   const archived = await readArchivedTree(root, options.initiativeId);
-  if (!current && !archived && options.stream === undefined) throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+  if (!current && !archived && options.stream === undefined) throw new Error(t("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título"));
   const prior = current ?? archived;
   if (prior && options.stream !== undefined) {
     const id = typeof options.stream === "string" ? options.stream : options.stream?.id;
-    if (id !== prior.stream) throw new Error("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign para cambiarlo");
+    if (id !== prior.stream) throw new Error(t("STREAM-ASSIGN-REQUIRED: una initiative existente conserva su frente; usa nilo stream:assign para cambiarlo"));
     options.stream = undefined;
   }
   return addWorkItem({ ...options, project, dryRun, agentId, claimId, delegationId, planningContext, sessionId });
@@ -964,7 +965,7 @@ export async function getWorkItem(root, id) {
   // La identidad es el campo `id` del fichero, no su nombre: renombrarlo no
   // pierde la unit.
   const location = await unitLocation(root, id, { archived: true });
-  if (!location) throw new Error(`Work-item inexistente: ${id}`);
+  if (!location) throw new Error(t`Work-item inexistente: ${id}`);
   return { path: location.path, initiative_id: location.initiative_id, archived: location.archived === true,
     item: await validatePathScope(root, validateWorkItem(location.item)) };
 }
@@ -1032,7 +1033,7 @@ export async function reviewWorkItems(project = ".") {
     // superficie -`work:review`- y su propio bloqueo -`close`-.
     const placement = await reviewUnitPlacement(root, initiative, item.id);
     const base = missing
-      ? { ...review, id: item.id, status: item.status, ok: false, blocking: [...review.blocking, `initiative no registrada: ${initiative}`] }
+      ? { ...review, id: item.id, status: item.status, ok: false, blocking: [...review.blocking, t`initiative no registrada: ${initiative}`] }
       : { id: item.id, status: item.status, ...review };
     reviewed.push({ ...base, placement, placement_warning: placementWarning(placement) });
   }

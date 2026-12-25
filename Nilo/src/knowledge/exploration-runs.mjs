@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 import { recordStage } from "#runtime/timing-ledger";
 
 const recordExplorationTiming = (root, run) => recordStage(root, { id: `exploration:${run.id}`, kind: "exploration",
@@ -47,7 +48,7 @@ export async function updateRun(root, id, patch) {
   return withLock(harnessPaths(root).locks, LOCK, async () => {
     const runs = await readRuns(root);
     const index = runs.findIndex((run) => run.id === id);
-    if (index < 0) throw new Error(`EXPLORE-RUN-UNKNOWN: no hay corrida ${id}`);
+    if (index < 0) throw new Error(t`EXPLORE-RUN-UNKNOWN: no hay corrida ${id}`);
     const previous = runs[index];
     runs[index] = { ...previous, ...(typeof patch === "function" ? patch(previous) : patch) };
     await writeJsonAtomic(runsPath(root), { schema_version: RUNS_SCHEMA_VERSION, runs });

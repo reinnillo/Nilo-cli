@@ -11,6 +11,7 @@
  * que la abra en una carpeta, así que la pantalla final guía los pasos. Quien no
  * programa trabaja desde la app del modelo; la terminal queda para quien la quiera.
  */
+import { t } from "#core/texts";
 export const AGENT_PROVIDERS = Object.freeze({
   // La sección Code de la app de Claude trae su propio Claude Code, que lee el CLAUDE.md y los hooks del
   // proyecto como el CLI: verificado en el recorrido limpio de 1.3.0 en Windows. Sólo Windows: es la vía
@@ -18,7 +19,7 @@ export const AGENT_PROVIDERS = Object.freeze({
   claudeApp: Object.freeze({
     id: "claudeApp",
     kind: "app",
-    label: "App de Claude",
+    label: t("App de Claude"),
     platforms: Object.freeze(["win32"]),
     protocol: "claude",
     guide: "https://claude.ai/download",
@@ -44,11 +45,11 @@ export const AGENT_PROVIDERS = Object.freeze({
   }),
 });
 
-export const FIRST_REQUEST = "Explora este proyecto con Nilo. Revisa su estructura y prepara el informe de exploración inicial antes de proponer cambios.";
+export const FIRST_REQUEST = t("Explora este proyecto con Nilo. Revisa su estructura y prepara el informe de exploración inicial antes de proponer cambios.");
 
 export function agentProvider(id) {
   if (!Object.hasOwn(AGENT_PROVIDERS, id)) {
-    const error = new Error(`Proveedor de agente desconocido: ${id}`);
+    const error = new Error(t`Proveedor de agente desconocido: ${id}`);
     error.code = "NILO_AGENT_PROVIDER_UNKNOWN";
     throw error;
   }
@@ -59,7 +60,7 @@ export function agentProvider(id) {
 export function providerOfKind(id, kind) {
   const provider = agentProvider(id);
   if (provider.kind !== kind) {
-    const error = new Error(`${provider.label} no se ${kind === "cli" ? "instala ni se abre desde la terminal" : "abre como aplicación"}`);
+    const error = new Error(kind === "cli" ? t`${provider.label} no se instala ni se abre desde la terminal` : t`${provider.label} no se abre como aplicación`);
     error.code = "NILO_AGENT_PROVIDER_KIND";
     throw error;
   }

@@ -10,6 +10,7 @@
  * sin línea es de la línea antigua.
  */
 
+import { t } from "#core/texts";
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
 const LINE = /^[1-9]\d*$/;
 
@@ -43,7 +44,7 @@ export function compareReleases(a, b) {
 
 /** Si `release` es `minimum` o posterior; una release ilegible no alcanza ningún mínimo. */
 export function releaseAtLeast(release, minimum) {
-  if (!releaseKey(minimum)) throw new Error(`RELEASE-ORDER-MINIMUM: ${minimum?.version} no es una versión X.Y.Z`);
+  if (!releaseKey(minimum)) throw new Error(t`RELEASE-ORDER-MINIMUM: ${minimum?.version} no es una versión X.Y.Z`);
   if (!releaseKey(release)) return false;
   return compareReleases(release, minimum) >= 0;
 }
@@ -53,10 +54,10 @@ export function releaseAtLeast(release, minimum) {
  * anterior (16.0.0)». Un texto de Nilo no escribe ese número de otra manera: suelto, parece
  * posterior a la versión que se tiene. Donde el número no ayuda a reconocer nada, no se dice.
  */
-export const olderNumbering = (version) => `de la numeración anterior (${version})`;
+export const olderNumbering = (version) => t`de la numeración anterior (${version})`;
 
 /** Una release dicha para leerla: la de esta línea, su número; una de antes, con su numeración. */
-export const releaseName = ({ version, line }) => (version ? (line ? version : `una versión ${olderNumbering(version)}`) : "una versión sin número");
+export const releaseName = ({ version, line }) => (version ? (line ? version : t`una versión ${olderNumbering(version)}`) : t("una versión sin número"));
 
 /** La release que dice el `product` de un manifest (`version` y `release_line`). */
 export function releaseOfProduct(product) {

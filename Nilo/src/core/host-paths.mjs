@@ -3,6 +3,7 @@
  * las usa en Linux. Quien lo pone a trabajar ahí deja en el entorno cómo se llama cada
  * cosa en cada lado (`HOST_ENV`); fuera de ahí, estas funciones no cambian nada.
  */
+import { t } from "#core/texts";
 export const HOST_ENV = "NILO_HOST";
 
 const host = (env) => { try { return JSON.parse(env[HOST_ENV] ?? "null"); } catch { return null; } };
@@ -22,5 +23,5 @@ export const fromHost = (path, env = process.env) => { const known = host(env); 
 /** Cómo se llama esta carpeta de proyecto en lo que se guarda. */
 export const storedRoot = (root, env = process.env) => { const known = host(env); return known?.root && known.here === root ? known.root : root; };
 /** Dónde está esto, para decírselo al propietario detrás de «en ese equipo». */
-export const placeOf = (env = process.env) => { const known = host(env); return known ? `, dentro de WSL (${known.distro})` : ""; };
+export const placeOf = (env = process.env) => { const known = host(env); return known ? t`, dentro de WSL (${known.distro})` : ""; };
 export const insideHost = (env = process.env) => host(env) !== null;

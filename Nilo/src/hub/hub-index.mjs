@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { UPPER_ID } from "#core/json";
 import { exists } from "#core/paths";
 import { readMachineIdentity } from "#autonomy/identity";
+import { either, p, t } from "#core/texts";
 import { hubPaths, readHubConfig, readHubFile } from "#hub/hub";
 
 /**
@@ -50,13 +51,13 @@ async function indexLines(env) {
   const names = new Map(projects.map((card) => [card.project_id, card.name]));
   machines.sort((left, right) => (right.machine_id === own) - (left.machine_id === own) || left.machine_id.localeCompare(right.machine_id));
   return [
-    ...machines.map((card) => `- máquina ${card.machine_id}${card.machine_id === own ? " (esta)" : ""}${card.type ? `, ${card.type}` : ""}: `
-      + `${card.projects?.length ? `proyectos ${card.projects.map((project) => project.name ?? names.get(project.project_id) ?? project.project_id).join(", ")}` : "sin proyectos"}`
-      + `${card.last_wake_at ? `; último despertar publicado ${card.last_wake_at}` : ""}`),
-    ...projects.map((card) => `- proyecto ${card.project_id} «${card.name}» en ${card.machine}${card.purpose ? `: ${short(card.purpose, PURPOSE_IN_INDEX)}` : ""}`
-      + `${card.initiatives?.length ? `; ${card.initiatives.length} initiative(s)` : ""}`),
-    ...contracts.map((contract) => `- contrato ${contract.project_id}/${contract.id} (revisión ${String(contract.revision ?? "").slice(0, 7)})`),
-    ...(unreadable.length ? [`- ficha(s) ilegible(s) en el hub: ${unreadable.join(", ")}`] : []),
+    ...machines.map((card) => t(p`- máquina ${card.machine_id}${either(card.machine_id === own, " (esta)", "")}${card.type ? `, ${card.type}` : ""}: `,
+      p`${card.projects?.length ? t`proyectos ${card.projects.map((project) => project.name ?? names.get(project.project_id) ?? project.project_id).join(", ")}` : t("sin proyectos")}`,
+      p`${card.last_wake_at ? t`; último despertar publicado ${card.last_wake_at}` : ""}`)),
+    ...projects.map((card) => t(p`- proyecto ${card.project_id} «${card.name}» en ${card.machine}${card.purpose ? `: ${short(card.purpose, PURPOSE_IN_INDEX)}` : ""}`,
+      p`${card.initiatives?.length ? `; ${card.initiatives.length} initiative(s)` : ""}`)),
+    ...contracts.map((contract) => t`- contrato ${contract.project_id}/${contract.id} (revisión ${String(contract.revision ?? "").slice(0, 7)})`),
+    ...(unreadable.length ? [t`- ficha(s) ilegible(s) en el hub: ${unreadable.join(", ")}`] : []),
   ];
 }
 
@@ -68,18 +69,18 @@ export async function hubIndex({ env = process.env, budget = HUB_INDEX_BUDGET } 
   if (!(await readHubConfig(env))) return null;
   const lines = await indexLines(env);
   if (!lines.length) return null;
-  const header = "Hub de Nilo (lo último que bajó esta máquina; el detalle con nilo hub:show):";
+  const header = t("Hub de Nilo (lo último que bajó esta máquina; el detalle con nilo hub:show):");
   const kept = [header];
   let used = header.length;
   let index = 0;
   for (; index < lines.length; index += 1) {
     const rest = lines.length - index - 1;
-    const tail = rest ? `\n- y ${rest} más: nilo hub:show`.length : 0;
+    const tail = rest ? t`\n- y ${rest} más: nilo hub:show`.length : 0;
     if (used + 1 + lines[index].length + tail > budget) break;
     kept.push(lines[index]);
     used += 1 + lines[index].length;
   }
-  if (index < lines.length) kept.push(`- y ${lines.length - index} más: nilo hub:show`);
+  if (index < lines.length) kept.push(t`- y ${lines.length - index} más: nilo hub:show`);
   return kept.join("\n");
 }
 
@@ -88,27 +89,27 @@ export async function hubIndex({ env = process.env, budget = HUB_INDEX_BUDGET } 
  * una ficha o un contrato enteros; sin nada, el índice entero, sin presupuesto.
  */
 export async function showHub({ env = process.env, machine, projectId, contract } = {}) {
-  if (!(await readHubConfig(env))) throw new Error("HUB-NOT-JOINED: esta máquina no está en ningún hub: nilo hub:join --remote URL");
+  if (!(await readHubConfig(env))) throw new Error(t("HUB-NOT-JOINED: esta máquina no está en ningún hub: nilo hub:join --remote URL"));
   const read = async (path, what) => {
     const value = await readHubFile(env, path).catch(() => null);
-    if (!value) throw new Error(`HUB-NOT-FOUND: el hub no tiene ${what} (nilo hub:show da el índice; nilo hub:sync baja lo último)`);
+    if (!value) throw new Error(t`HUB-NOT-FOUND: el hub no tiene ${what} (nilo hub:show da el índice; nilo hub:sync baja lo último)`);
     return value;
   };
   const segment = /^[a-z0-9][a-z0-9._-]{0,120}$/;
   if (machine !== undefined) {
-    if (!segment.test(machine)) throw new Error(`HUB-SHOW-INVALID: --machine es el id de una máquina del hub, no ${JSON.stringify(machine)}`);
-    return { machine: await read(`nodes/${machine}/card.json`, `la máquina ${machine}`) };
+    if (!segment.test(machine)) throw new Error(t`HUB-SHOW-INVALID: --machine es el id de una máquina del hub, no ${JSON.stringify(machine)}`);
+    return { machine: await read(`nodes/${machine}/card.json`, t`la máquina ${machine}`) };
   }
   if (projectId !== undefined) {
-    if (!segment.test(projectId)) throw new Error(`HUB-SHOW-INVALID: --project-id es el id de un proyecto del hub, no ${JSON.stringify(projectId)}`);
-    return { project: await read(`projects/${projectId}/card.json`, `el proyecto ${projectId}`) };
+    if (!segment.test(projectId)) throw new Error(t`HUB-SHOW-INVALID: --project-id es el id de un proyecto del hub, no ${JSON.stringify(projectId)}`);
+    return { project: await read(`projects/${projectId}/card.json`, t`el proyecto ${projectId}`) };
   }
   if (contract !== undefined) {
     const [owner, id, ...rest] = String(contract).split("/");
     if (!segment.test(owner ?? "") || !UPPER_ID.test(id ?? "") || rest.length) {
-      throw new Error(`HUB-SHOW-INVALID: --contract es PROYECTO/ID (itresolve-3fa2c1/INVENTARIO), no ${JSON.stringify(contract)}`);
+      throw new Error(t`HUB-SHOW-INVALID: --contract es PROYECTO/ID (itresolve-3fa2c1/INVENTARIO), no ${JSON.stringify(contract)}`);
     }
-    return { contract: await read(`projects/${owner}/contracts/${id}.json`, `el contrato ${contract}`) };
+    return { contract: await read(`projects/${owner}/contracts/${id}.json`, t`el contrato ${contract}`) };
   }
   return { index: await indexLines(env) };
 }

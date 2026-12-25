@@ -11,6 +11,7 @@
  * jerga: no se marcan.
  */
 
+import { t } from "#core/texts";
 const COMMANDS = "nilo|git|npm|npx|pnpm|yarn|node|docker|gh|claude|codex|kubectl|curl|bash|pwsh|python|pip";
 const EXTENSIONS = "mjs|cjs|js|jsx|ts|tsx|json|jsonl|md|ya?ml|toml|py|sh|ps1|sql|lock|txt|csv|html|css|go|rs|java|rb|php|xml|ini|cfg|conf|log";
 
@@ -19,15 +20,15 @@ const EXTENSIONS = "mjs|cjs|js|jsx|ts|tsx|json|jsonl|md|ya?ml|toml|py|sh|ps1|sql
  * dos clases se nombra por la primera (un id de unit no es además un código).
  */
 const CLASSES = Object.freeze([
-  { kind: "comillas de código", pattern: /`[^`\n]*`/g },
+  { kind: t("comillas de código"), pattern: /`[^`\n]*`/g },
   { kind: "comando", pattern: new RegExp(`(?<![\\w-])(?:${COMMANDS})\\s+[a-z][\\w:-]*`, "g") },
   { kind: "comando", pattern: /(?<![\w/-])[a-z][a-z-]*:[a-z][a-z:-]*(?![\w/])/g },
   { kind: "flag", pattern: /(?<![\w-])--[a-z][\w-]*/g },
   { kind: "flag", pattern: /(?<=^|\s)-[a-zA-Z](?=\s|$)/g },
-  { kind: "pregunta o petición", pattern: /\b(?:Q|REQ)-\d{3,}\b/g },
-  { kind: "id de unit", pattern: /\b(?:[a-z0-9-]+\/)?[PBU]-\d{3,}\b|\bUNIT-[A-Z0-9-]+\b/g },
-  { kind: "código de error", pattern: /\b[A-Z]{2,}(?:-[A-Z]{2,})+\b/g },
-  { kind: "identificador con guion bajo", pattern: /\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/g },
+  { kind: t("pregunta o petición"), pattern: /\b(?:Q|REQ)-\d{3,}\b/g },
+  { kind: t("id de unit"), pattern: /\b(?:[a-z0-9-]+\/)?[PBU]-\d{3,}\b|\bUNIT-[A-Z0-9-]+\b/g },
+  { kind: t("código de error"), pattern: /\b[A-Z]{2,}(?:-[A-Z]{2,})+\b/g },
+  { kind: t("identificador con guion bajo"), pattern: /\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/g },
   { kind: "fichero", pattern: new RegExp(`(?<![\\w/.-])(?:[\\w-]+\\.(?:${EXTENSIONS})|\\.[a-z][\\w-]*(?:\\.[a-z]+)?)(?![\\w.])`, "gi") },
   // Una ruta: anclada (./, ../, ~/, /x/y, C:\), con dos separadores o más, o con comodines.
   // «CI/CD», «y/o» o «cliente/proveedor» no lo son.
@@ -55,4 +56,4 @@ export function technicalFragments(text) {
 }
 
 /** Los fragmentos en una línea legible: «nilo claim» (comando), «src/a/b.ts» (ruta). */
-export const describeFragments = (fragments) => fragments.map(({ fragment, kind }) => `«${fragment}» (${kind})`).join(", ");
+export const describeFragments = (fragments) => fragments.map(({ fragment, kind }) => t`«${fragment}» (${kind})`).join(", ");

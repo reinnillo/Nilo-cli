@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { usageError } from "#core/error-class";
@@ -18,7 +19,7 @@ import { acceptedFlags, usageEntries } from "#cli/usage";
  * intérpretes que pierden un argumento vacío al llamar a un programa.
  */
 
-const HERE = '# Lo que completa lo dice la propia nilo, así que no hay que repetirlo al actualizarla.';
+const HERE = `# ${t("Lo que completa lo dice la propia nilo, así que no hay que repetirlo al actualizarla.")}`;
 
 const SCRIPTS = Object.freeze({
   // bash parte las palabras por los dos puntos: se lee la línea entera y al final se quita lo que ya dio por escrito.
@@ -92,9 +93,9 @@ export const SHELLS = Object.freeze(Object.keys(SCRIPTS));
 
 /** `nilo completion SHELL`: el guion. Sin intérprete, la línea que hay que poner en cada uno. */
 export function completionScript(shell) {
-  if (shell === undefined) return ["Pon una de estas líneas, una sola vez, en el perfil de tu terminal y ábrela de nuevo:", "",
+  if (shell === undefined) return [t("Pon una de estas líneas, una sola vez, en el perfil de tu terminal y ábrela de nuevo:"), "",
     ...SHELLS.flatMap((name) => [`${name} (${INSTALL[name][0]})`, `  ${INSTALL[name][1]}`, ""])].join("\n");
-  if (!SHELLS.includes(shell)) throw usageError(`Argumento desconocido: ${shell}; los intérpretes de nilo completion son ${SHELLS.join(", ")}`);
+  if (!SHELLS.includes(shell)) throw usageError(t`Argumento desconocido: ${shell}; los intérpretes de nilo completion son ${SHELLS.join(", ")}`);
   return SCRIPTS[shell];
 }
 

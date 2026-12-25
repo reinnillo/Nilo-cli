@@ -1,5 +1,6 @@
 import { clip, printable, wrap } from "#core/terminal";
 import { listAccounts } from "#autonomy/accounts";
+import { either, locale, t } from "#core/texts";
 import { liveNow, livePlan } from "#view/project-view";
 import { describePolling, watchState } from "#view/watch";
 import { answerHumanGate } from "#work/human-gate";
@@ -37,7 +38,7 @@ export async function readTop(root, options = {}) {
 const NO_PLAN = Object.freeze({ progress: Object.freeze({ closed: 0, total: 0 }), next: null, blockers: Object.freeze([]) });
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-const waiting = (count) => `Te ${count === 1 ? "espera" : "esperan"} ${plural(count, "pregunta")}`;
+const waiting = (count) => t`Te ${either(count === 1, "espera", "esperan")} ${plural(count, t("pregunta"))}`;
 const questionsOf = (model) => model.gate.initiatives.flatMap((initiative) => initiative.questions.map((question) => ({ ...question, initiative: initiative.initiative_id })));
 const keyOf = (question) => `${question.initiative}#${question.id}`;
 
@@ -56,7 +57,7 @@ const hour = (date) => `${String(date.getHours()).padStart(2, "0")}:${String(dat
 function renews(iso, now) {
   const date = new Date(iso ?? "");
   if (Number.isNaN(date.getTime())) return "";
-  return date.toDateString() === now.toDateString() ? hour(date) : `${date.toLocaleDateString("es", { weekday: "short" })} ${hour(date)}`;
+  return date.toDateString() === now.toDateString() ? hour(date) : `${date.toLocaleDateString(locale(), { weekday: "short" })} ${hour(date)}`;
 }
 
 /* ---------- Teclado ---------- */
@@ -140,31 +141,31 @@ function sections(model, state, ui, width, now) {
   // Tan ancha como el nombre más largo, para que quepa cuándo vuelve cada cupo.
   const names = Math.min(wide ? 28 : 20, Math.max(0, ...model.accounts.map((account) => printable(account.account).length)));
   // De qué cuenta gasta cada agente no se recorta: cede sitio el objetivo y, en una terminal estrecha, el tiempo (CU3, 1.7.4).
-  const spends = (agent) => agent.account ?? "sin identificar";
+  const spends = (agent) => agent.account ?? t("sin identificar");
   const accountWidth = Math.max(0, ...model.agents.map((agent) => printable(spends(agent)).length));
   const roomy = width >= 60;
   const list = [
-    { title: questions.length ? waiting(questions.length) : "Ninguna pregunta espera tu respuesta", focus: selected,
+    { title: questions.length ? waiting(questions.length) : t("Ninguna pregunta espera tu respuesta"), focus: selected,
       rows: questions.map((question, index) => {
         const text = row([[question.header ?? question.id, 14], [question.question, null], ...(wide ? [[question.initiative, 22]] : [])], width - 2, symbols.clip);
         return index === selected ? `${symbols.select} ${paint("bold", text)}` : `  ${text}`;
       }) },
-    { title: model.agents.length ? `${plural(model.agents.length, "agente")} ${model.agents.length === 1 ? "trabaja" : "trabajan"} ahora` : "Ningún agente trabaja ahora",
-      rows: model.agents.map((agent) => line([[agent.role ?? "agente", roomy ? 12 : 9], [spends(agent), accountWidth], [[agent.target, agent.objective].filter(Boolean).join(" · "), null],
-        ...(wide ? [[[agent.provider, agent.model].filter(Boolean).join(" "), 26]] : []), ...(roomy ? [[agent.stale ? "sin señal" : lasting(agent.since, now), 9]] : [])])) },
+    { title: model.agents.length ? t`${plural(model.agents.length, t("agente"))} ${either(model.agents.length === 1, "trabaja", "trabajan")} ahora` : t("Ningún agente trabaja ahora"),
+      rows: model.agents.map((agent) => line([[agent.role ?? t("agente"), roomy ? 12 : 9], [spends(agent), accountWidth], [[agent.target, agent.objective].filter(Boolean).join(" · "), null],
+        ...(wide ? [[[agent.provider, agent.model].filter(Boolean).join(" "), 26]] : []), ...(roomy ? [[agent.stale ? t("sin señal") : lasting(agent.since, now), 9]] : [])])) },
   ];
-  if (model.accounts.length) list.push({ title: "Lo gastado de tu cupo", rows: model.accounts.map((account) => {
+  if (model.accounts.length) list.push({ title: t("Lo gastado de tu cupo"), rows: model.accounts.map((account) => {
     const window = (minutes) => account.limits?.windows.find((entry) => entry.minutes === minutes) ?? null;
     const size = wide ? 16 : 8;
     const short = window(300);
-    const back = short?.resets_at && !short.renewed ? `vuelve ${renews(short.resets_at, now)}` : "";
+    const back = short?.resets_at && !short.renewed ? t`vuelve ${renews(short.resets_at, now)}` : "";
     const name = clip(printable(account.account), names, symbols.clip).padEnd(names);
-    if (!account.limits) return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  ${paint("dim", clip(printable(account.limits_problem?.why ?? "sin datos todavía"), Math.max(0, width - names - 4), symbols.clip))}`;
-    return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  5 h ${gauge(short, size, ui)}  semana ${gauge(window(10_080), size, ui)}  ${clip(back, Math.max(0, width - names - 2 * size - 31), symbols.clip)}`.trimEnd();
+    if (!account.limits) return `${account.principal ? paint("green", symbols.bullet) : " "} ${name}  ${paint("dim", clip(printable(account.limits_problem?.why ?? t("sin datos todavía")), Math.max(0, width - names - 4), symbols.clip))}`;
+    return t`${account.principal ? paint("green", symbols.bullet) : " "} ${name}  5 h ${gauge(short, size, ui)}  semana ${gauge(window(10_080), size, ui)}  ${clip(back, Math.max(0, width - names - 2 * size - 31), symbols.clip)}`.trimEnd();
   }) });
   const step = model.next;
-  if (step) list.push({ title: "Lo siguiente", rows: [...wrap(step.for_owner ?? step.do ?? step.why ?? "", width - 2).map((text) => `  ${text}`), ...(step.command && (step.owner_decision || !step.for_owner) ? [`  ${paint("cyan", clip(printable(step.command), width - 2, symbols.clip))}`] : [])] });
-  if (model.blockers.length) list.push({ title: "Lo que bloquea", rows: model.blockers.map((text) => `${paint("yellow", symbols.warn)} ${clip(printable(text), width - 2, symbols.clip)}`) });
+  if (step) list.push({ title: t("Lo siguiente"), rows: [...wrap(step.for_owner ?? step.do ?? step.why ?? "", width - 2).map((text) => `  ${text}`), ...(step.command && (step.owner_decision || !step.for_owner) ? [`  ${paint("cyan", clip(printable(step.command), width - 2, symbols.clip))}`] : [])] });
+  if (model.blockers.length) list.push({ title: t("Lo que bloquea"), rows: model.blockers.map((text) => `${paint("yellow", symbols.warn)} ${clip(printable(text), width - 2, symbols.clip)}`) });
   return list;
 }
 
@@ -185,16 +186,16 @@ function scrolled(lines, focus, room) {
 
 function questionLines(question, state, { paint, symbols }, width) {
   const lines = [paint("bold", clip(printable(`${question.header ?? question.id} · ${question.initiative}`), width, symbols.clip)), "", ...wrap(question.question, width), ""];
-  const info = [["hace falta antes de", question.needed_before], ["afecta a", (question.affects ?? []).join(", ")]].filter(([, value]) => value);
+  const info = [[t("hace falta antes de"), question.needed_before], [t("afecta a"), (question.affects ?? []).join(", ")]].filter(([, value]) => value);
   if (info.length) lines.push(...info.map(([name, value]) => paint("dim", clip(printable(`${name}: ${value}`), width, symbols.clip))), "");
-  if (state.mode === "text") return { lines: [...lines, "Tu respuesta:", ...wrap(`${state.text}_`, width)], focus: Infinity };
-  if (state.mode === "confirm") return { lines: [...lines, "Vas a contestar:", ...[state.answer.other ?? state.answer.choice].flat().flatMap((text) => wrap(text, width - 2).map((part) => `  ${paint("bold", part)}`)), "",
-    ...wrap("Una respuesta guardada no se cambia. ¿La guardas? (s/n)", width)], focus: Infinity };
+  if (state.mode === "text") return { lines: [...lines, t("Tu respuesta:"), ...wrap(`${state.text}_`, width)], focus: Infinity };
+  if (state.mode === "confirm") return { lines: [...lines, t("Vas a contestar:"), ...[state.answer.other ?? state.answer.choice].flat().flatMap((text) => wrap(text, width - 2).map((part) => `  ${paint("bold", part)}`)), "",
+    ...wrap(t("Una respuesta guardada no se cambia. ¿La guardas? (s/n)"), width)], focus: Infinity };
   let focus = 0;
-  [...question.options, { label: "Contestar con mis palabras", own: true }].forEach((option, index) => {
+  [...question.options, { label: t("Contestar con mis palabras"), own: true }].forEach((option, index) => {
     const here = index === state.option;
     const mark = question.multi_select && !option.own ? `[${state.marked.includes(option.label) ? "x" : " "}] ` : "";
-    const text = clip(printable(`${index + 1}. ${mark}${option.label}${option.label === question.recommended ? " (recomendada)" : ""}`), width - 2, symbols.clip);
+    const text = clip(printable(`${index + 1}. ${mark}${option.label}${option.label === question.recommended ? t(" (recomendada)") : ""}`), width - 2, symbols.clip);
     if (here) focus = lines.length;
     lines.push(here ? `${symbols.select} ${paint("bold", text)}` : `  ${text}`);
     if (option.description) lines.push(...wrap(option.description, width - 5).map((part) => `     ${paint("dim", part)}`));
@@ -211,8 +212,8 @@ export function frame(model, state, ui, { columns = 80, rows = 24, now = new Dat
   const name = Math.max(1, width - right.length - 8);
   const head = [`${paint("brand", "nilo")}  ${paint("bold", clip(printable(model.project), name, symbols.clip).padEnd(name))}  ${paint("dim", right)}`, ""];
   const question = state.mode === "list" ? null : chosen(state, model);
-  const hints = !question ? [questionsOf(model).length ? `${symbols.updown} elegir · Intro contestar · q salir` : "q salir"]
-    : { question: [`${symbols.updown} elegir${question.multi_select ? " · espacio marcar" : ""} · Intro seguir · Esc volver`], text: ["Intro seguir · Esc volver"], confirm: ["s guardar · n volver"] }[state.mode];
+  const hints = !question ? [questionsOf(model).length ? t`${symbols.updown} elegir · Intro contestar · q salir` : t("q salir")]
+    : { question: [t`${symbols.updown} elegir${either(question.multi_select, " · espacio marcar", "")} · Intro seguir · Esc volver`], text: [t("Intro seguir · Esc volver")], confirm: [t("s guardar · n volver")] }[state.mode];
   const foot = ["", state.notice ? paint(state.notice.ok ? "green" : "yellow", clip(printable(state.notice.text), width, symbols.clip)) : paint("dim", clip(hints.join(""), width, symbols.clip))];
   const room = Math.max(1, rows - head.length - foot.length);
   let body;
@@ -224,7 +225,7 @@ export function frame(model, state, ui, { columns = 80, rows = 24, now = new Dat
     body = list.flatMap((section, index) => {
       const hidden = section.rows.length - given[index];
       const rowsShown = given[index] ? scrolled(section.rows, section.focus ?? 0, given[index]) : [];
-      return [...(airy && index ? [""] : []), `${paint("bold", clip(section.title, width - 12, symbols.clip))}${hidden > 0 ? paint("dim", `  y ${hidden} más`) : ""}`, ...rowsShown];
+      return [...(airy && index ? [""] : []), `${paint("bold", clip(section.title, width - 12, symbols.clip))}${hidden > 0 ? paint("dim", t`  y ${hidden} más`) : ""}`, ...rowsShown];
     }).slice(0, room);
   }
   return [...head, ...body, ...Array(Math.max(0, room - body.length)).fill(""), ...foot].slice(0, rows);
@@ -264,8 +265,8 @@ export function runTop(root, { ui, input = process.stdin, output = process.stdou
           again = false;
           try { model = { ...NO_PLAN, ...model, ...await load() }; if (state.stuck) state = { ...state, stuck: false, notice: null }; }
           // Un fichero a medio escribir se vuelve a leer con el aviso siguiente: se dice y se conserva lo último.
-          catch (error) { if (!model) throw error; state = { ...state, stuck: true, notice: { ok: false, text: `No se pudo leer el proyecto: ${error.message}` } }; }
-          if (state.mode !== "list" && !saving && !chosen(state, model)) state = { ...state, mode: "list", notice: { ok: true, text: "Esa pregunta ya se ha contestado." } };
+          catch (error) { if (!model) throw error; state = { ...state, stuck: true, notice: { ok: false, text: t`No se pudo leer el proyecto: ${error.message}` } }; }
+          if (state.mode !== "list" && !saving && !chosen(state, model)) state = { ...state, mode: "list", notice: { ok: true, text: t("Esa pregunta ya se ha contestado.") } };
           paint();
         } while (again && !closed);
       };
@@ -275,7 +276,7 @@ export function runTop(root, { ui, input = process.stdin, output = process.stdou
     const read = async () => { await readings[0](); readings[1]().catch(finish); };
     const save = async (answer) => {
       saving = true;
-      try { await answerHumanGate({ project: root, ...answer }); state = { ...state, notice: { ok: true, text: `Respuesta guardada: ${answer.questionId}` } }; }
+      try { await answerHumanGate({ project: root, ...answer }); state = { ...state, notice: { ok: true, text: t`Respuesta guardada: ${answer.questionId}` } }; }
       catch (error) { state = { ...state, notice: { ok: false, text: error.message } }; }
       saving = false;
       await read();
@@ -320,13 +321,13 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 export function homeBlocks(model, now = new Date()) {
   const { progress, agents, gate, next } = model;
   return [{ title: model.project },
-    { pairs: [["avance", progress.total ? `${progress.closed} de ${progress.total} units` : "todavía sin trabajo planificado"],
-      ["trabajando ahora", agents.length ? agents.slice(0, 3).map((agent) => [agent.role, agent.target, lasting(agent.since, now)].filter(Boolean).join(" ")).join(", ") + (agents.length > 3 ? ` y ${agents.length - 3} más` : "") : "nadie"],
-      ["lo siguiente", next?.for_owner ?? next?.do]] },
+    { pairs: [[t("avance"), progress.total ? t`${progress.closed} de ${progress.total} units` : t("todavía sin trabajo planificado")],
+      [t("trabajando ahora"), agents.length ? agents.slice(0, 3).map((agent) => [agent.role, agent.target, lasting(agent.since, now)].filter(Boolean).join(" ")).join(", ") + (agents.length > 3 ? t` y ${agents.length - 3} más` : "") : t("nadie")],
+      [t("lo siguiente"), next?.for_owner ?? next?.do]] },
     gate.pending ? { status: "warn", text: waiting(gate.pending), command: "nilo top" } : null,
-    { title: "Para seguir" }, { pairs: [["nilo top", "todo esto en vivo, y contestar desde aquí"], ["nilo view", "lo mismo en el navegador"], ["nilo help", "lo demás que puedes hacer"]] }];
+    { title: t("Para seguir") }, { pairs: [["nilo top", t("todo esto en vivo, y contestar desde aquí")], ["nilo view", t("lo mismo en el navegador")], ["nilo help", t("lo demás que puedes hacer")]] }];
 }
 
 /** Fuera de un proyecto: cómo empezar. */
-export const OUTSIDE = Object.freeze([{ text: "Esta carpeta aún no está preparada para trabajar con Nilo." }, { title: "Para empezar" },
-  { pairs: [["nilo setup", "prepararla, paso a paso"], ["nilo help", "lo demás que puedes hacer"]] }]);
+export const OUTSIDE = Object.freeze([{ text: t("Esta carpeta aún no está preparada para trabajar con Nilo.") }, { title: t("Para empezar") },
+  { pairs: [["nilo setup", t("prepararla, paso a paso")], ["nilo help", t("lo demás que puedes hacer")]] }]);

@@ -17,6 +17,7 @@
  * este módulo: quien mide pasa la salida por `FORMAT_ADAPTERS[formato]`.
  */
 
+import { t } from "#core/texts";
 export const TOKEN_KEYS = Object.freeze(["input", "output", "cache_read", "cache_write", "reasoning"]);
 
 /** Las claves que suman al total: `reasoning` ya está dentro de `output`. */
@@ -106,9 +107,9 @@ export const OUTPUT_USAGE = Object.freeze({
  */
 export function outputUsage(output, providerName, stdout) {
   const adapter = output?.format ? OUTPUT_USAGE[output.format] : null;
-  if (!adapter) return { tokens: null, unmeasured: `${providerName} no tiene un formato de salida contrastado: su uso no se mide` };
+  if (!adapter) return { tokens: null, unmeasured: t`${providerName} no tiene un formato de salida contrastado: su uso no se mide` };
   const measured = adapter(stdout);
-  return measured ?? { tokens: null, unmeasured: `la salida de ${providerName} (${output.format}) no trajo su uso` };
+  return measured ?? { tokens: null, unmeasured: t`la salida de ${providerName} (${output.format}) no trajo su uso` };
 }
 
 /** Dos mediciones de la misma ejecución, una tras otra (FE2, 1.7.4): se suman; la que no se midió no borra a la otra. */
@@ -190,14 +191,14 @@ const REPORT_WINDOWS = Object.freeze({ session: 300, weekly_all: 10_080 });
 export function claudeUsageReport(stdout) {
   const events = String(stdout ?? "").split(/\r?\n/).filter((line) => line.startsWith("{")).map(parseJson).filter(Boolean);
   const result = events.find((event) => event.type === "result");
-  if (!result) return { problem: "Claude no contestó" };
+  if (!result) return { problem: t("Claude no contestó") };
   if (count(result.num_turns) || count(result.total_cost_usd) || totalTokens(anthropicTokens(result.usage)) || Object.keys(result.modelUsage ?? {}).length) {
-    return { problem: "esta versión de Claude mandó la pregunta al modelo en vez de contestarla ella", spent: true };
+    return { problem: t("esta versión de Claude mandó la pregunta al modelo en vez de contestarla ella"), spent: true };
   }
   const windows = (events.find((event) => event.usage_report)?.usage_report.rate_limits?.limits ?? [])
     .filter((limit) => REPORT_WINDOWS[limit.kind] && Number.isFinite(limit.percent))
     .map((limit) => ({ minutes: REPORT_WINDOWS[limit.kind], used_percent: limit.percent, resets_at: Number.isFinite(Date.parse(limit.resets_at)) ? new Date(limit.resets_at).toISOString() : null }));
-  return windows.length ? { windows } : { problem: "Claude no da el cupo con esta forma de entrar: su sesión no está iniciada, o su credencial no tiene permiso para verlo" };
+  return windows.length ? { windows } : { problem: t("Claude no da el cupo con esta forma de entrar: su sesión no está iniciada, o su credencial no tiene permiso para verlo") };
 }
 
 /** Hasta cuándo no hay cupo según sus ventanas: la agotada que vuelve más tarde, o null si ninguna lo está. */

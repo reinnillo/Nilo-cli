@@ -42,58 +42,58 @@ const icon = (name, extra = "") => `<svg class="icon ${extra}" viewBox="0 0 24 2
 
 // Estado de una unit o de un nodo del árbol.
 const UNIT_STATUS = {
-  READY: { label: "Lista", tone: "ready", icon: "circle" },
-  ACTIVE: { label: "En curso", tone: "active", icon: "play" },
-  IN_PROGRESS: { label: "En curso", tone: "active", icon: "play" },
-  AWAITING_AUDIT: { label: "Espera auditoría", tone: "waiting", icon: "clock" },
-  AWAITING_SECURITY_RETEST: { label: "Espera retest", tone: "waiting", icon: "clock" },
-  BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
-  DONE: { label: "Hecha", tone: "done", icon: "check" },
-  REMOVED: { label: "Retirada", tone: "muted", icon: "minus" },
+  READY: { label: t("Lista"), tone: "ready", icon: "circle" },
+  ACTIVE: { label: t("En curso"), tone: "active", icon: "play" },
+  IN_PROGRESS: { label: t("En curso"), tone: "active", icon: "play" },
+  AWAITING_AUDIT: { label: t("Espera auditoría"), tone: "waiting", icon: "clock" },
+  AWAITING_SECURITY_RETEST: { label: t("Espera retest"), tone: "waiting", icon: "clock" },
+  BLOCKED: { label: t("Bloqueada"), tone: "blocked", icon: "block" },
+  DONE: { label: t("Hecha"), tone: "done", icon: "check" },
+  REMOVED: { label: t("Retirada"), tone: "muted", icon: "minus" },
 };
 // Estado del ciclo de código de una unit.
 const RUN_STATE = {
-  PENDING: { label: "Sin empezar", tone: "ready", icon: "circle" },
-  DEVELOPING: { label: "Desarrollando", tone: "active", icon: "play" },
-  AUDITING: { label: "Auditando", tone: "waiting", icon: "shield" },
-  ESCALATED: { label: "Escalada", tone: "blocked", icon: "alert" },
-  DEBUGGING: { label: "Depurando", tone: "active", icon: "bug" },
-  COMPLETED: { label: "Completada", tone: "done", icon: "check" },
-  FAILED: { label: "Por decidir", tone: "blocked", icon: "block" },
+  PENDING: { label: t("Sin empezar"), tone: "ready", icon: "circle" },
+  DEVELOPING: { label: t("Desarrollando"), tone: "active", icon: "play" },
+  AUDITING: { label: t("Auditando"), tone: "waiting", icon: "shield" },
+  ESCALATED: { label: t("Escalada"), tone: "blocked", icon: "alert" },
+  DEBUGGING: { label: t("Depurando"), tone: "active", icon: "bug" },
+  COMPLETED: { label: t("Completada"), tone: "done", icon: "check" },
+  FAILED: { label: t("Por decidir"), tone: "blocked", icon: "block" },
 };
 const DELEGATION_STATUS = {
-  PREPARED: { label: "Preparada", tone: "muted", icon: "clock" },
-  DISPATCHED: { label: "En curso", tone: "active", icon: "play" },
-  COMPLETED: { label: "Terminada", tone: "done", icon: "check" },
-  BLOCKED: { label: "Bloqueada", tone: "blocked", icon: "block" },
-  FAILED: { label: "Fallida", tone: "blocked", icon: "alert" },
+  PREPARED: { label: t("Preparada"), tone: "muted", icon: "clock" },
+  DISPATCHED: { label: t("En curso"), tone: "active", icon: "play" },
+  COMPLETED: { label: t("Terminada"), tone: "done", icon: "check" },
+  BLOCKED: { label: t("Bloqueada"), tone: "blocked", icon: "block" },
+  FAILED: { label: t("Fallida"), tone: "blocked", icon: "alert" },
 };
 const EXTERNAL_RUN_STATUS = {
-  RUNNING: { label: "Corriendo", tone: "active", icon: "play" },
-  COMPLETED: { label: "Completado", tone: "done", icon: "check" },
-  EMPTY: { label: "Sin producir", tone: "waiting", icon: "alert" },
-  EXHAUSTED: { label: "Sin cupo", tone: "waiting", icon: "clock" },
-  AUTH: { label: "Sin sesión", tone: "blocked", icon: "alert" },
-  UNAVAILABLE: { label: "Servicio caído", tone: "waiting", icon: "alert" },
-  TIMED_OUT: { label: "Sin tiempo", tone: "waiting", icon: "clock" },
-  INTERRUPTED: { label: "Cortado", tone: "blocked", icon: "block" },
-  FAILED: { label: "Falló", tone: "blocked", icon: "block" },
+  RUNNING: { label: t("Corriendo"), tone: "active", icon: "play" },
+  COMPLETED: { label: t("Completado"), tone: "done", icon: "check" },
+  EMPTY: { label: t("Sin producir"), tone: "waiting", icon: "alert" },
+  EXHAUSTED: { label: t("Sin cupo"), tone: "waiting", icon: "clock" },
+  AUTH: { label: t("Sin sesión"), tone: "blocked", icon: "alert" },
+  UNAVAILABLE: { label: t("Servicio caído"), tone: "waiting", icon: "alert" },
+  TIMED_OUT: { label: t("Sin tiempo"), tone: "waiting", icon: "clock" },
+  INTERRUPTED: { label: t("Cortado"), tone: "blocked", icon: "block" },
+  FAILED: { label: t("Falló"), tone: "blocked", icon: "block" },
 };
 const VERDICT = {
   PASS: { label: "PASS", tone: "done", icon: "check" },
   FAIL: { label: "FAIL", tone: "blocked", icon: "block" },
-  BLOCKED: { label: "Sin juicio", tone: "waiting", icon: "alert" },
+  BLOCKED: { label: t("Sin juicio"), tone: "waiting", icon: "alert" },
 };
 const PHASE_KIND = {
-  exploracion: { label: "Exploración", icon: "compass" },
-  planeacion: { label: "Planeación", icon: "map" },
-  diseno: { label: "Diseño", icon: "star" },
-  desarrollo: { label: "Desarrollo", icon: "layers" },
-  verificacion: { label: "Verificación", icon: "shield" },
-  entrega: { label: "Entrega", icon: "rocket" },
+  exploracion: { label: t("Exploración"), icon: "compass" },
+  planeacion: { label: t("Planeación"), icon: "map" },
+  diseno: { label: t("Diseño"), icon: "star" },
+  desarrollo: { label: t("Desarrollo"), icon: "layers" },
+  verificacion: { label: t("Verificación"), icon: "shield" },
+  entrega: { label: t("Entrega"), icon: "rocket" },
 };
 const ROLE = {
-  orchestrator: { label: "orquestador", icon: "users" },
+  orchestrator: { label: t("orquestador"), icon: "users" },
   developer: { label: "developer", icon: "layers" },
   "ui-ux": { label: "ui-ux", icon: "star" },
   explorer: { label: "explorer", icon: "map" },
@@ -101,10 +101,10 @@ const ROLE = {
   debugger: { label: "debugger", icon: "bug" },
   hack: { label: "hack", icon: "alert" },
 };
-const SEVERITY = { critica: "Crítica", alta: "Alta", media: "Media", baja: "Baja" };
+const SEVERITY = { critica: t("Crítica"), alta: t("Alta"), media: t("Media"), baja: t("Baja") };
 // Tipo de evento de la actividad: icono y nombre del filtro.
 const ACTIVITY_ICON = { plan: "map", run: "layers", delegation: "send", audit: "shield", diagnosis: "bug", deploy: "rocket", live: "check", question: "question", answer: "check", exploration: "compass" };
-const ACTIVITY_LABEL = { plan: "Plan", run: "Código", delegation: "Delegaciones", audit: "Auditorías", diagnosis: "Diagnósticos", deploy: "Despliegues", live: "Pruebas reales", question: "Preguntas", answer: "Respuestas", exploration: "Exploración" };
+const ACTIVITY_LABEL = { plan: t("Plan"), run: t("Código"), delegation: t("Delegaciones"), audit: t("Auditorías"), diagnosis: t("Diagnósticos"), deploy: t("Despliegues"), live: t("Pruebas reales"), question: t("Preguntas"), answer: t("Respuestas"), exploration: t("Exploración") };
 
 const meta = (table, key) => table[key] ?? { label: String(key ?? "—"), tone: "muted", icon: "circle" };
 /** Un chip de estado; con `stateKey` (M3, 22.3.0), rebota cuando ese mismo chip cambia de estado. */
@@ -114,7 +114,7 @@ const chip = (table, key, { spin = false, stateKey = null } = {}) => {
   return `<span class="chip tone-${entry.tone}"${state}>${icon(entry.icon, spin && entry.tone === "active" ? "spin" : "")}${esc(entry.label)}</span>`;
 };
 const roleLabel = (role) => meta(ROLE, role).label;
-const kindLabel = (kind) => (kind ? meta(PHASE_KIND, kind).label : "Sin tipo");
+const kindLabel = (kind) => (kind ? meta(PHASE_KIND, kind).label : t("Sin tipo"));
 const toneOfUnit = (status) => meta(UNIT_STATUS, status).tone;
 
 // Tiempo
@@ -123,16 +123,16 @@ function ago(iso, now = Date.now()) {
   const date = toDate(iso);
   if (!date || Number.isNaN(date.getTime())) return "—";
   const seconds = Math.round((now - date.getTime()) / 1000);
-  if (seconds < 45) return "ahora mismo";
+  if (seconds < 45) return t("ahora mismo");
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `hace ${minutes} min`;
+  if (minutes < 60) return t`hace ${minutes} min`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `hace ${hours} h`;
+  if (hours < 24) return t`hace ${hours} h`;
   const days = Math.round(hours / 24);
-  if (days < 30) return `hace ${days} ${days === 1 ? "día" : "días"}`;
-  return date.toLocaleDateString();
+  if (days < 30) return t`hace ${days} ${either(days === 1, "día", "días")}`;
+  return date.toLocaleDateString(pageLocale);
 }
-const fullDate = (iso) => (iso ? new Date(iso).toLocaleString() : "");
+const fullDate = (iso) => (iso ? new Date(iso).toLocaleString(pageLocale) : "");
 const timeTag = (iso) => (iso ? `<time datetime="${esc(iso)}" title="${esc(fullDate(iso))}">${esc(ago(iso))}</time>` : "—");
 function duration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "—";
@@ -155,33 +155,33 @@ const tokenTotal = (tokens) => Object.values(tokens ?? {}).reduce((sum, value) =
 /** Un registro antiguo sin revisar puede guardar agentes vivos: la lista no se da por completa (C3, 21.0.0). */
 function pendingReview(paths = []) {
   if (!paths.length) return "";
-  const subject = paths.length === 1 ? "Un registro antiguo de subagentes está" : `${paths.length} registros antiguos de subagentes están`;
-  return `<div class="empty">${icon("alert")} ${subject} sin revisar: esta lista puede estar incompleta. `
-    + "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>";
+  const subject = paths.length === 1 ? t("Un registro antiguo de subagentes está") : t`${paths.length} registros antiguos de subagentes están`;
+  return t(p`<div class="empty">${t`${icon("alert")} ${subject} sin revisar: esta lista puede estar incompleta.`} `,
+    "Ejecuta <code>nilo upgrade --apply</code> y revisa los que no puedan verificarse.</div>");
 }
 
-const DEPLOY_STATUS = { DEPLOYED: { label: "Publicado", tone: "done", icon: "rocket" }, FAILED: { label: "Falló el último", tone: "blocked", icon: "rocket" }, PENDING: { label: "Por publicar", tone: "waiting", icon: "rocket" },
-  UNVERIFIED: { label: "Publicado, sin probar", tone: "waiting", icon: "rocket" }, LIVE_FAILED: { label: "Publicado, y su prueba falló", tone: "blocked", icon: "rocket" } };
+const DEPLOY_STATUS = { DEPLOYED: { label: t("Publicado"), tone: "done", icon: "rocket" }, FAILED: { label: t("Falló el último"), tone: "blocked", icon: "rocket" }, PENDING: { label: t("Por publicar"), tone: "waiting", icon: "rocket" },
+  UNVERIFIED: { label: t("Publicado, sin probar"), tone: "waiting", icon: "rocket" }, LIVE_FAILED: { label: t("Publicado, y su prueba falló"), tone: "blocked", icon: "rocket" } };
 // Cambios de estado que trae cada aviso en vivo (E1, 22.2.0): qué entidad, de qué estado a cuál y adónde lleva.
 const CHANGE_ENTITY = {
   initiative: { label: "Initiative", route: "trabajo", table: UNIT_STATUS },
-  phase: { label: "Fase", route: "trabajo", table: UNIT_STATUS },
-  block: { label: "Bloque", route: "trabajo", table: UNIT_STATUS },
+  phase: { label: t("Fase"), route: "trabajo", table: UNIT_STATUS },
+  block: { label: t("Bloque"), route: "trabajo", table: UNIT_STATUS },
   unit: { label: "Unit", route: "trabajo", table: UNIT_STATUS },
-  code_run: { label: "Ciclo", route: "trabajo", table: RUN_STATE },
-  delegation: { label: "Delegación", route: "agentes", table: DELEGATION_STATUS },
-  external_run: { label: "Run externo", route: "agentes", table: EXTERNAL_RUN_STATUS },
-  question: { label: "Pregunta", route: "decisiones", table: { OPEN: { label: "Abierta", tone: "waiting", icon: "question" } } },
-  subagent: { label: "Subagente", route: "agentes", table: { LIVE: { label: "Vivo", tone: "active", icon: "play" }, STALE: { label: "Caído", tone: "muted", icon: "minus" } } },
-  deploy: { label: "Despliegue", route: "ahora", table: DEPLOY_STATUS },
+  code_run: { label: t("Ciclo"), route: "trabajo", table: RUN_STATE },
+  delegation: { label: t("Delegación"), route: "agentes", table: DELEGATION_STATUS },
+  external_run: { label: t("Run externo"), route: "agentes", table: EXTERNAL_RUN_STATUS },
+  question: { label: t("Pregunta"), route: "decisiones", table: { OPEN: { label: t("Abierta"), tone: "waiting", icon: "question" } } },
+  subagent: { label: t("Subagente"), route: "agentes", table: { LIVE: { label: t("Vivo"), tone: "active", icon: "play" }, STALE: { label: t("Caído"), tone: "muted", icon: "minus" } } },
+  deploy: { label: t("Despliegue"), route: "ahora", table: DEPLOY_STATUS },
 };
 // Lo que significa que una entidad aparezca o deje de estar.
-const CHANGE_GONE = { question: "Respondida", subagent: "Terminó", delegation: "Retirada", external_run: "Fuera de la lista" };
+const CHANGE_GONE = { question: t("Respondida"), subagent: t("Terminó"), delegation: t("Retirada"), external_run: t("Fuera de la lista") };
 
 /** Una palabra para el valor de un campo cambiado: el estado de su tabla, la ronda o el veredicto. */
 function changeValue(change, value) {
-  if (value === null || value === undefined) return change.from === null ? "—" : CHANGE_GONE[change.entity] ?? "Retirada";
-  if (change.field === "round") return `ronda ${value}`;
+  if (value === null || value === undefined) return change.from === null ? "—" : CHANGE_GONE[change.entity] ?? t("Retirada");
+  if (change.field === "round") return t`ronda ${value}`;
   if (change.field === "audit") return meta(VERDICT, value).label;
   return meta(CHANGE_ENTITY[change.entity]?.table ?? {}, value).label;
 }
@@ -189,7 +189,7 @@ function changeValue(change, value) {
 /** El cambio en una línea: «Unit U-1 · En curso → Hecha»; si aparece, sólo su estado. */
 function changeText(change) {
   const entity = CHANGE_ENTITY[change.entity]?.label ?? change.entity;
-  const field = change.field === "audit" ? " · auditoría" : "";
+  const field = change.field === "audit" ? t(" · auditoría") : "";
   const states = change.from === null ? changeValue(change, change.to) : `${changeValue(change, change.from)} → ${changeValue(change, change.to)}`;
   return `${entity} ${change.label ?? change.id}${field} · ${states}`;
 }

@@ -3,6 +3,7 @@ import { modelClass, modelFamily } from "#agents/model-catalog";
 import { projectRoleProfile } from "#agents/model-profile";
 import { PROFILE_RISKS, PROVIDER_IDS, riskTier } from "#agents/roles";
 import { listDelegations } from "#agents/delegation-store";
+import { t } from "#core/texts";
 import { readOutcomes } from "#runtime/outcomes";
 import { totalTokens } from "#runtime/usage-formats";
 import { readUsage } from "#runtime/usage-ledger";
@@ -74,18 +75,18 @@ function judge({ role, risk, provider }, measured, current) {
   const using = shown.find((entry) => entry.current);
   const enough = shown.filter((entry) => entry.units >= MIN_UNITS);
   if (!using || using.units < MIN_UNITS || enough.length < 2) {
-    return { ...row, verdict: "insufficient-data", why: `hacen falta ${MIN_UNITS} units terminadas con lo que usas ahora (${label(current)}) y otras tantas con otra configuración` };
+    return { ...row, verdict: "insufficient-data", why: t`hacen falta ${MIN_UNITS} units terminadas con lo que usas ahora (${label(current)}) y otras tantas con otra configuración` };
   }
   // Con coste informado en todas, manda el coste: es la misma unidad para cualquier modelo.
   const unit = enough.every((entry) => entry.cost_usd !== null) ? "cost_usd" : "tokens";
   const best = [...enough].sort((left, right) => left[unit] - right[unit])[0];
   const saving = using[unit] ? 1 - best[unit] / using[unit] : 0;
-  if (best === using || saving < MIN_SAVING) return { ...row, verdict: "keep", why: `${label(current)} es lo que menos gasta hasta terminar, o la diferencia no llega al ${MIN_SAVING * 100} %` };
+  if (best === using || saving < MIN_SAVING) return { ...row, verdict: "keep", why: t`${label(current)} es lo que menos gasta hasta terminar, o la diferencia no llega al ${MIN_SAVING * 100} %` };
   const command = `nilo profile:set --role ${role} --risk ${risk} --model ${best.model}${best.effort ? ` --effort ${best.effort}` : ""}`;
   const times = (value) => value.toFixed(1).replace(".", ",");
-  const facts = `${label(best)} gastó un ${Math.round(saving * 100)} % menos hasta terminar que ${label(using)} (${best.units} y ${using.units} units), con ${times(best.returns)} vueltas por unit frente a ${times(using.returns)}`;
+  const facts = t`${label(best)} gastó un ${Math.round(saving * 100)} % menos hasta terminar que ${label(using)} (${best.units} y ${using.units} units), con ${times(best.returns)} vueltas por unit frente a ${times(using.returns)}`;
   if (unit === "tokens" && modelClass(provider, best.model) === "heavy" && modelClass(provider, using.model) !== "heavy") {
-    return { ...row, verdict: "heavier-model", why: `${facts}; pero es un modelo más pesado, sus tokens gastan más cupo y el proveedor no informó cuánto: no se propone`, command };
+    return { ...row, verdict: "heavier-model", why: t`${facts}; pero es un modelo más pesado, sus tokens gastan más cupo y el proveedor no informó cuánto: no se propone`, command };
   }
   return { ...row, verdict: "propose", saving_percent: Math.round(saving * 100), measured_in: unit, why: facts, command };
 }
@@ -106,9 +107,9 @@ export async function adviceFrom(root, { entries, outcomes, delegations = [], no
   const proposals = rows.filter((row) => row.verdict === "propose");
   const status = proposals.length ? "proposals" : rows.some((row) => row.verdict !== "insufficient-data") ? "keep" : "insufficient-data";
   return { status, days: WINDOW_DAYS, minimum_units: MIN_UNITS, proposals, compared: rows, excluded,
-    why: status === "proposals" ? "medido en este proyecto, hasta terminar cada tarea; decides tú: nada se cambia solo"
-      : status === "keep" ? "lo que usas es lo que mejor rinde de lo medido en este proyecto"
-        : `todavía no hay datos suficientes: hacen falta ${MIN_UNITS} units terminadas del mismo rol y riesgo con cada configuración` };
+    why: status === "proposals" ? t("medido en este proyecto, hasta terminar cada tarea; decides tú: nada se cambia solo")
+      : status === "keep" ? t("lo que usas es lo que mejor rinde de lo medido en este proyecto")
+        : t`todavía no hay datos suficientes: hacen falta ${MIN_UNITS} units terminadas del mismo rol y riesgo con cada configuración` };
 }
 
 /** `nilo profile:advice`. */

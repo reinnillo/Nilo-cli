@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { minimumFreeMemory } from "#agents/admission";
+import { t } from "#core/texts";
 import { appendBlockEntry } from "#work/block-record";
 import { withdrawSkips } from "#work/live-closing";
 import { PROJECT_GATE } from "#work/human-gate";
@@ -23,7 +24,7 @@ import { PERSONA_ENV, testPersona, withPersonaSession } from "#execution/test-pe
  * un resultado. Qué espera su recorrido lo sabe `#execution/deploy`, dueño de lo publicado.
  */
 
-const ASKED = { header: "Probar", question: "¿Autorizas que, después de cada publicación, Nilo pruebe tu sistema real como un usuario, con la prueba que tiene configurada este proyecto?" };
+const ASKED = { header: () => t("Probar"), question: () => t("¿Autorizas que, después de cada publicación, Nilo pruebe tu sistema real como un usuario, con la prueba que tiene configurada este proyecto?") };
 const KEEP = 5;
 const OUTPUT_TAIL = 4_000;
 /** Más grande no se mira por dentro: no se guarda. */
@@ -35,7 +36,7 @@ export async function configureLive({ project = ".", command, url, cleanup } = {
   const current = await livePlan(root);
   if ([command, url, cleanup].every((value) => value === undefined)) return { live_verification: current, authorization: await authorizationOf(root, current), persona: (await testPersona(root))?.label ?? null, last: (await readDeployState(root)).live ?? null };
   const plan = checkedPlan({ command: command ?? current?.command, base_url: url ?? current?.base_url, cleanup_command: cleanup ?? current?.cleanup_command });
-  if ([plan.command, plan.cleanup_command ?? ""].some((text) => redactSecrets(text) !== text)) throw failure("LIVE-SECRET-WRITTEN", "la orden lleva una clave escrita y la leería cualquier agente: la cuenta de prueba va en nilo persona:config");
+  if ([plan.command, plan.cleanup_command ?? ""].some((text) => redactSecrets(text) !== text)) throw failure("LIVE-SECRET-WRITTEN", t("la orden lleva una clave escrita y la leería cualquier agente: la cuenta de prueba va en nilo persona:config"));
   if ((await authorizationOf(root, plan)).status === "unasked") await askCommandAuthorization(root, { scope: AUTHORIZATION.scope, command: planText(plan), ...ASKED });
   const file = harnessPaths(root).config;
   const config = await readJson(file);
@@ -58,12 +59,12 @@ async function cleanEvidence(folder, cover) {
       const path = join(folder, name);
       if (entry.isDirectory()) { await walk(name); continue; }
       const drop = async (why) => { await rm(path, { force: true }); removed.push({ file: name, why }); };
-      if (!entry.isFile()) { await drop("no es un fichero"); continue; }
-      if ((await stat(path)).size > FILE_MAX) { await drop("pesa demasiado"); continue; }
+      if (!entry.isFile()) { await drop(t("no es un fichero")); continue; }
+      if ((await stat(path)).size > FILE_MAX) { await drop(t("pesa demasiado")); continue; }
       const bytes = await readFile(path);
-      if (cover && PACKED.some((start) => start.every((byte, index) => bytes[index] === byte))) { await drop("va comprimido y podría llevar la sesión de prueba"); continue; }
+      if (cover && PACKED.some((start) => start.every((byte, index) => bytes[index] === byte))) { await drop(t("va comprimido y podría llevar la sesión de prueba")); continue; }
       if (cover?.within(bytes)) {
-        if (bytes.subarray(0, 8_000).includes(0)) { await drop("llevaba la sesión de prueba"); continue; }
+        if (bytes.subarray(0, 8_000).includes(0)) { await drop(t("llevaba la sesión de prueba")); continue; }
         await writeFile(path, cover.hide(bytes.toString("utf8")));
       }
       files.push(name);
@@ -98,11 +99,11 @@ const runOrder = async (root, plan, command, { env, folder, session }) => runShe
 async function clean(root, plan, context) {
   const created = join(context.folder, CREATED);
   const list = await readFile(created, "utf8").catch(() => "");
-  if (!plan.cleanup_command) return /^[\s[\]{}]*$/.test(list) ? null : "el proyecto no dice cómo quitarlo";
+  if (!plan.cleanup_command) return /^[\s[\]{}]*$/.test(list) ? null : t("el proyecto no dice cómo quitarlo");
   // Cortado a medias puede haber creado algo sin apuntarlo: la limpieza corre igual, con la lista vacía.
   if (!list) await writeFile(created, "[]");
   const { exit_code: code, output } = await runOrder(root, plan, plan.cleanup_command, context);
-  return code === 0 ? null : `la limpieza falló (código ${code}): ${(context.session?.hide ?? redactSecrets)(output ?? "").trim().slice(-400)}`;
+  return code === 0 ? null : t`la limpieza falló (código ${code}): ${(context.session?.hide ?? redactSecrets)(output ?? "").trim().slice(-400)}`;
 }
 
 /** Corre el recorrido una vez, y después su limpieza. `session` es la de la cuenta de prueba, o null si el proyecto no declara ninguna. */
@@ -130,7 +131,7 @@ export async function verifyLive({ project = ".", env = process.env } = {}) {
 export async function cleanLeftovers({ project = ".", env = process.env } = {}) {
   const root = await resolveProject(project);
   return alone(root, env, async (plan) => {
-    if (!plan.cleanup_command) throw failure("LIVE-CLEANUP-MISSING", "el proyecto no dice cómo quitar lo que crea la prueba (nilo verify:config --cleanup TEXT)");
+    if (!plan.cleanup_command) throw failure("LIVE-CLEANUP-MISSING", t("el proyecto no dice cómo quitar lo que crea la prueba (nilo verify:config --cleanup TEXT)"));
     const { leftovers = [] } = await readDeployState(root);
     const each = async (session) => {
       const left = [];
@@ -148,14 +149,14 @@ export async function cleanLeftovers({ project = ".", env = process.env } = {}) 
 /** Lo que actúa sobre el sistema real: con su permiso y de uno en uno. */
 async function alone(root, env, act) {
   const plan = await livePlan(root);
-  if (!plan) throw failure("LIVE-NOT-CONFIGURED", "el proyecto no declara cómo se prueba lo publicado (nilo verify:config --command TEXT --url URL)");
-  await requireCommandAuthorization(root, { ...AUTHORIZATION, command: planText(plan), what: "probar el sistema real", env, ...ASKED });
+  if (!plan) throw failure("LIVE-NOT-CONFIGURED", t("el proyecto no declara cómo se prueba lo publicado (nilo verify:config --command TEXT --url URL)"));
+  await requireCommandAuthorization(root, { ...AUTHORIZATION, command: planText(plan), what: t("probar el sistema real"), env, ...ASKED });
   let entered = false;
   try {
     return await withLock(harnessPaths(root).locks, "live-run", () => { entered = true; return act(plan); }, { timeoutMs: 0 });
   } catch (error) {
     if (entered || error.code !== "LOCK-BUSY") throw error;
-    throw failure("LIVE-RUNNING", "el sistema publicado ya se está probando; espera a que termine");
+    throw failure("LIVE-RUNNING", t("el sistema publicado ya se está probando; espera a que termine"));
   }
 }
 
@@ -177,5 +178,5 @@ async function attempt(root, plan, env) {
   for (const block of targets) await appendBlockEntry(root, block, { kind: "live", ...entry });
   await recordLive(root, { ...entry, blocks: targets });
   if (passed) await withdrawSkips(root);
-  return { status: passed ? "PASS" : "FAIL", blocks: targets, ...entry, ...(passed ? {} : { next: "corrige la causa y publica de nuevo; si el fallo es del propio recorrido, corrígelo y repite nilo verify:live" }) };
+  return { status: passed ? "PASS" : "FAIL", blocks: targets, ...entry, ...(passed ? {} : { next: t("corrige la causa y publica de nuevo; si el fallo es del propio recorrido, corrígelo y repite nilo verify:live") }) };
 }

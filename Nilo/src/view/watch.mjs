@@ -2,6 +2,7 @@ import { watch } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { snapshotPaths } from "#core/snapshot";
+import { t } from "#core/texts";
 import { RAISE_WATCH_LIMIT, watchFolders } from "#core/watch-folders";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { viewRegistryPath } from "#runtime/view-registry";
@@ -66,8 +67,8 @@ const observeState = (path, options, listener) => (options.recursive && process.
 /** Por qué no se observa y cada cuánto se compara, para enseñárselo a quien mira. */
 export function describePolling({ code, every_seconds: seconds }) {
   const full = code === "ENOSPC" || code === "EMFILE";
-  return `${full ? "El sistema no deja vigilar más ficheros" : `No se pueden vigilar los ficheros (${code})`}: los cambios se ven cada ${seconds} segundos y no al momento.`
-    + (code === "ENOSPC" ? ` Para que vuelva a ser al momento: ${RAISE_WATCH_LIMIT}` : "");
+  return t`${full ? t("El sistema no deja vigilar más ficheros") : t`No se pueden vigilar los ficheros (${code})`}: los cambios se ven cada ${seconds} segundos y no al momento.`
+    + (code === "ENOSPC" ? t` Para que vuelva a ser al momento: ${RAISE_WATCH_LIMIT}` : "");
 }
 
 /**
@@ -108,7 +109,7 @@ export function watchState(root, { onChange, onPolling = () => {}, debounceMs = 
       poll = setTimeout(turn, Math.max(pollMs, (Date.now() - started) * POLL_SHARE));
       poll.unref?.();
     };
-    onPolling({ code: error?.code ?? "desconocido", every_seconds: Math.max(1, Math.round(pollMs / 1000)) });
+    onPolling({ code: error?.code ?? t("desconocido"), every_seconds: Math.max(1, Math.round(pollMs / 1000)) });
     poll = setTimeout(turn, 0);
   };
   try {

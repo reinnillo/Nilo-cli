@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { pageTexts } from "#view/bundle";
 
 /**
  * Lo mínimo para probar el JS de navegador de la vista en Node, sin
@@ -11,7 +12,7 @@ const ASSETS = new URL("../../assets/view/js/", import.meta.url);
 
 /** Carga `names` (relativos a `assets/view/js/`) y devuelve los nombres pedidos de su ámbito. */
 export async function loadScripts(names, exported, globals = {}) {
-  const code = (await Promise.all(names.map((name) => readFile(new URL(name, ASSETS), "utf8")))).join("\n");
+  const code = [await pageTexts(), ...await Promise.all(names.map((name) => readFile(new URL(name, ASSETS), "utf8")))].join("\n");
   const context = vm.createContext({ console, setTimeout, clearTimeout, ...globals });
   return vm.runInContext(`"use strict";\n${code}\n;({ ${exported.join(", ")} })`, context);
 }

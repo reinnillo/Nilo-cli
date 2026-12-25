@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { runCli } from "#agents/external-agents";
 import { machinePaths } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * El trabajo de un turno de chat en Windows (CH6, 1.8.0). Windows no tiene con qué
@@ -32,8 +33,8 @@ const distributions = ({ command, args, env }) => new Promise((done) => { execFi
 
 /** Por qué ahí no se llegó ni a empezar. */
 async function notStarted({ said, ...start }) {
-  if (!(await distributions(start)).length) return unavailable("wsl-missing", "falta WSL, el Linux de Windows, donde Nilo encierra al agente", ["wsl --install"]);
-  return unavailable("wsl-failed", `WSL no arranca${said.length ? ` (${said.at(-1).slice(0, 200)})` : ""}`);
+  if (!(await distributions(start)).length) return unavailable("wsl-missing", t("falta WSL, el Linux de Windows, donde Nilo encierra al agente"), ["wsl --install"]);
+  return unavailable("wsl-failed", t`WSL no arranca${said.length ? ` (${said.at(-1).slice(0, 200)})` : ""}`);
 }
 
 /** Lo de git de Windows sin lo que Linux vería cambiado cada fichero, o no sabría quién firma. */
@@ -75,15 +76,15 @@ export async function workInWsl({ id, turnId, root, env, show, secrets, provider
   child.stderr.setEncoding("utf8").on("data", (chunk) => { errors = `${errors}${chunk}`.slice(-4_000); });
   const code = await new Promise((done) => { child.once("error", () => done(null)); child.once("close", done); });
   clearTimeout(timer);
-  if (ready?.missing === "node") return inside(distro, unavailable("node-missing", `falta Node.js ${NODE} o posterior`, ["curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs"]), { command, args, env: environment });
+  if (ready?.missing === "node") return inside(distro, unavailable("node-missing", t`falta Node.js ${NODE} o posterior`, [t("curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs")]), { command, args, env: environment });
   if (ready?.wall) return inside(ready.distro, ready.wall);
-  if (!ready) return late ? unavailable("wsl-failed", "WSL tardó demasiado en arrancar") : notStarted({ command, args, env: environment, said: lines(errors) });
-  if (code !== 0) throw new Error(`se cortó lo que corría dentro de WSL${lines(errors).length ? ` (${lines(errors).at(-1)})` : ""}`);
+  if (!ready) return late ? unavailable("wsl-failed", t("WSL tardó demasiado en arrancar")) : notStarted({ command, args, env: environment, said: lines(errors) });
+  if (code !== 0) throw new Error(t`se cortó lo que corría dentro de WSL${lines(errors).length ? ` (${lines(errors).at(-1)})` : ""}`);
   return null;
 }
 
 /** Lo que falta dentro, dicho para quien lo lee desde fuera: en qué distribución, y cómo se entra. */
 async function inside(name, wall, start = null) {
-  const distro = name ?? (await distributions(start))[0] ?? "la predeterminada";
-  return { ...wall, why: `dentro de WSL (${distro}) ${wall.why}`, steps: wall.steps.length ? [`wsl -d ${distro}`, ...wall.steps, "Después, abre otra conversación con /nueva."] : [] };
+  const distro = name ?? (await distributions(start))[0] ?? t("la predeterminada");
+  return { ...wall, why: t`dentro de WSL (${distro}) ${wall.why}`, steps: wall.steps.length ? [`wsl -d ${distro}`, ...wall.steps, t("Después, abre otra conversación con /nueva.")] : [] };
 }

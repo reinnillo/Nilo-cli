@@ -3,6 +3,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { assertAttended } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * La exploración se propone, no se impone (EI1, 1.8.0). Hasta 1.7.5 una
@@ -51,13 +52,13 @@ export function explorationOfferReason({ open, report, offer }, { finished, larg
 export function explorationOfferPayload(reason, sessionId) {
   const plan = reason !== AFTER_WORK;
   return {
-    question: "¿Quieres que antes de seguir conozca bien tu proyecto? Miro qué hay, qué corre y qué conviene arreglar, sin cambiar nada, y te dejo un informe. Tarda y gasta cupo.",
-    without: "Sin ella trabajo igual, sabiendo menos: puedo no ver algo que ya existe o que ya está roto.",
+    question: t("¿Quieres que antes de seguir conozca bien tu proyecto? Miro qué hay, qué corre y qué conviene arreglar, sin cambiar nada, y te dejo un informe. Tarda y gasta cupo."),
+    without: t("Sin ella trabajo igual, sabiendo menos: puedo no ver algo que ya existe o que ya está roto."),
     commands: { now: `nilo explore --session-id ${sessionId}`, later: "nilo explore:offer --later", no: "nilo explore:offer --decline" },
     guide: "explore",
-    why: (plan ? "vas a lanzar un plan grande en un proyecto sin explorar: recuérdaselo antes, y si no contesta, sigue con el plan. "
-      : "el proyecto no se ha explorado: proponlo una vez, en una frase, al terminar lo que te haya pedido. ")
-      + "No la empieces sin su sí, y corre tú el comando de su respuesta",
+    why: (plan ? t("vas a lanzar un plan grande en un proyecto sin explorar: recuérdaselo antes, y si no contesta, sigue con el plan. ")
+      : t("el proyecto no se ha explorado: proponlo una vez, en una frase, al terminar lo que te haya pedido. "))
+      + t("No la empieces sin su sí, y corre tú el comando de su respuesta"),
   };
 }
 
@@ -72,9 +73,9 @@ export async function recordExplorationOffered(root, reason) {
  * grande. Para hacerla basta `nilo explore`, también después de un «no».
  */
 export async function answerExplorationOffer({ project = ".", answer, env = process.env, now = new Date() } = {}) {
-  assertAttended(env, "responder a la propuesta de explorar");
-  if (!["declined", "later"].includes(answer)) throw new Error("EXPLORE-OFFER-ANSWER: --decline (no la quiere) o --later (más adelante); si la quiere ahora, nilo explore");
+  assertAttended(env, t("responder a la propuesta de explorar"));
+  if (!["declined", "later"].includes(answer)) throw new Error(t("EXPLORE-OFFER-ANSWER: --decline (no la quiere) o --later (más adelante); si la quiere ahora, nilo explore"));
   const root = await resolveProject(project);
   await writeOffer(root, () => ({ answer: { choice: answer, at: now.toISOString() } }));
-  return { status: answer, project: root, why: answer === "declined" ? "No se vuelve a proponer; si un día la quiere, nilo explore." : "Se le recuerda sólo antes de un plan grande." };
+  return { status: answer, project: root, why: answer === "declined" ? t("No se vuelve a proponer; si un día la quiere, nilo explore.") : t("Se le recuerda sólo antes de un plan grande.") };
 }

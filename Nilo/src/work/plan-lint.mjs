@@ -1,3 +1,4 @@
+import { either, p, t } from "#core/texts";
 import { buildWorkspaceGraph } from "#execution/workspace-graph";
 import { commandNames } from "#execution/operation-cwd";
 import { isWholeProjectPattern, patternsIntersect } from "#execution/code-unit";
@@ -117,8 +118,8 @@ export async function planSignals(root, { units, items, graph = null }) {
     if (command) {
       const pkg = writePackage(workspace, item);
       if (pkg && !commandNames(command, pkg.path) && !commandNames(command, pkg.name)) {
-        add(item, "acceptance-broad", `${command} corre desde la raíz y no nombra ${pkg.path}, el paquete de su write-set: `
-          + "lee lo que cambian las demás units del proyecto. Acota el comando a ese paquete o declara acceptance.isolated con su motivo", isolationOf(item));
+        add(item, "acceptance-broad", t(p`${command} corre desde la raíz y no nombra ${pkg.path}, el paquete de su write-set: `,
+          "lee lo que cambian las demás units del proyecto. Acota el comando a ese paquete o declara acceptance.isolated con su motivo"), isolationOf(item));
       }
       // La misma regla que el lote (`sharesAcceptance`): si una declara su aceptación aislada, salen juntas.
       const colliding = others.filter((other) => acceptanceCommand(other) === command && !ordered(item.id, other.id)
@@ -126,21 +127,21 @@ export async function planSignals(root, { units, items, graph = null }) {
       if (colliding.length) {
         const justified = isolationOf(item) ?? (colliding.every((other) => isolationOf(other))
           ? colliding.map((other) => `${other.id}: ${isolationOf(other)}`).join("; ") : null);
-        add(item, "acceptance-collision", `${colliding.map((other) => other.id).join(", ")} se juzga${colliding.length > 1 ? "n" : ""} con el mismo ${command} `
-          + "y escribe otra cosa: cada una puede fallar por lo que la otra cambia a la vez. No salen en el mismo lote; "
-          + "acota cada aceptación a lo suyo, ordénalas con depends_on o declara acceptance.isolated", justified);
+        add(item, "acceptance-collision", t(p`${colliding.map((other) => other.id).join(", ")} se juzga${either(colliding.length > 1, "n", "")} con el mismo ${command} `,
+          "y escribe otra cosa: cada una puede fallar por lo que la otra cambia a la vez. No salen en el mismo lote; ",
+          "acota cada aceptación a lo suyo, ordénalas con depends_on o declara acceptance.isolated"), justified);
       }
       const same = open.filter((other) => acceptanceCommand(other) === command).length;
       if (same > TEMPLATE_LIMIT) {
-        add(item, "acceptance-template", `${same} units de la initiative usan ${command}: una aceptación copiada no dice qué comprueba cada una`);
+        add(item, "acceptance-template", t`${same} units de la initiative usan ${command}: una aceptación copiada no dice qué comprueba cada una`);
       }
     }
     if (item.kind === "code") {
       const reads = readsOf(item);
       for (const other of others) {
         if (ordered(item.id, other.id) || !overlaps(reads, writesOf(other))) continue;
-        add(item, "missing-dependency", `lee lo que escribe ${other.id} y no está ordenada con ella: según quién termine antes, `
-          + `trabaja sobre una versión u otra. Declara depends_on ${other.id} o independent_of con su motivo`, independence(item, other.id));
+        add(item, "missing-dependency", t(p`lee lo que escribe ${other.id} y no está ordenada con ella: según quién termine antes, `,
+          p`trabaja sobre una versión u otra. Declara depends_on ${other.id} o independent_of con su motivo`), independence(item, other.id));
       }
     }
   }
@@ -151,8 +152,8 @@ export async function planSignals(root, { units, items, graph = null }) {
 export function assertPlanSignals(signals) {
   const blocking = signals.filter((entry) => entry.blocking);
   if (!blocking.length) return;
-  const error = new Error(`PLAN-LINT-${blocking[0].signal.toUpperCase()}: el plan no se registra en riesgo alto hasta corregirlo o justificarlo `
-    + "en el execution_profile (acceptance.isolated o independent_of, con su motivo); no se escribió nada:\n"
+  const error = new Error(t(p`PLAN-LINT-${blocking[0].signal.toUpperCase()}: el plan no se registra en riesgo alto hasta corregirlo o justificarlo `,
+    "en el execution_profile (acceptance.isolated o independent_of, con su motivo); no se escribió nada:\n")
     + blocking.map((entry) => `  - ${entry.unit} ${entry.signal}: ${entry.detail}`).join("\n"));
   error.signals = blocking;
   throw error;
@@ -160,7 +161,7 @@ export function assertPlanSignals(signals) {
 
 /** Lo que se dice al planner de cada señal que no bloquea: el aviso de work:add y work:update. */
 export const signalAdvisories = (signals) => signals.filter((entry) => !entry.blocking)
-  .map((entry) => `${entry.signal}: ${entry.detail}${entry.justified ? ` (justificado: ${entry.justified})` : ""}`);
+  .map((entry) => `${entry.signal}: ${entry.detail}${entry.justified ? t` (justificado: ${entry.justified})` : ""}`);
 
 /**
  * Las señales de `unit` en su initiative, con ella dentro en lugar de la

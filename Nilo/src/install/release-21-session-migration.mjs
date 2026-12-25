@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { safeSessionName, legacySessionName } from "#core/session-key";
 import { exists } from "#core/paths";
+import { t } from "#core/texts";
 import { isLegacyRegistryName } from "#runtime/live-subagents";
 
 /** Los nombres antiguos no son identidad; sólo se migran registros que incluyen el id original. */
@@ -29,7 +30,7 @@ export async function sessionRegistryMigration(root) {
     const destination = join(directory, next);
     if (await exists(destination)) {
       const existing = await readFile(destination);
-      if (!existing.equals(content)) throw new Error(`SESSION-MIGRATION-CONFLICT: ${relative_path} y ${next} difieren`);
+      if (!existing.equals(content)) throw new Error(t`SESSION-MIGRATION-CONFLICT: ${relative_path} y ${next} difieren`);
     }
     targets.push({ relative_path: `.Nilo/runtime/context/${next}`, content });
     retirements.push({ relative_path, path });

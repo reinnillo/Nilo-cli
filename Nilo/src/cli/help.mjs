@@ -1,6 +1,7 @@
 import { usageError } from "#core/error-class";
+import { stored, t, wordings } from "#core/texts";
 import { VERSION } from "#core/version";
-import { acceptedFlags, usageEntries, help } from "#cli/usage";
+import { acceptedFlags, helpText, usageEntries } from "#cli/usage";
 
 /**
  * La ayuda que se lee (TR2, 1.7.3). `nilo --help` imprimía el texto entero, 885
@@ -15,35 +16,39 @@ import { acceptedFlags, usageEntries, help } from "#cli/usage";
 
 /** Los que usa una persona, con lo que hacen en una línea: son la ayuda corta. */
 const DAILY = Object.freeze({
-  next: "Qué toca ahora en este proyecto",
-  top: "Verlo en vivo en la terminal, y contestar lo que te espera",
-  view: "Verlo todo en el navegador: trabajo, agentes y consumo",
-  report: "Qué ha pasado desde la última vez que escribiste",
-  "human-gate:list": "Las preguntas que esperan tu respuesta",
-  "note:add": "Apuntar una idea o un pendiente",
-  "profile:show": "Qué modelo usa cada agente, y cómo cambiarlo",
-  "profile:advice": "Qué modelo te rinde más en este proyecto",
-  "account:list": "Tus cuentas y cuánto cupo les queda",
-  "account:use": "Cambiar de cuenta",
-  "account:share": "Repartir los agentes entre tus cuentas",
-  "resume:on": "Seguir solo cuando vuelva tu cupo",
-  "chat:open": "Seguir aquí lo que hablaste desde el celular",
-  "autonomy:status": "Qué hace Nilo sin ti, y cuándo",
+  next: t("Qué toca ahora en este proyecto"),
+  top: t("Verlo en vivo en la terminal, y contestar lo que te espera"),
+  view: t("Verlo todo en el navegador: trabajo, agentes y consumo"),
+  report: t("Qué ha pasado desde la última vez que escribiste"),
+  "human-gate:list": t("Las preguntas que esperan tu respuesta"),
+  "note:add": t("Apuntar una idea o un pendiente"),
+  "profile:show": t("Qué modelo usa cada agente, y cómo cambiarlo"),
+  "profile:advice": t("Qué modelo te rinde más en este proyecto"),
+  "account:list": t("Tus cuentas y cuánto cupo les queda"),
+  "account:use": t("Cambiar de cuenta"),
+  "account:share": t("Repartir los agentes entre tus cuentas"),
+  "resume:on": t("Seguir solo cuando vuelva tu cupo"),
+  "chat:open": t("Seguir aquí lo que hablaste desde el celular"),
+  "autonomy:status": t("Qué hace Nilo sin ti, y cuándo"),
 });
 const SETUP = Object.freeze({
-  setup: "Preparar un proyecto para trabajar con Nilo, paso a paso",
-  init: "Lo mismo sin preguntas, para un script o un agente",
-  "account:connect": "Conectar tus cuentas, con una guía paso a paso",
-  "autonomy:setup": "Dejar que Nilo trabaje solo en lo que elijas",
-  "chat:connect": "Hablar con Nilo desde tu celular",
-  doctor: "Comprobar que todo está bien, y qué hacer si no",
-  update: "Actualizar el programa y poner al día tus proyectos",
-  upgrade: "Poner al día sólo este proyecto",
-  completion: "Que el tabulador complete los comandos y tus nombres",
-  uninstall: "Quitar Nilo de un proyecto",
+  setup: t("Preparar un proyecto para trabajar con Nilo, paso a paso"),
+  init: t("Lo mismo sin preguntas, para un script o un agente"),
+  "account:connect": t("Conectar tus cuentas, con una guía paso a paso"),
+  "autonomy:setup": t("Dejar que Nilo trabaje solo en lo que elijas"),
+  "chat:connect": t("Hablar con Nilo desde tu celular"),
+  doctor: t("Comprobar que todo está bien, y qué hacer si no"),
+  update: t("Actualizar el programa y poner al día tus proyectos"),
+  upgrade: t("Poner al día sólo este proyecto"),
+  completion: t("Que el tabulador complete los comandos y tus nombres"),
+  language: t("En qué idioma te habla Nilo, y cambiarlo"),
+  uninstall: t("Quitar Nilo de un proyecto"),
 });
 
 const names = (text) => Object.freeze(text.trim().split(/\s+/));
+
+/** Los grupos por su nombre, que se puede escribir en los dos idiomas. */
+export const GROUP_NAMES = [stored("diario"), stored("instalacion"), stored("trabajo"), stored("agentes"), stored("interno")];
 
 /** Cada comando de la ayuda, en un solo grupo. */
 export const COMMAND_GROUPS = Object.freeze({
@@ -69,7 +74,7 @@ export const COMMAND_GROUPS = Object.freeze({
 /** El uso y el texto de cada comando, tal como están en la ayuda completa. */
 function sections() {
   const found = [];
-  for (const line of help.split("\n")) {
+  for (const line of helpText().split("\n")) {
     if (/^ {2}nilo [a-z]/.test(line)) found.push({ name: line.trim().split(/\s+/)[1], lines: [line.slice(2)] });
     else if (found.length && /^ {4}/.test(line)) found.at(-1).lines.push(line.slice(2));
     else if (/^\S/.test(line) && found.length) break;
@@ -87,9 +92,9 @@ const table = (rows) => rows.map(([name, text]) => `  ${name.padEnd(17)}  ${text
 
 /** `nilo help`: una pantalla. */
 export function shortHelp() {
-  return [`Nilo ${VERSION}`, "", "Uso: nilo COMANDO [opciones]", "", "A diario", ...table(Object.entries(DAILY)), "", "Instalar y mantener", ...table(Object.entries(SETUP)), "",
-    "Más ayuda", ...table([["help COMANDO", "Todo lo de un comando: nilo help account:use"], ["help GRUPO", `Por grupo: ${Object.keys(COMMAND_GROUPS).join(", ")}`], ["help --all", "La ayuda completa"]]), "",
-    "El trabajo lo hacen Claude Code o Codex: ábrelos en tu proyecto y pídelo.", ""].join("\n");
+  return [`Nilo ${VERSION}`, "", t("Uso: nilo COMANDO [opciones]"), "", t("A diario"), ...table(Object.entries(DAILY)), "", t("Instalar y mantener"), ...table(Object.entries(SETUP)), "",
+    t("Más ayuda"), ...table([[t("help COMANDO"), t("Todo lo de un comando: nilo help account:use")], [t("help GRUPO"), t`Por grupo: ${Object.keys(COMMAND_GROUPS).map((id) => t(id)).join(", ")}`], ["help --all", t("La ayuda completa")]]), "",
+    t("El trabajo lo hacen Claude Code o Codex: ábrelos en tu proyecto y pídelo."), ""].join("\n");
 }
 
 /** Los comandos de un grupo o de una familia (`profile`, `code:run`), cada uno con el principio de lo que hace. */
@@ -99,16 +104,17 @@ function listing(title, commands) {
     const text = commandSummary(name);
     const room = 78 - width - 4;
     return `  ${name.padEnd(width)}  ${text.length > room ? `${text.slice(0, room - 1).replace(/\s+\S*$/, "")}…` : text}`.trimEnd();
-  }), "", "Lo de uno: nilo help COMANDO", ""].join("\n");
+  }), "", t("Lo de uno: nilo help COMANDO"), ""].join("\n");
 }
 
 /** La ayuda de un comando, y nada más. Un grupo o una familia da su lista; null si no es nada. */
 export function helpFor(topic) {
   const own = sections().filter((entry) => entry.name === topic);
   if (own.length) return `${own.map((entry) => entry.lines.join("\n")).join("\n\n")}\n`;
-  if (Object.hasOwn(COMMAND_GROUPS, topic)) return listing(`Comandos de ${topic === "instalacion" ? "instalación" : topic}`, COMMAND_GROUPS[topic]);
+  const group = Object.keys(COMMAND_GROUPS).find((id) => wordings(id).includes(topic));
+  if (group) return listing(t`Comandos de ${group === "instalacion" ? t("instalación") : t(group)}`, COMMAND_GROUPS[group]);
   const family = [...new Set(usageEntries().map((entry) => entry.name).filter((name) => name.startsWith(`${topic}:`)))];
-  return family.length ? listing(`Comandos de ${topic}`, family) : null;
+  return family.length ? listing(t`Comandos de ${topic}`, family) : null;
 }
 
 /** Cuántas letras hay que cambiar, quitar, poner o intercambiar con la de al lado para pasar de una palabra a otra. */
@@ -132,19 +138,19 @@ function closest(word, known) {
 export function unknownCommand(command) {
   const commands = [...new Set(usageEntries().map((entry) => entry.name))];
   const near = closest(command, commands);
-  if (near) return usageError(`Comando desconocido: ${command}; quizá es \`nilo ${near}\``);
+  if (near) return usageError(t`Comando desconocido: ${command}; quizá es \`nilo ${near}\``);
   let family = command;
   while (family.includes(":")) {
     family = family.slice(0, family.lastIndexOf(":"));
     const siblings = commands.filter((name) => name.startsWith(`${family}:`));
-    if (siblings.length) return usageError(`Comando desconocido: ${command}; los de ${family} son ${siblings.join(", ")}: \`nilo help ${family}\``);
+    if (siblings.length) return usageError(t`Comando desconocido: ${command}; los de ${family} son ${siblings.join(", ")}: \`nilo help ${family}\``);
   }
-  return usageError(`Comando desconocido: ${command}; los que hay los da \`nilo help\``);
+  return usageError(t`Comando desconocido: ${command}; los que hay los da \`nilo help\``);
 }
 
 /** El de un argumento que el comando no conoce: la flag suya que más se le parece, o dónde ver las que admite. */
 export function unknownArgument(command, arg) {
   if (!usageEntries().some((entry) => entry.name === command)) return unknownCommand(command);
   const near = arg.startsWith("--") ? closest(arg, acceptedFlags(command)) : null;
-  return usageError(`Argumento desconocido: ${arg}; ${near ? `quizá es ${near}` : `los de ${command} los da \`nilo help ${command}\``}`);
+  return usageError(t`Argumento desconocido: ${arg}; ${near ? t`quizá es ${near}` : t`los de ${command} los da \`nilo help ${command}\``}`);
 }

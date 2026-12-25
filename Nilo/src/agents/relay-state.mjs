@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
 import { withLock } from "#core/lock";
 import { safeSessionName } from "#agents/session-context";
+import { t } from "#core/texts";
 
 /**
  * Estado de la autonomía de la sesión: quién está presente y el progreso con
@@ -38,7 +39,7 @@ export async function autonomySettings(root) {
 export async function configureAutonomy({ project = ".", enabled, presenceMinutes } = {}) {
   const root = await resolveProject(project);
   if (presenceMinutes !== undefined && !(Number.isInteger(presenceMinutes) && presenceMinutes > 0)) {
-    throw new Error("--presence-minutes debe ser un entero positivo");
+    throw new Error(t("--presence-minutes debe ser un entero positivo"));
   }
   if (enabled === undefined && presenceMinutes === undefined) return { status: "current", autonomy: await autonomySettings(root) };
   const path = harnessPaths(root).config;

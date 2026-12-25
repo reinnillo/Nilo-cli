@@ -1,4 +1,5 @@
 import { usageError } from "#core/error-class";
+import { p, t } from "#core/texts";
 import { interfaceHolds } from "#work/interfaces";
 import { isClaimLive } from "#work/claim-liveness";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
@@ -52,16 +53,16 @@ const MAY_HOLD_CLAIM = new Set(["orchestrator"]);
 
 /** Por qué la planificación no cambia un campo que no es suyo, con la vía que sí lo cambia. */
 const NOT_PLANNED_FIELDS = Object.freeze({
-  kind: "cambiar el kind cambia el contrato entero y la fase que admite la unit: crea la unit con el kind nuevo (nilo work:add --from FILE)",
-  status: "lo mueven el run, los claims y la historia de la unit, no la planificación; para retirarla: nilo work:remove --id ID --reason TEXT",
-  removal: "lo escribe nilo work:remove al retirar la unit",
-  relations: "las escriben los hallazgos (nilo finding:*)",
-  decisions: "las registra la sesión que decide (nilo decision:record)",
+  kind: t("cambiar el kind cambia el contrato entero y la fase que admite la unit: crea la unit con el kind nuevo (nilo work:add --from FILE)"),
+  status: t("lo mueven el run, los claims y la historia de la unit, no la planificación; para retirarla: nilo work:remove --id ID --reason TEXT"),
+  removal: t("lo escribe nilo work:remove al retirar la unit"),
+  relations: t("las escriben los hallazgos (nilo finding:*)"),
+  decisions: t("las registra la sesión que decide (nilo decision:record)"),
 });
 const CLASS_REASON = Object.freeze({
-  identity: "es identidad de la unit: se fija al crearla y nadie la cambia",
-  runtime: "lo escribe Nilo con sus comandos, no la planificación",
-  legacy: "es heredado y de sólo lectura",
+  identity: t("es identidad de la unit: se fija al crearla y nadie la cambia"),
+  runtime: t("lo escribe Nilo con sus comandos, no la planificación"),
+  legacy: t("es heredado y de sólo lectura"),
 });
 
 const invalid = (detail) => usageError(`WORK-UPDATE-INVALID: ${detail}`);
@@ -85,13 +86,13 @@ function fieldErrors(item, spec) {
   const errors = [];
   for (const name of Object.keys(spec)) {
     const fieldClassName = name === PLACEMENT ? "placement" : fieldClass(name);
-    if (!fieldClassName) errors.push(`${name}: no es un campo de la unit`);
+    if (!fieldClassName) errors.push(t`${name}: no es un campo de la unit`);
     else if (CLASS_REASON[fieldClassName]) errors.push(`${name}: ${NOT_PLANNED_FIELDS[name] ?? CLASS_REASON[fieldClassName]}`);
-    else if (!admitsField(name, kind)) errors.push(`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
+    else if (!admitsField(name, kind)) errors.push(t`${name}: sólo se admite con kind=${UNIT_FIELDS[name].kinds.join("|")}`);
     else if (fieldClassName === "contract" && !writableContract(kind).includes(name)) {
-      errors.push(`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
+      errors.push(t`${name}: en kind=code se deriva del code_unit; cámbialo en el code_unit`);
     // Qué rol admite una unit de código lo dice `validateWorkItem` (`CODE_ROLES`), igual que en work:add (U1, 21.2.1).
-    } else if (fieldClassName !== "placement" && !RULES[name]) errors.push(`${name}: todavía no tiene regla de cambio`);
+    } else if (fieldClassName !== "placement" && !RULES[name]) errors.push(t`${name}: todavía no tiene regla de cambio`);
   }
   return errors;
 }
@@ -118,14 +119,14 @@ const RULES = Object.freeze({
   deliverable: (value) => ({ deliverable: value }),
   // La lista nueva sustituye a la vigente; su juicio sobre el grafo es `assertDependencies`.
   depends_on: (value) => {
-    if (!Array.isArray(value)) throw invalid("depends_on debe ser la lista completa de referencias de las que depende la unit");
+    if (!Array.isArray(value)) throw invalid(t("depends_on debe ser la lista completa de referencias de las que depende la unit"));
     return { depends_on: [...new Set(value)].sort() };
   },
   // Lo que la unit necesita de otro proveedor (W1, 21.3.0); null lo quita. Su forma la valida la unit entera.
   needs_external: (value) => ({ needs_external: value }),
   // Las notas que la unit resuelve (NT2, 1.4.0): la lista nueva sustituye a la vigente; null o [] las quita.
   notes: (value) => {
-    if (value !== null && !Array.isArray(value)) throw invalid("notes debe ser la lista completa de las notas que la unit resuelve (N-NNN)");
+    if (value !== null && !Array.isArray(value)) throw invalid(t("notes debe ser la lista completa de las notas que la unit resuelve (N-NNN)"));
     const notes = [...new Set(value ?? [])].sort();
     return { notes: notes.length ? notes : undefined };
   },
@@ -166,8 +167,8 @@ async function updatedUnit(root, item, spec) {
 async function assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination = initiativeId }) {
   const contract = fields.filter((name) => fieldClass(name) === "contract");
   if (contract.length && (approved(item.status) || run?.state === "COMPLETED")) {
-    throw new Error(`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? ` con el run en ${run.state}` : ""}; `
-      + "el contrato vigente ya pasó su auditoría y cambiarlo no cambia lo que se aprobó. Lo que falte va en otra unit");
+    throw new Error(t(p`WORK-UPDATE-CERTIFIED: ${item.id} está en ${item.status}${run ? t` con el run en ${run.state}` : ""}; `,
+      "el contrato vigente ya pasó su auditoría y cambiarlo no cambia lo que se aprobó. Lo que falte va en otra unit"));
   }
   const { blocking } = reviewDefinition(next, { created: (await plannedWeight(root, next.write_set ?? [])).created });
   const below = fields.includes("risk") ? riskBelowScope(next) : null;
@@ -214,28 +215,28 @@ async function assertDependencies(root, { item, next, initiativeId }) {
   const own = phaseOf(item.id);
   const dependency = dependencyResolver(root);
   for (const id of added) {
-    if (id === item.id) { problems.push(`${id}: una unit no puede depender de sí misma`); continue; }
+    if (id === item.id) { problems.push(t`${id}: una unit no puede depender de sí misma`); continue; }
     const { status, satisfied, never } = await dependency(id, next);
-    if (status === null) { problems.push(`${id}: no existe la unit`); continue; }
+    if (status === null) { problems.push(t`${id}: no existe la unit`); continue; }
     if (never) {
-      problems.push(`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);
+      problems.push(t`${id}: está ${status} y no se va a terminar; una dependencia suya no se satisface nunca`);
       continue;
     }
     // Una parte de otra máquina (S3, 22.0.0) no vive en ninguna fase de aquí: sólo cuenta el claim ya pasado.
     if (isPartRef(id)) {
-      if (PAST_THE_CLAIM.has(item.status) && !satisfied) problems.push(`${id}: la parte está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias`);
+      if (PAST_THE_CLAIM.has(item.status) && !satisfied) problems.push(t`${id}: la parte está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias`);
       continue;
     }
     const found = await getWorkItem(root, id);
     const theirs = found.initiative_id === initiativeId && !found.archived ? phaseOf(id) : null;
     if (own && theirs && nodeNumber(theirs) > nodeNumber(own)) {
-      problems.push(`${id}: vive en la fase ${theirs.id} y ${item.id} en la ${own.id}, anterior; next no abre ${theirs.id} hasta cerrar ${own.id}, `
-        + "así que la unit no se lanzaría nunca. Mueve una de las dos de fase o deja la dependencia fuera");
+      problems.push(t(p`${id}: vive en la fase ${theirs.id} y ${item.id} en la ${own.id}, anterior; next no abre ${theirs.id} hasta cerrar ${own.id}, `,
+        "así que la unit no se lanzaría nunca. Mueve una de las dos de fase o deja la dependencia fuera"));
       continue;
     }
     if (PAST_THE_CLAIM.has(item.status) && !satisfied) {
-      problems.push(`${id}: está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias, `
-        + "así que la dependencia no la retendría. Espera a que termine o deja la dependencia fuera");
+      problems.push(t(p`${id}: está ${status} y ${item.id} está ${item.status}; su claim ya pasó el control de dependencias, `,
+        "así que la dependencia no la retendría. Espera a que termine o deja la dependencia fuera"));
     }
   }
   if (!problems.length) {
@@ -243,11 +244,11 @@ async function assertDependencies(root, { item, next, initiativeId }) {
     try { detectCycles(withDependencies(entries, await dependencyRefs(root)), await archivedStatuses(harnessPaths(root))); }
     catch (error) {
       if (!error.cycle) throw error;
-      problems.push(`${added.join(", ")}: cierra un ${error.message}`);
+      problems.push(t`${added.join(", ")}: cierra un ${error.message}`);
     }
   }
   if (problems.length) {
-    const error = new Error(`WORK-UPDATE-DEPENDENCY: ${problems.length} dependencia(s) que ${item.id} no admite; no se escribió nada:\n`
+    const error = new Error(t`WORK-UPDATE-DEPENDENCY: ${problems.length} dependencia(s) que ${item.id} no admite; no se escribió nada:\n`
       + problems.map((entry) => `  - ${entry}`).join("\n"));
     error.errors = problems;
     throw error;
@@ -275,33 +276,33 @@ const positionIn = (initiativeId, tree, id) => {
  */
 async function movedUnit(root, { item, next, initiativeId, value, sessionId }) {
   const { errors, fail } = specErrors();
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail(PLACEMENT, "debe ser un objeto con initiative, phase y block", null);
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(PLACEMENT, t("debe ser un objeto con initiative, phase y block"), null);
   const where = placementWhere(value, fail);
   reviewPlacementNodes(where, fail);
   if (errors.length) throw workAddSpecError(errors, PLACEMENT, "WORK-UPDATE-INVALID");
   const { initiativeId: destination, ...levels } = placementOptions(where);
   if (destination !== initiativeId && item.id.startsWith(`${initiativeId}/`)) {
-    throw new Error(`UNIT-PLACE-CROSS-INITIATIVE: ${item.id} pertenece a ${initiativeId} por su referencia y no se mueve a ${destination}; `
-      + `crea la unit en ${destination} con work:add`);
+    throw new Error(t(p`UNIT-PLACE-CROSS-INITIATIVE: ${item.id} pertenece a ${initiativeId} por su referencia y no se mueve a ${destination}; `,
+      p`crea la unit en ${destination} con work:add`));
   }
   const placement = normalizePlacement(levels);
   const origin = await readInitiativeTree(root, initiativeId);
   const destinationTree = (await readInitiativeTree(root, destination))?.tree ?? await readArchivedTree(root, destination);
   let prepared = null;
   if (!destinationTree) {
-    if (where.stream === undefined) throw new Error("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título");
+    if (where.stream === undefined) throw new Error(t("STREAM-REQUIRED: una initiative nueva necesita placement.stream con id y título"));
     prepared = await prepareStream(root, where.stream, { sessionId });
     placement.stream = prepared.stream.id;
   } else if (where.stream !== undefined) {
     const id = typeof where.stream === "string" ? where.stream : where.stream?.id;
-    if (id !== destinationTree.stream) throw new Error("STREAM-ASSIGN-REQUIRED: la initiative conserva su frente; usa nilo stream:assign");
+    if (id !== destinationTree.stream) throw new Error(t("STREAM-ASSIGN-REQUIRED: la initiative conserva su frente; usa nilo stream:assign"));
   }
   const before = positionIn(initiativeId, origin?.tree, item.id);
   if (destination !== initiativeId) {
     await assertInitiativeAvailable(root, destination);
     if (origin) {
       const [hold] = interfaceHolds(origin.tree, item.id);
-      if (hold) throw new Error(`UNIT-PLACE-INTERFACE: ${hold.detail} de la interfaz ${hold.id}, que vive en ${initiativeId}; ${hold.remedy}`);
+      if (hold) throw new Error(t`UNIT-PLACE-INTERFACE: ${hold.detail} de la interfaz ${hold.id}, que vive en ${initiativeId}; ${hold.remedy}`);
       const left = structuredClone(origin.tree);
       removeUnitFromTree(left, item.id);
       const items = new Map([...(await unitLocations(root)).values()].filter((entry) => entry.initiative_id === initiativeId && entry.item.id !== item.id)
@@ -324,7 +325,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
   if (!spec || typeof spec !== "object" || Array.isArray(spec) || !Object.keys(spec).length) {
-    throw invalid("--from debe ser un objeto JSON con los campos que cambian, p. ej. {\"risk\":\"high\"}");
+    throw invalid(t("--from debe ser un objeto JSON con los campos que cambian, p. ej. {\"risk\":\"high\"}"));
   }
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
@@ -332,16 +333,16 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     // Lo que se cambia se juzga sobre lo que escribieron los comandos, no sobre una edición a mano.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     if (isClosed(item.status)) {
-      throw new Error(`WORK-UPDATE-CLOSED: ${id} está en ${item.status}; una unit cerrada no cambia. Lo que falte va en otra unit (nilo work:add --from FILE)`);
+      throw new Error(t`WORK-UPDATE-CLOSED: ${id} está en ${item.status}; una unit cerrada no cambia. Lo que falte va en otra unit (nilo work:add --from FILE)`);
     }
     const claim = await liveClaimOf(root, id);
     if (claim && !MAY_HOLD_CLAIM.has(claim.role)) {
-      throw new Error(`WORK-UPDATE-CLAIM-LIVE: ${claim.owner} tiene el claim vivo de ${claim.role} sobre ${id}; su trabajo se `
-        + `juzgaría contra otra unit. Que lo suelte antes: nilo release --id ${id} --claim-id UUID --owner ${claim.owner}`);
+      throw new Error(t(p`WORK-UPDATE-CLAIM-LIVE: ${claim.owner} tiene el claim vivo de ${claim.role} sobre ${id}; su trabajo se `,
+        p`juzgaría contra otra unit. Que lo suelte antes: nilo release --id ${id} --claim-id UUID --owner ${claim.owner}`));
     }
     const errors = fieldErrors(item, spec);
     if (errors.length) {
-      const error = usageError(`WORK-UPDATE-FIELD: ${errors.length} campo(s) que work:update no cambia en ${id}; no se escribió nada:\n`
+      const error = usageError(t`WORK-UPDATE-FIELD: ${errors.length} campo(s) que work:update no cambia en ${id}; no se escribió nada:\n`
         + errors.map((entry) => `  - ${entry}`).join("\n"));
       error.errors = errors;
       throw error;
@@ -351,7 +352,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const move = placed ? await movedUnit(root, { item, next, initiativeId, value: spec[PLACEMENT], sessionId }) : null;
     if (move?.moved) fields.push(PLACEMENT);
     if (move && move.destination !== initiativeId) await assertStoreIntegrity(root, { initiatives: [move.destination] });
-    if (!fields.length) throw new Error(`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
+    if (!fields.length) throw new Error(t`WORK-UPDATE-UNCHANGED: lo que trae el fichero es lo vigente de ${id}; no se escribió nada`);
     fields.sort();
     const run = item.kind === "code" ? await runOf(root, id) : null;
     const advisory = await assertClassRules(root, { item, next, fields, run, initiativeId, placed, destination: move?.destination ?? initiativeId });
@@ -371,10 +372,10 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     const widened = open && scopeOnlyWidens(item, next, fields);
     if (widened) {
       const amended = await widenRunContract({ project: root, id, runId: run.run_id, actor: actor.agent_id,
-        reason: `alcance ampliado: ${change.reason}`, unit: next.code_unit, contractSha256: change.to_sha256 });
+        reason: t`alcance ampliado: ${change.reason}`, unit: next.code_unit, contractSha256: change.to_sha256 });
       change.run = { ...change.run, widened: true, state_after: amended.state };
     } else if (open) {
-      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: `contrato cambiado: ${change.reason}`,
+      await endRunByPlanning({ project: root, id, runId: run.run_id, actor: actor.agent_id, reason: t`contrato cambiado: ${change.reason}`,
         event: CONTRACT_AMEND_EVENT, contractSha256: change.to_sha256 });
     }
     // Se relee: cerrar el run mueve el estado de la unit.

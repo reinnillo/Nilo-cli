@@ -7,6 +7,7 @@ import { listDelegations } from "#agents/delegation-store";
 import { heldInitiative } from "#agents/relay-state";
 import { assertAttended, machinePaths, sameRoot } from "#autonomy/machine";
 import { ensureLinger, installTimer, resumeTimer, uninstallTimer } from "#autonomy/timer";
+import { t } from "#core/texts";
 
 /**
  * Las citas para seguir cuando vuelva el cupo (MC7, 1.7.3).
@@ -69,7 +70,7 @@ export const resumeEnabled = async (root, env = process.env) => (await readResum
 
 /** `nilo resume:on|off`: si este proyecto sigue solo al volver el cupo. Apagarlo anula sus citas y termina lo que haya reanudado. */
 export async function setResume({ project = ".", enabled, env = process.env, now = Date.now(), platform = process.platform, run = systemRun, ...system } = {}) {
-  assertAttended(env, enabled ? "encender la reanudación" : "apagar la reanudación");
+  assertAttended(env, enabled ? t("encender la reanudación") : t("apagar la reanudación"));
   const root = await resolveProject(project);
   // En Linux, sin linger el temporizador no corre con la sesión cerrada, que es justo cuando hace falta.
   if (enabled && platform === "linux") ensureLinger({ env, run });
@@ -84,9 +85,9 @@ export async function setResume({ project = ".", enabled, env = process.env, now
     return value;
   }, { env, now, platform, run, ...system });
   return enabled
-    ? { status: "on", project: root, why: "Si una conversación de este proyecto se corta por el cupo mientras trabaja una initiative, Nilo la reanuda a la hora en que vuelve y sigue sólo con esa initiative, en su rama. "
-      + "Publicar, desplegar y borrar te esperan a ti. Si vuelves antes, no hace nada. Se apaga con nilo resume:off", appointments: projectAppointments(store, root) }
-    : { status: "off", project: root, cancelled, why: "Nilo no seguirá solo en este proyecto; lo que estuviera reanudado se detiene" };
+    ? { status: "on", project: root, why: t("Si una conversación de este proyecto se corta por el cupo mientras trabaja una initiative, Nilo la reanuda a la hora en que vuelve y sigue sólo con esa initiative, en su rama. ",
+      "Publicar, desplegar y borrar te esperan a ti. Si vuelves antes, no hace nada. Se apaga con nilo resume:off"), appointments: projectAppointments(store, root) }
+    : { status: "off", project: root, cancelled, why: t("Nilo no seguirá solo en este proyecto; lo que estuviera reanudado se detiene") };
 }
 
 const projectAppointments = (store, root) => store.appointments.filter((entry) => sameRoot(entry.root, root));

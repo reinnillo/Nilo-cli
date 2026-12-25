@@ -1,6 +1,7 @@
 import { usageError } from "#core/error-class";
 import { sha256 } from "#core/json";
 import { changesSinceBrief, rememberBrief, stampBrief } from "#agents/brief-freshness";
+import { t, toAgent } from "#core/texts";
 import { ownFilesRule } from "#work/runtime-areas";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
@@ -40,10 +41,10 @@ export { BRIEF_ROLES };
  * con su contexto entero, y varios agentes en paralelo se pararon procesos
  * unos a otros.
  */
-export const EXECUTION_RULES = Object.freeze([
-  "Comandos largos (suites, builds) en primer plano con su timeout; sin Monitor ni esperas en segundo plano: cada reanudación se paga entera.",
-  "Detén sólo los procesos que lanzaste tú, y al acabar cierra los que abriste para probar; un contenedor, con --rm --label nilo.test=$NILO_SESSION_ID.",
-]);
+export const EXECUTION_RULES = toAgent(() => Object.freeze([
+  t("Comandos largos (suites, builds) en primer plano con su timeout; sin Monitor ni esperas en segundo plano: cada reanudación se paga entera."),
+  t("Detén sólo los procesos que lanzaste tú, y al acabar cierra los que abriste para probar; un contenedor, con --rm --label nilo.test=$NILO_SESSION_ID."),
+]));
 
 /** Las reglas en una línea, para el prompt de un lanzamiento sin brief. */
 export const executionRulesLine = () => EXECUTION_RULES.join(" ");
@@ -80,7 +81,7 @@ async function architectureSection(root, scope) {
   const contracts = await listArchitectureContracts(root);
   const touched = contracts.filter((contract) => scope.write.some((pattern) => contract.app === "." || pattern.startsWith(`${contract.app}/`) || pattern === contract.app));
   return touched.map((contract) => ({ ...contractBrief(contract),
-    how: "el contrato manda sobre la tarea: escribe dentro de su colocación y sus reglas; lo protegido no se toca; lo que no quepa se escala" }));
+    how: t("el contrato manda sobre la tarea: escribe dentro de su colocación y sus reglas; lo protegido no se toca; lo que no quepa se escala") }));
 }
 
 function lastDelivered(run) {
@@ -88,7 +89,7 @@ function lastDelivered(run) {
 }
 
 async function auditorSections(root, item, run, scope) {
-  if (!run) throw new Error(`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que auditar`);
+  if (!run) throw new Error(t`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que auditar`);
   const round = lastDelivered(run);
   const changed = round?.developer?.diff?.changed_paths ?? [];
   const sections = {
@@ -137,7 +138,7 @@ function lineRefs(text, scope) {
 }
 
 async function debuggerSections(root, item, run, scope) {
-  if (!run) throw new Error(`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que depurar`);
+  if (!run) throw new Error(t`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que depurar`);
   const failed = (run.rounds ?? []).filter((round) => round.audit && round.audit.result !== "PASS");
   const sections = {
     state: run.state,
@@ -164,7 +165,7 @@ export async function externalBriefSection(root, item) {
     runs: runs.map((run) => ({ run: run.run_id, provider: run.provider, status: run.status,
       out: `${run.out ?? `.Nilo/runtime/external/${run.run_id}/out`}/`, ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), last_message: run.last_message_file ?? `.Nilo/runtime/external/${run.run_id}/stdout.log`,
       produced: (run.produced ?? []).map((path) => (run.status === "COMPLETED" ? { path } : { path, partial: true })) })),
-    how: "Lo producido es un insumo: llévalo a tu write-set dentro de tu unit; lo partial es de un run que no terminó bien" };
+    how: t("Lo producido es un insumo: llévalo a tu write-set dentro de tu unit; lo partial es de un run que no terminó bien") };
 }
 
 // El agente UI/UX trabaja su unit de código con el mismo ciclo que el developer (R1, 14.0.0).
@@ -199,14 +200,14 @@ async function citedBy(root, item, run, sections, scope) {
   const version = (value) => sha256(JSON.stringify(value)).slice(0, 16);
   const decisions = { "la definición de la unit": version(run?.unit ?? item.code_unit ?? [item.goal, item.write_set, item.acceptance]) };
   for (const { mark, request, response } of await interfaceBrief(root, item.id)) decisions[`lo acordado en ${mark.split("@")[0]}`] = version([request, response]);
-  for (const round of run?.rounds ?? []) if (round.audit) decisions[`auditoría de la ronda ${round.round}`] = round.audit.result;
-  for (const round of run?.debug_rounds ?? []) decisions[`diagnóstico ${round.index}`] = round.outcome;
+  for (const round of run?.rounds ?? []) if (round.audit) decisions[t`auditoría de la ronda ${round.round}`] = round.audit.result;
+  for (const round of run?.debug_rounds ?? []) decisions[t`diagnóstico ${round.index}`] = round.outcome;
   return { paths, decisions };
 }
 
 async function composeBrief({ project = ".", role, id, budget } = {}) {
-  if (!BRIEF_ROLES.includes(role)) throw retiredRoleError(role) ?? new Error(`--role debe ser ${BRIEF_ROLES.join(", ")}`);
-  if (typeof id !== "string" || !id) throw usageError("brief requiere --id UNIT");
+  if (!BRIEF_ROLES.includes(role)) throw retiredRoleError(role) ?? new Error(t`--role debe ser ${BRIEF_ROLES.join(", ")}`);
+  if (typeof id !== "string" || !id) throw usageError(t("brief requiere --id UNIT"));
   const root = await resolveProject(project);
   const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
   const run = await readCodeRun(root, id).catch(() => null);
@@ -226,7 +227,7 @@ async function composeBrief({ project = ".", role, id, budget } = {}) {
     if (size(brief) <= limit) break;
     if (brief[section] === undefined) continue;
     delete brief[section];
-    omitted.push({ section, reason: "presupuesto", how: built.how[section] ?? `nilo brief --role ${role} --id ${id} --budget ${limit * 2}` });
+    omitted.push({ section, reason: t("presupuesto"), how: built.how[section] ?? `nilo brief --role ${role} --id ${id} --budget ${limit * 2}` });
   }
   return { root, stamps, brief: { ...brief,
     ...(omitted.length ? { omitted } : {}), budget: { limit, bytes: size(brief), ...(size(brief) > limit ? { exceeded: true } : {}) } } };

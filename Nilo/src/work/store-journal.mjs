@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { exists } from "#core/paths";
 import { scmFor } from "#core/scm";
 import * as journal from "#core/store-journal";
+import { t } from "#core/texts";
 
 /**
  * Diario del almacén de trabajo (I1, 10.0.0): `.Nilo/work/journal/<initiative>.jsonl`.
@@ -56,9 +57,9 @@ export const WORK_STORE = Object.freeze({
   restore: (root, path) => scmFor(root).restoreHint(path),
   errorCode: "WORK-STORE-OUT-OF-BAND",
   eventCode: "WORK-STORE-EVENT",
-  label: "el almacén de trabajo",
-  commands: "work:add, work:update, work:remove o work:plan:write",
-  create: "crea la unit con work:add o el árbol con work:plan:write",
+  label: t("el almacén de trabajo"),
+  commands: t("work:add, work:update, work:remove o work:plan:write"),
+  create: t("crea la unit con work:add o el árbol con work:plan:write"),
 });
 export const WORK_STORE_DRAFTS = ".Nilo/runtime/planning/";
 

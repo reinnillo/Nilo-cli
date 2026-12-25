@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { projectTree } from "#core/project-boundary";
-import { ARCHITECTURES, NOT_UNITS, appPath as at, declarationBases, ecosystemApps, placementOf, toolConfigs } from "#quality/architecture";
+import { t } from "#core/texts";
+import { appPath as at, ARCHITECTURES, declarationBases, ecosystemApps, NOT_UNITS, placementOf, titlesOf, toolConfigs } from "#quality/architecture";
 
 /**
  * Qué arquitectura tiene hoy cada app (A2, 22.8.0), sin modelo y con evidencia
@@ -157,7 +158,7 @@ export function declaredDocuments(root, app, files = projectTree(root).files) {
         for (const [id, entry] of Object.entries(ARCHITECTURES)) {
           // «Fijar la actual» no es una arquitectura que un documento pueda nombrar.
           if (id === "current") continue;
-          if (!architectures.some((known) => known.architecture === id) && [entry.title, ...entry.known_as].some((name) => (typeof name === "string" ? line.includes(name) : name.test(line)))) {
+          if (!architectures.some((known) => known.architecture === id) && [...titlesOf(id), ...entry.known_as].some((name) => (typeof name === "string" ? line.includes(name) : name.test(line)))) {
             architectures.push({ architecture: id, evidence: `${path}:${number}` });
           }
         }
@@ -248,7 +249,7 @@ export function detectAppArchitecture(root, app, apps = ecosystemApps(root), { p
 
 /** ¿Es una app web o un servicio? Lo dicen sus dependencias, o sus carpetas si no las declara. */
 function appKind(root, app, planned = []) {
-  if (app.ecosystem !== "npm") return "servicio";
+  if (app.ecosystem !== "npm") return t("servicio");
   const manifest = (() => { try { return JSON.parse(readFileSync(join(root, at(app.directory, "package.json")), "utf8")); } catch { return {}; } })();
   const names = Object.keys({ ...(manifest.dependencies ?? {}), ...(manifest.devDependencies ?? {}) });
   if (names.some((name) => ["react", "vue", "svelte", "@angular/core", "vite", "next", "nuxt", "solid-js", "preact"].includes(name))) return "web";
@@ -291,9 +292,9 @@ export function declaredBy(detection, architecture) {
 
 /** Lo que entra al registro de lo existente si se elige `architecture`: lo que hoy ya la rompe, en palabras del propietario. */
 export function baselineSummary(detection, architecture) {
-  if (architecture === "current") return "nada: lo que hay queda como está";
+  if (architecture === "current") return t("nada: lo que hay queda como está");
   const count = detection.cross_feature.length + detection.catch_all.length;
-  return count ? `lo que hoy no cumple (${count} cruces o carpetas mezcladas) queda registrado y sólo puede bajar` : "lo que hoy no cumple queda registrado y sólo puede bajar";
+  return count ? t`lo que hoy no cumple (${count} cruces o carpetas mezcladas) queda registrado y sólo puede bajar` : t("lo que hoy no cumple queda registrado y sólo puede bajar");
 }
 
 

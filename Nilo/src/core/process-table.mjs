@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { systemRun } from "#core/system";
+import { t } from "#core/texts";
 
 /**
  * La tabla de procesos del sistema (RC1, 1.8.0): quién es un proceso, más allá
@@ -178,7 +179,7 @@ function windowsListing() {
       child.ref(); child.stdout.ref?.();
       child.stdin.end("\n");
       const code = await closed;
-      if (failure || code !== 0) throw new Error(`PROCESS-LIST-FAILED: no se pudieron listar los procesos: ${failure?.message ?? `powershell salió ${code}`}`);
+      if (failure || code !== 0) throw new Error(t`PROCESS-LIST-FAILED: no se pudieron listar los procesos: ${failure?.message ?? t`powershell salió ${code}`}`);
       return text.split(/\r?\n/).filter(Boolean).map((line) => {
         const [pid, ppid, start, memory, name, ...rest] = line.split("|");
         const command = rest.join("|");

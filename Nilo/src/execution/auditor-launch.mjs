@@ -5,6 +5,7 @@ import { createDelegation } from "#agents/agents";
 import { listDelegations, readAgentSession } from "#agents/delegation-store";
 import { startRoleRun } from "#agents/external-agents";
 import { observeDetached } from "#agents/role-executor";
+import { t } from "#core/texts";
 import { freeAuditorUnits } from "#work/auditor-runs";
 import { liveLeases } from "#agents/relay-state";
 import { delegationCovers } from "#agents/delegation-scope";
@@ -32,7 +33,7 @@ export async function launchAuditor({ root, block, sessionId, env = process.env,
   try {
     if (!(await freeAuditorUnits(root, block)).length) return null;
     const session = await readAgentSession(root, sessionId);
-    if (!session) return { launched: false, reason: `no hay sesión ${sessionId} que firme su delegación` };
+    if (!session) return { launched: false, reason: t`no hay sesión ${sessionId} que firme su delegación` };
     // Arranca la CLI para observarla, como mucho una vez al día; fuera del candado.
     await observeDetached(root, { role: "auditor", principal: session.provider, env, ...(observe ? { observe } : {}) });
     // De una en una por bloque: la segunda entrega ve lo que ya encargó la primera y no lanza otro auditor para lo mismo.
@@ -41,7 +42,7 @@ export async function launchAuditor({ root, block, sessionId, env = process.env,
       if (!units.length) return null;
       const delegation = await createDelegation({ project: root, sessionId, block, role: "auditor", detached: true, env, startRun,
         agentId: `auditor-${block.split("/").at(-1)}-${randomUUID().slice(0, 8)}`,
-        objective: `Juzgar lo entregado de riesgo alto del bloque ${block}: ${units.join(", ")}` });
+        objective: t`Juzgar lo entregado de riesgo alto del bloque ${block}: ${units.join(", ")}` });
       return { launched: true, agent_id: delegation.agent_id, delegation_id: delegation.delegation_id, units: delegation.work_item_ids,
         run_id: delegation.external_run, next: delegation.launch.status_command };
     }, { timeoutMs: 20_000 });

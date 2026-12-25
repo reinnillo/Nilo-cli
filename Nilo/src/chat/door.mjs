@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { SECURITY_HEADERS } from "#core/http";
+import { t } from "#core/texts";
 
 /**
  * La puerta de un canal al que llegan peticiones, en vez de salir Nilo a
@@ -48,12 +49,12 @@ export async function openDoor({ adapter, data, arrive, pairing = false, env = p
     } catch (error) {
       if (response.headersSent) return response.end();
       // Lo que no está previsto se dice sin detalles: quien pregunta puede no ser él.
-      return answer(response, error.status ?? 500, { error: { code: error.status ? error.code : "CHAT-DOOR-FAILED", message: error.status ? error.message : "Nilo no pudo atenderlo. Inténtalo otra vez." } });
+      return answer(response, error.status ?? 500, { error: { code: error.status ? error.code : "CHAT-DOOR-FAILED", message: error.status ? error.message : t("Nilo no pudo atenderlo. Inténtalo otra vez.") } });
     }
   });
   server.maxConnections = 200;
   try { await listening(server, data.port); } catch (error) {
-    throw error.code === "EADDRINUSE" ? new Error(`el puerto ${data.port} de este equipo lo está usando otro programa`) : error;
+    throw error.code === "EADDRINUSE" ? new Error(t`el puerto ${data.port} de este equipo lo está usando otro programa`) : error;
   }
   return { heard: () => new Promise((done) => { waiting.push(done); }),
     close: () => new Promise((done) => { waiting = []; server.closeAllConnections(); server.close(() => done()); }) };

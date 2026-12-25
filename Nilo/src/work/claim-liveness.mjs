@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { exists, harnessPaths } from "#core/paths";
 import { scopedText } from "#core/read-scope";
 import { listExternalRuns } from "#agents/external-runs";
+import { p, t } from "#core/texts";
 import { allLiveSubagents } from "#runtime/live-subagents";
 import { liveBlockRunClaims } from "#work/block-runs";
 
@@ -67,5 +68,5 @@ export const expiredClaimNotice = (claim) => ({ unit: claim.work_item_id ?? clai
   expires_at: claim.expires_at, returns_to: claim.previous_status ?? "READY" });
 
 /** El mismo aviso, en una frase. */
-export const describeExpiredClaim = (notice) => `la reserva de ${notice.unit} (${notice.role}, ${notice.owner}) venció el ${notice.expires_at} y su titular ya no trabaja: `
-  + `la unit vuelve a ${notice.returns_to} en cuanto alguien la reclame o se pida nilo next`;
+export const describeExpiredClaim = (notice) => t(p`la reserva de ${notice.unit} (${notice.role}, ${notice.owner}) venció el ${notice.expires_at} y su titular ya no trabaja: `,
+  p`la unit vuelve a ${notice.returns_to} en cuanto alguien la reclame o se pida nilo next`);

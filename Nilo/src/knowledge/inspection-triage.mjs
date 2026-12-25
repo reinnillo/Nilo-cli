@@ -4,6 +4,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { assertAttended, assertInspectionAllowed } from "#autonomy/machine";
+import { sameText, t } from "#core/texts";
 import { AUTHORIZE, DENY, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
@@ -44,13 +45,13 @@ import { sentence } from "#knowledge/findings-ledger";
  * el candidato. No es mantenimiento de un defecto: es estructura.
  */
 function reorganizationSpec(finding, authorization) {
-  return { goal: `Reorganizar ${finding.subject} (${finding.id})`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
+  return { goal: t`Reorganizar ${finding.subject} (${finding.id})`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
     writeSet: [EXPLORATION_SCOPE], acceptance: [
-      `${finding.id} (${finding.subject}): ${finding.proof}. ${finding.impact}. Autorizado por el propietario en ${authorization} como mejora.`,
-      `Abre una initiative de reorganización de ${finding.subject} (guía initiatives) con tu sesión, y planifícala como units de código con intent refactor: conservan el comportamiento y su aceptación pasa en la base y en el candidato.`,
-      "No mezcles funcionalidad nueva en esas units: lo que el archivo necesite además va en otra initiative, que depende de esta.",
-      `Qué hacer: ${finding.action}.`,
-      "Registra la entrega con nilo history:record.",
+      t`${finding.id} (${finding.subject}): ${finding.proof}. ${finding.impact}. Autorizado por el propietario en ${authorization} como mejora.`,
+      t`Abre una initiative de reorganización de ${finding.subject} (guía initiatives) con tu sesión, y planifícala como units de código con intent refactor: conservan el comportamiento y su aceptación pasa en la base y en el candidato.`,
+      t("No mezcles funcionalidad nueva en esas units: lo que el archivo necesite además va en otra initiative, que depende de esta."),
+      t`Qué hacer: ${finding.action}.`,
+      t("Registra la entrega con nilo history:record."),
     ] };
 }
 
@@ -60,13 +61,13 @@ const workSpec = (finding, authorization, initiative) => (finding.dimension === 
 
 /** La unit de mantenimiento de un hallazgo: el orchestrator lo diagnostica y planifica su arreglo como units de código. */
 function maintenanceSpec(finding, authorization, initiative) {
-  return { goal: `Arreglar ${finding.id}: ${finding.title}`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
+  return { goal: t`Arreglar ${finding.id}: ${finding.title}`, kind: "general", risk: "medium", deliverable: "report", assignedRole: "orchestrator",
     writeSet: [EXPLORATION_SCOPE], acceptance: [
-      `${finding.id} (${finding.subject}): ${finding.impact}. Autorizado por el propietario en ${authorization}.`,
-      `Diagnostica la causa y planifica el arreglo como units de código de la initiative ${initiative} con tu sesión (nilo work:add --initiative ${initiative}).`,
-      "Si el arreglo tocaría algo vivo, producción o datos, o borraría algo, no lo planifiques: pregúntalo en el Human-Gate.",
-      `Qué hacer: ${finding.action}.`,
-      "Registra la entrega con nilo history:record.",
+      t`${finding.id} (${finding.subject}): ${finding.impact}. Autorizado por el propietario en ${authorization}.`,
+      t`Diagnostica la causa y planifica el arreglo como units de código de la initiative ${initiative} con tu sesión (nilo work:add --initiative ${initiative}).`,
+      t("Si el arreglo tocaría algo vivo, producción o datos, o borraría algo, no lo planifiques: pregúntalo en el Human-Gate."),
+      t`Qué hacer: ${finding.action}.`,
+      t("Registra la entrega con nilo history:record."),
     ] };
 }
 
@@ -76,10 +77,10 @@ async function placer(root, initiative, createdBy, day) {
   return async (spec) => {
     const tree = where ? null : await readInitiativeTree(root, initiative);
     const placement = where ? { phase: where.phase.id, block: where.block.id } : {
-      ...(tree ? {} : { initiativePurpose: "Arreglar lo que la inspección encontró y el propietario autorizó",
-        initiativeRelease: "Cada hallazgo autorizado arreglado, a la espera de que el propietario lo publique" }),
-      phaseTitle: `Hallazgos autorizados el ${day}`, phaseKind: "planeacion", phaseDeliverable: "El arreglo de cada hallazgo planificado como units de código",
-      phaseExitCriteria: "Cada hallazgo de la fase tiene su arreglo planificado o su pregunta", blockTitle: "Diagnóstico de los hallazgos", blockScope: [EXPLORATION_SCOPE] };
+      ...(tree ? {} : { initiativePurpose: t("Arreglar lo que la inspección encontró y el propietario autorizó"),
+        initiativeRelease: t("Cada hallazgo autorizado arreglado, a la espera de que el propietario lo publique") }),
+      phaseTitle: t`Hallazgos autorizados el ${day}`, phaseKind: "planeacion", phaseDeliverable: t("El arreglo de cada hallazgo planificado como units de código"),
+      phaseExitCriteria: t("Cada hallazgo de la fase tiene su arreglo planificado o su pregunta"), blockTitle: t("Diagnóstico de los hallazgos"), blockScope: [EXPLORATION_SCOPE] };
     const unit = await createComposedUnit(root, { ...spec, initiativeId: initiative, ...placement }, { createdBy });
     where ??= locateUnitInTree((await readInitiativeTree(root, initiative)).tree, unit.id);
     return unit;
@@ -91,8 +92,8 @@ const summaryPath = (root) => join(harnessPaths(root).exploration, SUMMARY_FILE)
 async function writeSummary(root, summary, now) {
   await mkdir(harnessPaths(root).exploration, { recursive: true });
   await writeFile(summaryPath(root), summary.text
-    ? `# Resumen de la inspección\n\nGenerado el ${now.toISOString()} desde el registro de hallazgos.\n\n${summary.text}\n`
-    : `# Resumen de la inspección\n\nGenerado el ${now.toISOString()}: nada espera tu decisión.\n`, "utf8");
+    ? t`# Resumen de la inspección\n\nGenerado el ${now.toISOString()} desde el registro de hallazgos.\n\n${summary.text}\n`
+    : t`# Resumen de la inspección\n\nGenerado el ${now.toISOString()}: nada espera tu decisión.\n`, "utf8");
   return `.Nilo/exploration/${SUMMARY_FILE}`;
 }
 
@@ -110,9 +111,9 @@ async function applyDecision(root, finding, { decision, initiative = MAINTENANCE
     // Aplazado: no es trabajo ni se descarta; queda en una nota con lo que es, su prueba y qué pasa si se deja, y lo
     // que pase después es de la nota. Sale de la pregunta como uno descartado.
     const deferred = await deferToNote(root, { title: sentence(finding.title), kind: finding.class === "mejora" ? "mejora" : "error",
-      paths: finding.paths ?? [], origin: `hallazgo ${finding.id} de la inspección, aplazado por el propietario en ${authorization}`, now: () => now,
-      body: [`${finding.id} (${finding.subject}): ${sentence(finding.title)}.`, `Prueba: ${sentence(finding.proof)}.`,
-        `Si se deja: ${sentence(finding.impact)}.`, `Propuesta: ${sentence(finding.action)}.`].join("\n\n") });
+      paths: finding.paths ?? [], origin: t`hallazgo ${finding.id} de la inspección, aplazado por el propietario en ${authorization}`, now: () => now,
+      body: [`${finding.id} (${finding.subject}): ${sentence(finding.title)}.`, t`Prueba: ${sentence(finding.proof)}.`,
+        t`Si se deja: ${sentence(finding.impact)}.`, t`Propuesta: ${sentence(finding.action)}.`].join("\n\n") });
     await annotateExplorationFinding(root, finding.id, { decision: "deferred", status: "deferred", deferred_at: now.toISOString(), note: deferred.note.id });
     return { finding: finding.id, decision: "deferred", note: deferred.note.id, note_status: deferred.status };
   }
@@ -132,21 +133,21 @@ async function applyDecision(root, finding, { decision, initiative = MAINTENANCE
  */
 export async function triageInspection({ project = ".", sessionId, env = process.env, now = new Date() } = {}) {
   const root = await resolveProject(project);
-  await assertInspectionAllowed(root, env, "el triage de la inspección");
+  await assertInspectionAllowed(root, env, t("el triage de la inspección"));
   const authority = await requirePlanningAuthority(root, { sessionId });
   const applied = [];
   const gate = await readHumanGate(root, PROJECT_GATE);
   for (const finding of (await listExplorationFindings(root)).filter((entry) => awaitsDecision(entry) && entry.gate)) {
     const answer = gate.questions.find((question) => question.id === finding.gate.question_id)?.answer;
     if (!answer) continue;
-    applied.push(await applyDecision(root, finding, { decision: answer.choice === AUTHORIZE ? "authorize" : "decline", authorization: finding.gate.question_id, sessionId, now }));
+    applied.push(await applyDecision(root, finding, { decision: sameText(answer.choice, AUTHORIZE) ? "authorize" : "decline", authorization: finding.gate.question_id, sessionId, now }));
   }
   const summary = await inspectionSummary(root);
   const file = await writeSummary(root, summary, now);
   const closed = await closeModelInspection(root, { now, by: authority.session.session_id });
   return { pending: summary.pending.map((entry) => entry.id), summary: file, ...(applied.length ? { applied } : {}),
     ...(closed ? { inspection: closed.id, baseline: closed.head } : {}),
-    then: summary.pending.length ? "los hallazgos esperan la decisión del propietario: se le avisa en su próxima conversación" : "nada espera al propietario" };
+    then: summary.pending.length ? t("los hallazgos esperan la decisión del propietario: se le avisa en su próxima conversación") : t("nada espera al propietario") };
 }
 
 /**
@@ -156,14 +157,14 @@ export async function triageInspection({ project = ".", sessionId, env = process
  * sesión desatendida: la decisión es suya.
  */
 export async function decideInspection({ project = ".", sessionId, finding: id, decision, initiative, env = process.env, now = new Date() } = {}) {
-  assertAttended(env, "decidir un hallazgo de la inspección");
-  if (!["authorize", "decline", "later"].includes(decision)) throw new Error("INSPECT-DECISION-REQUIRED: di --authorize, --decline o --later");
-  if (decision !== "authorize" && initiative) throw new Error("INSPECT-DECISION-INVALID: --initiative sólo acompaña a --authorize");
+  assertAttended(env, t("decidir un hallazgo de la inspección"));
+  if (!["authorize", "decline", "later"].includes(decision)) throw new Error(t("INSPECT-DECISION-REQUIRED: di --authorize, --decline o --later"));
+  if (decision !== "authorize" && initiative) throw new Error(t("INSPECT-DECISION-INVALID: --initiative sólo acompaña a --authorize"));
   const root = await resolveProject(project);
   const finding = await readExplorationFinding(root, id);
   if (!awaitsDecision(finding)) {
-    const decided = { authorized: "autorizado", deferred: `aplazado en la nota ${finding.note}` }[finding.decision] ?? "descartado";
-    throw new Error(`INSPECT-DECISION-CLOSED: ${id} no espera decisión (${finding.decision ? `ya está ${decided}` : finding.status})`);
+    const decided = { authorized: t("autorizado"), deferred: t`aplazado en la nota ${finding.note}` }[finding.decision] ?? t("descartado");
+    throw new Error(t`INSPECT-DECISION-CLOSED: ${id} no espera decisión (${finding.decision ? t`ya está ${decided}` : finding.status})`);
   }
   const result = await applyDecision(root, finding, { decision, initiative: initiative ?? MAINTENANCE_INITIATIVE,
     authorization: "nilo inspect:decide", sessionId, now });
@@ -171,7 +172,7 @@ export async function decideInspection({ project = ".", sessionId, finding: id, 
   // de una autorización: aplazar es no autorizar ahora, con la nota que lo guarda.
   if (finding.gate && !(await readHumanGate(root, PROJECT_GATE)).questions.find((question) => question.id === finding.gate.question_id)?.answer) {
     await answerHumanGate({ project: root, initiative: PROJECT_GATE, questionId: finding.gate.question_id, choice: decision === "authorize" ? AUTHORIZE : DENY,
-      ...(result.note ? { note: `Aplazado: queda en la nota ${result.note}` } : {}) });
+      ...(result.note ? { note: t`Aplazado: queda en la nota ${result.note}` } : {}) });
   }
   await writeSummary(root, await inspectionSummary(root), now);
   return result;
@@ -194,6 +195,6 @@ export async function inspectionNotice(root, sessionId) {
     if (seen[sessionId] === summary.fingerprint) return null;
     seen[sessionId] = summary.fingerprint;
     await writeJsonAtomic(path, { sessions: seen });
-    return `${summary.text}\nCuéntaselo al propietario y pregúntale qué decide; aplica su respuesta con ${summary.command}.`;
+    return t`${summary.text}\nCuéntaselo al propietario y pregúntale qué decide; aplica su respuesta con ${summary.command}.`;
   });
 }

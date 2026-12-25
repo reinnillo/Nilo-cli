@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { HOST_ENV, hostPath } from "#core/host-paths";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { workTurn } from "#chat/turn";
+import { t } from "#core/texts";
 
 /**
  * El lado de Linux de un turno de Windows (CH6, 1.8.0): lo arranca `#chat/wsl` dentro de
@@ -41,10 +42,10 @@ async function installed(name) {
 /** Lo que impediría trabajar aquí, antes de poner el encierro. */
 async function missing() {
   const { name, command } = EXTERNAL_AGENTS[request.provider];
-  if (Math.abs(Date.now() - request.now) > CLOCK_MS) return refuse("wsl-clock", "el reloj va a otra hora que el de Windows. Se arregla cerrándolo, desde Windows, con `wsl --shutdown`");
-  if (!root || !await access(join(root, ".Nilo"), constants.W_OK).then(() => true, () => false)) return refuse("project-unreachable", "no se llega a la carpeta de este proyecto");
-  if (!await installed("git")) return refuse("git-missing", "falta git", ["sudo apt install git"]);
-  if (!await installed(command)) return refuse("cli-missing", `falta ${name}`, [INSTALL[request.provider], EXTERNAL_AGENTS[request.provider].auth.login]);
+  if (Math.abs(Date.now() - request.now) > CLOCK_MS) return refuse("wsl-clock", t("el reloj va a otra hora que el de Windows. Se arregla cerrándolo, desde Windows, con `wsl --shutdown`"));
+  if (!root || !await access(join(root, ".Nilo"), constants.W_OK).then(() => true, () => false)) return refuse("project-unreachable", t("no se llega a la carpeta de este proyecto"));
+  if (!await installed("git")) return refuse("git-missing", t("falta git"), ["sudo apt install git"]);
+  if (!await installed(command)) return refuse("cli-missing", t`falta ${name}`, [INSTALL[request.provider], EXTERNAL_AGENTS[request.provider].auth.login]);
   return null;
 }
 

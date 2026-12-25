@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { t } from "#core/texts";
 
 /**
  * Lo que no tiene vuelta atrás (PX1, 1.8.0): un solo catálogo de órdenes delicadas.
@@ -16,11 +17,11 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
  */
 
 export const DELICATE_CLASSES = Object.freeze({
-  publish: "publica o envía algo en tu nombre",
-  data: "cambia o borra datos de una base que no parece local",
-  infrastructure: "cambia servicios, permisos o la red de un equipo",
-  delete: "borra o reescribe algo que no se recupera",
-  secrets: "lee claves de producción",
+  get publish() { return t("publica o envía algo en tu nombre"); },
+  get data() { return t("cambia o borra datos de una base que no parece local"); },
+  get infrastructure() { return t("cambia servicios, permisos o la red de un equipo"); },
+  get delete() { return t("borra o reescribe algo que no se recupera"); },
+  get secrets() { return t("lee claves de producción"); },
 });
 
 /**

@@ -3,6 +3,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { readJson } from "#core/json";
 import { exists } from "#core/paths";
 import { SKIP_DIRECTORIES } from "#core/project-boundary";
+import { t } from "#core/texts";
 import { archiveRetired } from "#install/release-13-migration";
 import { unitLocations } from "#work/unit-storage";
 import { isOpenStatus } from "#work/unit-states";
@@ -70,8 +71,8 @@ export async function release16Archive(root) {
   const archive = await archiveRetired(root, { archiveDirectory: LEGACY_ARCHIVE_16, directories: RETIRED.directories, files: RETIRED.files,
     harnessFiles: RETIRED.shipped });
   const report = open.length ? { open_requests: open, archive: `${LEGACY_ARCHIVE_16}/requests`,
-    next: "las peticiones entre servicios se retiraron: lo que pedía cada una abierta lo planifica el planner como units de esta instalación "
-      + "(nilo work:add --from PATH), con su texto como dato no confiable" } : null;
+    next: t("las peticiones entre servicios se retiraron: lo que pedía cada una abierta lo planifica el planner como units de esta instalación ",
+      "(nilo work:add --from PATH), con su texto como dato no confiable") } : null;
   return { ...archive, report };
 }
 
@@ -160,7 +161,7 @@ export async function ecosystemArchive(root) {
     directories.push(`${governance}/.Nilo`);
   }
   const report = { root, services, archive: `${LEGACY_ARCHIVE_16}/services`,
-    next: "la raíz es la instalación y los servicios son repos bajo ella: lo que cada servicio tenía abierto (open_units, open_requests) "
-      + "lo replanifica el planner aquí como units (nilo work:add --from PATH), y su estado anterior queda archivado" };
+    next: t("la raíz es la instalación y los servicios son repos bajo ella: lo que cada servicio tenía abierto (open_units, open_requests) ",
+      "lo replanifica el planner aquí como units (nilo work:add --from PATH), y su estado anterior queda archivado") };
   return { targets, retirements, directories, services: services.map((service) => join(root, service.path)), report };
 }

@@ -1,6 +1,7 @@
 import { usageError } from "#core/error-class";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { p, t } from "#core/texts";
 import { pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { UI_ROLE } from "#agents/roles";
 
@@ -15,7 +16,7 @@ export async function readUiPaths(root) {
   const config = await readJson(harnessPaths(root).config).catch(() => null);
   const paths = config?.ui?.paths ?? [];
   if (!Array.isArray(paths) || paths.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw usageError("UI-PATHS-INVALID: config.ui.paths debe ser una lista de patrones de ruta (nilo ui:paths --path PATTERN)");
+    throw usageError(t("UI-PATHS-INVALID: config.ui.paths debe ser una lista de patrones de ruta (nilo ui:paths --path PATTERN)"));
   }
   return paths;
 }
@@ -33,7 +34,7 @@ async function visualSignals(root) {
   const config = await readJson(harnessPaths(root).config);
   const signals = config.ui?.visual_signals ?? [];
   if (!Array.isArray(signals) || signals.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw usageError("UI-VISUAL-SIGNALS-INVALID: config.ui.visual_signals debe ser una lista de patrones de ruta");
+    throw usageError(t("UI-VISUAL-SIGNALS-INVALID: config.ui.visual_signals debe ser una lista de patrones de ruta"));
   }
   return [...VISUAL_SIGNALS, ...signals];
 }
@@ -48,17 +49,17 @@ export async function uiPathsProblem(root, item, writePaths) {
     const visual = writePaths.filter((path) => signals.some((pattern) => /[*?]/.test(path)
       ? patternsIntersect(path, pattern) : pathMatchesPattern(path, pattern)));
     if (visual.length) return { code: "UI-VISUAL-MISMATCH",
-      message: `UI-VISUAL-MISMATCH: visual: false contradice las señales visuales de ${visual.join(", ")}; `
-        + "separa lo visual en una unit visual: true del agente UI/UX o precisa el write-set de la lógica" };
+      message: t(p`UI-VISUAL-MISMATCH: visual: false contradice las señales visuales de ${visual.join(", ")}; `,
+        "separa lo visual en una unit visual: true del agente UI/UX o precisa el write-set de la lógica") };
     if (item.assigned_role === "developer" || item.assigned_role === UI_ROLE) return null;
   }
   if (item.assigned_role === UI_ROLE) return null;
   const uiPaths = await readUiPaths(root);
   const touched = writePaths.filter((path) => uiPaths.some((pattern) => patternsIntersect(path, pattern)));
   if (!touched.length && item.visual !== true) return null;
-  const subject = touched.length ? `${touched.join(", ")} escribe rutas de interfaz (config.ui.paths: ${uiPaths.join(", ")})` : "la unit declara visual: true";
-  return { code: "UI-PATHS-RESERVED", message: `UI-PATHS-RESERVED: ${subject}, `
-    + `que sólo escribe el agente UI/UX: asígnale la unit (assigned_role: ${UI_ROLE}) o saca la interfaz de su write-set en una unit suya` };
+  const subject = touched.length ? t`${touched.join(", ")} escribe rutas de interfaz (config.ui.paths: ${uiPaths.join(", ")})` : t("la unit declara visual: true");
+  return { code: "UI-PATHS-RESERVED", message: t(p`UI-PATHS-RESERVED: ${subject}, `,
+    p`que sólo escribe el agente UI/UX: asígnale la unit (assigned_role: ${UI_ROLE}) o saca la interfaz de su write-set en una unit suya`) };
 }
 
 /** `nilo ui:paths [--path PATTERN ...]`: sin --path las lee; con --path las fija, deduplicadas y ordenadas. */

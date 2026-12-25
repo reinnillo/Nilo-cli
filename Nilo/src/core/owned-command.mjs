@@ -8,6 +8,7 @@ import { RUN_MARK, familyWatch, pidExists, processIdentity, windowsFamily, windo
 import { onTermination } from "#core/processes";
 import { scmFor } from "#core/scm";
 import { systemRun } from "#core/system";
+import { t } from "#core/texts";
 
 /**
  * El dueño de un comando del proyecto y de su árbol temporal (RC1, 1.8.0).
@@ -64,7 +65,7 @@ export async function closeFound(find) {
     if (windows) {
       // Windows no tiene un aviso para un programa sin ventana, y volver a listar cuesta otro segundo: `/T` alcanza lo que lanzaran.
       systemRun("taskkill", ["/F", "/T", ...found.flatMap(({ pid }) => ["/PID", String(pid)])]);
-      if (!await goneWithin(found, NOTICE_MS)) throw new Error(`PROCESS-STOP-FAILED: siguen vivos ${found.filter(({ pid }) => isAlive(pid)).map(({ pid, name }) => `${name} (${pid})`).join(", ")}`);
+      if (!await goneWithin(found, NOTICE_MS)) throw new Error(t`PROCESS-STOP-FAILED: siguen vivos ${found.filter(({ pid }) => isAlive(pid)).map(({ pid, name }) => `${name} (${pid})`).join(", ")}`);
       break;
     }
     signalAll(found, round ? "SIGKILL" : "SIGTERM");

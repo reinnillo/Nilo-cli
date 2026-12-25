@@ -4,6 +4,7 @@ import { agentRecords, lostFamily } from "#core/lost-agents";
 import { closeFound } from "#core/owned-command";
 import { readOwners } from "#core/process-owners";
 import { agentProgram, ancestors, processDetail, userProcesses, windowsProcesses } from "#core/process-table";
+import { t } from "#core/texts";
 
 /**
  * Los agentes de Claude y de Codex abiertos en el equipo (AG1, 1.8.0): los que lanzó
@@ -60,12 +61,12 @@ export async function agentProcesses({ env = process.env, list = processes, self
     const kind = record || marked ? "nilo" : isService(entry) ? "service" : "other";
     const closable = lost.has(entry.pid);
     const loose = !entry.parent || entry.ppid === 1;
-    const why = own ? "es el que está preguntando"
-      : record?.alive ? "lo lanzó Nilo y quien lo lleva sigue vivo"
-        : closable ? "lo lanzó Nilo y quien lo llevaba ya no existe: Nilo lo cierra solo"
-          : kind === "nilo" ? "lo lanzó Nilo, pero no consta quién lo lleva: con la duda no lo cierra"
-            : kind === "service" ? "es el servicio de fondo de Codex para la conexión remota y el editor: no es un huérfano y no se cierra solo"
-              : `no lo lanzó Nilo; ${loose ? "quien lo abrió ya no está" : `cuelga de ${entry.parent.name}`}. No se puede saber si alguien lo usa`;
+    const why = own ? t("es el que está preguntando")
+      : record?.alive ? t("lo lanzó Nilo y quien lo lleva sigue vivo")
+        : closable ? t("lo lanzó Nilo y quien lo llevaba ya no existe: Nilo lo cierra solo")
+          : kind === "nilo" ? t("lo lanzó Nilo, pero no consta quién lo lleva: con la duda no lo cierra")
+            : kind === "service" ? t("es el servicio de fondo de Codex para la conexión remota y el editor: no es un huérfano y no se cierra solo")
+              : t`no lo lanzó Nilo; ${loose ? t("quien lo abrió ya no está") : t`cuelga de ${entry.parent.name}`}. No se puede saber si alguien lo usa`;
     const details = process.platform === "linux" ? entry.members.map(({ pid }) => processDetail(pid)) : null;
     const memory = details ? details.reduce((sum, detail) => sum + detail.memory_mb, 0) : entry.members.reduce((sum, member) => sum + (member.memory_mb ?? 0), 0);
     return { tree: entry, provider: entry.provider, pid: entry.pid, launched_by: kind === "nilo" ? "nilo" : "other", ...(kind === "service" ? { service: true } : {}),

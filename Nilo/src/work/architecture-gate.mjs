@@ -1,5 +1,6 @@
 import { harnessPaths, resolveProject } from "#core/paths";
 import { readJson } from "#core/json";
+import { either, p, sameText, stored, t, toOwner } from "#core/texts";
 import { readStructureSettings } from "#quality/structure";
 import { addQualityValidation } from "#quality/quality-validations";
 import { UNATTENDED_ENV } from "#autonomy/machine";
@@ -25,7 +26,7 @@ export { architectureQuestionKey };
 
 /** El límite de tamaño con trinquete como validación del proyecto (E1, 22.8.0): su pregunta, su respuesta y la validación. */
 export const STRUCTURE_QUESTION_KEY = "structure:check";
-export const STRUCTURE_YES = "Que no crezcan";
+export const STRUCTURE_YES = stored("Que no crezcan");
 export const STRUCTURE_VALIDATION = Object.freeze({ id: "structure", category: "lint", scope: ".", command: "nilo structure:check" });
 
 /** La validación de tamaño, si el proyecto ya la tiene (por su comando: el id lo pudo elegir otro). */
@@ -36,16 +37,16 @@ async function structureValidation(root) {
 
 /** La pregunta del límite de tamaño, en palabras del propietario. */
 export function structureQuestion(maxLines) {
-  return { key: STRUCTURE_QUESTION_KEY, kind: "decision", header: "Tamaño", retains: false, needed_before: "work",
-    question: `¿Quieres que Nilo impida que los archivos de más de ${maxLines} líneas sigan creciendo, en todas las apps?`,
+  return { key: STRUCTURE_QUESTION_KEY, kind: "decision", header: t("Tamaño"), retains: false, needed_before: "work",
+    question: t`¿Quieres que Nilo impida que los archivos de más de ${maxLines} líneas sigan creciendo, en todas las apps?`,
     options: [
-      { label: STRUCTURE_YES, description: `Una tarea que hace crecer un archivo de más de ${maxLines} líneas, o crea uno así, no se acepta. Lo que ya es grande queda como está y sólo puede bajar.` },
-      { label: "No por ahora", description: "Nilo sigue midiendo el tamaño y avisando de lo que crece, sin rechazar ninguna tarea por eso." },
-    ], recommended: STRUCTURE_YES };
+      { label: t(STRUCTURE_YES), description: t`Una tarea que hace crecer un archivo de más de ${maxLines} líneas, o crea uno así, no se acepta. Lo que ya es grande queda como está y sólo puede bajar.` },
+      { label: t("No por ahora"), description: t("Nilo sigue midiendo el tamaño y avisando de lo que crece, sin rechazar ninguna tarea por eso.") },
+    ], recommended: t(STRUCTURE_YES) };
 }
 
 /** La opción de una pregunta de cambio (A6) que conserva la arquitectura elegida. */
-export const KEEP_CURRENT = "Mantener la elegida";
+export const KEEP_CURRENT = stored("Mantener la elegida");
 
 /** Las etiquetas de la pregunta del ecosistema: lo que el propietario elige entre apps. */
 export const ECOSYSTEM_CHOICES = Object.freeze({ "Apps independientes": "independent-apps", "Fijar la actual": "current" });
@@ -81,8 +82,8 @@ async function plannedByApp(root, apps) {
 }
 
 function ownerRequired(detail) {
-  return new Error(`ARCHITECTURE-OWNER-REQUIRED: ${detail}. Sólo el propietario elige o cambia la arquitectura: nilo architecture:propose `
-    + "compone su pregunta en el Human-Gate, él la responde y la sesión aplica su respuesta con nilo architecture:apply");
+  return new Error(t(p`ARCHITECTURE-OWNER-REQUIRED: ${detail}. Sólo el propietario elige o cambia la arquitectura: nilo architecture:propose `,
+    "compone su pregunta en el Human-Gate, él la responde y la sesión aplica su respuesta con nilo architecture:apply"));
 }
 
 /**
@@ -95,14 +96,14 @@ function ownerRequired(detail) {
  */
 export async function applyArchitecture({ project = ".", sessionId, env = process.env, crossings = async (root) => ecosystemCrossings(root) } = {}) {
   const root = await resolveProject(project);
-  if (env?.[UNATTENDED_ENV]) throw ownerRequired("una sesión desatendida no cambia la arquitectura");
+  if (env?.[UNATTENDED_ENV]) throw ownerRequired(t("una sesión desatendida no cambia la arquitectura"));
   await requirePlanningAuthority(root, { sessionId });
   const gate = await readHumanGate(root, PROJECT_GATE);
   const answered = gate.questions.filter((question) => /^architecture(?:-change)?:/.test(question.key ?? "") && question.answer);
   const applied = [];
   const skipped = [];
   // El límite de tamaño que aceptó el propietario (E1): una validación lint del proyecto, una vez.
-  const structure = gate.questions.find((question) => question.key === STRUCTURE_QUESTION_KEY && question.answer?.choice === STRUCTURE_YES);
+  const structure = gate.questions.find((question) => question.key === STRUCTURE_QUESTION_KEY && sameText(question.answer?.choice, STRUCTURE_YES));
   if (structure && !(await structureValidation(root))) {
     await addQualityValidation({ project: root, ...STRUCTURE_VALIDATION, apply: true });
     applied.push({ question: structure.id, scope: "structure", validation: STRUCTURE_VALIDATION.id });
@@ -116,28 +117,29 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
     if (current && Date.parse(current.decided_by.answered_at) >= Date.parse(question.answer.answered_at)) continue;
     const choice = question.answer.choice;
     if (answeredInOwnWords(question)) {
-      skipped.push({ question: question.id, why: "el propietario respondió con texto propio: conviértelo en una pregunta nueva con sus opciones" });
+      skipped.push({ question: question.id, why: t("el propietario respondió con texto propio: conviértelo en una pregunta nueva con sus opciones") });
       continue;
     }
     if (!target || (target.scope === "app" && !target.app)) {
-      skipped.push({ question: question.id, why: `la app de la pregunta (${target?.key ?? question.key}) ya no está en el proyecto` });
+      skipped.push({ question: question.id, why: t`la app de la pregunta (${target?.key ?? question.key}) ya no está en el proyecto` });
       continue;
     }
     const decided = { gate: PROJECT_GATE, question_id: question.id, choice, answered_at: question.answer.answered_at };
     let contract;
     if (target.scope === "ecosystem") {
-      if (!ECOSYSTEM_CHOICES[choice]) { skipped.push({ question: question.id, why: `${choice} no es una opción del ecosistema` }); continue; }
-      contract = { ...composeEcosystemContract(root, { choice: ECOSYSTEM_CHOICES[choice], crossings: await crossings(root) }), decided_by: decided };
+      const relation = Object.entries(ECOSYSTEM_CHOICES).find(([label]) => sameText(choice, label))?.[1];
+      if (!relation) { skipped.push({ question: question.id, why: t`${choice} no es una opción del ecosistema` }); continue; }
+      contract = { ...composeEcosystemContract(root, { choice: relation, crossings: await crossings(root) }), decided_by: decided };
     } else {
       // Cambiar la arquitectura (A6) es otra respuesta suya sobre una que ya eligió; conservarla no cambia nada.
-      if (target.change && !current) { skipped.push({ question: question.id, why: `${target.app.directory} no tiene contrato que cambiar: su pregunta es la de elegir` }); continue; }
-      if (target.change && choice === KEEP_CURRENT) { skipped.push({ question: question.id, why: `el propietario conserva ${current.architecture} en ${target.app.directory}` }); continue; }
+      if (target.change && !current) { skipped.push({ question: question.id, why: t`${target.app.directory} no tiene contrato que cambiar: su pregunta es la de elegir` }); continue; }
+      if (target.change && sameText(choice, KEEP_CURRENT)) { skipped.push({ question: question.id, why: t`el propietario conserva ${current.architecture} en ${target.app.directory}` }); continue; }
       const architecture = architectureOfChoice(choice);
-      if (!architecture) { skipped.push({ question: question.id, why: `${choice} no es una arquitectura del catálogo` }); continue; }
+      if (!architecture) { skipped.push({ question: question.id, why: t`${choice} no es una arquitectura del catálogo` }); continue; }
       contract = { ...composeContract(root, { directory: target.app.directory, ecosystem: target.app.ecosystem, architecture }), adoption: null, decided_by: decided };
     }
     const problems = contractProblems(root, contract);
-    if (problems.length) throw new Error(`ARCHITECTURE-CONTRACT-INVALID: el contrato de ${contract.app ?? "el ecosistema"} no se sostiene contra el árbol: ${problems.join("; ")}`);
+    if (problems.length) throw new Error(t`ARCHITECTURE-CONTRACT-INVALID: el contrato de ${contract.app ?? t("el ecosistema")} no se sostiene contra el árbol: ${problems.join("; ")}`);
     // Con herramienta, su unit de adopción; un cambio abre una initiative de migración propia, separada de las
     // funcionalidades y de la adopción anterior. El contrato se escribe antes que la unit: la rige desde que nace.
     if (contract.scope === "app" && contract.check) {
@@ -159,7 +161,7 @@ export async function applyArchitecture({ project = ".", sessionId, env = proces
       ...(previous ? { replaced: { architecture: previous.architecture, version: previous.version } } : {}),
       ...(written.adoption ? { adoption: written.adoption } : {}) });
   }
-  if (!applied.length && !skipped.length) throw ownerRequired("no hay ninguna respuesta del propietario a una pregunta de arquitectura sin aplicar");
+  if (!applied.length && !skipped.length) throw ownerRequired(t("no hay ninguna respuesta del propietario a una pregunta de arquitectura sin aplicar"));
   return { applied, skipped };
 }
 
@@ -188,42 +190,42 @@ export async function openAdoption(root, contract, { sessionId } = {}) {
   const writes = [...new Set([...config, ...(app === "." ? ["package.json", "package-lock.json"] : [`${app}/package.json`, `${app}/package-lock.json`])])].sort();
   const reads = [...new Set([app === "." ? "**" : `${app}/**`, ...(check.config && app !== "." && !check.config.startsWith(`${app}/`) ? [check.config] : [])])];
   const configure = check.config
-    ? `La configuración de ${check.tool} ya existe en ${check.config}: extiéndela en su sitio con las reglas del contrato (${contract.rules.join("; ")}); no escribas otra configuración ni instales otra herramienta`
-    : `Configúrala con las reglas del contrato: ${contract.rules.join("; ")}`;
+    ? t`La configuración de ${check.tool} ya existe en ${check.config}: extiéndela en su sitio con las reglas del contrato (${contract.rules.join("; ")}); no escribas otra configuración ni instales otra herramienta`
+    : t`Configúrala con las reglas del contrato: ${contract.rules.join("; ")}`;
   const change = kind === "migracion";
-  const verb = change ? "Migrar" : "Adoptar";
+  const verb = change ? t("Migrar") : t("Adoptar");
   const unit = await createComposedUnit(root, {
     initiativeId: initiative,
-    initiativePurpose: `${verb} en la app ${app} la arquitectura que eligió el propietario (${title}) sin cambiar lo que hace`,
-    initiativeRelease: `La app ${app} con su comprobación de ${title} en verde y lo existente registrado como deuda que sólo baja`,
-    phaseTitle: change ? "Migración de la arquitectura" : "Adopción de la arquitectura", phaseKind: "desarrollo",
-    phaseDeliverable: `La comprobación de ${title} instalada y en verde`, phaseExitCriteria: "La unit de la herramienta termina en DONE",
-    blockTitle: `Herramienta de ${title}`, blockScope: writes,
-    goal: `${verb} ${title} en la app ${app}: instalar su comprobación y registrar lo existente`,
+    initiativePurpose: t`${verb} en la app ${app} la arquitectura que eligió el propietario (${title}) sin cambiar lo que hace`,
+    initiativeRelease: t`La app ${app} con su comprobación de ${title} en verde y lo existente registrado como deuda que sólo baja`,
+    phaseTitle: change ? t("Migración de la arquitectura") : t("Adopción de la arquitectura"), phaseKind: "desarrollo",
+    phaseDeliverable: t`La comprobación de ${title} instalada y en verde`, phaseExitCriteria: t("La unit de la herramienta termina en DONE"),
+    blockTitle: t`Herramienta de ${title}`, blockScope: writes,
+    goal: t`${verb} ${title} en la app ${app}: instalar su comprobación y registrar lo existente`,
     // Sin riesgo declarado: el que exige su alcance (una configuración o un registro de la herramienta puede ser contrato).
     kind: "code", assignedRole: "developer",
     readSet: reads, writeSet: writes,
-    acceptance: [`${check.tool} está instalado en la app ${app}`],
+    acceptance: [t`${check.tool} está instalado en la app ${app}`],
     tests: [installedCommand(app, check.packages)],
     codeUnit: {
-      title: `${verb} ${title} en ${app}`,
+      title: t`${verb} ${title} en ${app}`,
       intent: "refactor",
-      objective: { outcome: `La comprobación de ${title} corre en verde sobre la app ${app}, con lo existente registrado en su herramienta`,
-        non_goals: ["Cambiar el comportamiento de la app", "Limpiar lo existente de golpe: queda registrado y se reduce en otras units de refactor"] },
+      objective: { outcome: t`La comprobación de ${title} corre en verde sobre la app ${app}, con lo existente registrado en su herramienta`,
+        non_goals: [t("Cambiar el comportamiento de la app"), t("Limpiar lo existente de golpe: queda registrado y se reduce en otras units de refactor")] },
       scope: { read_paths: reads, write_paths: writes, forbidden_paths: [], max_files_changed: Math.min(writes.length, 6) },
-      contract: { inputs: [`El contrato de arquitectura de ${app} en .Nilo/architecture (reglas, partes y colocación)`],
-        outputs: [`La configuración de ${check.tool} con las reglas del contrato`, ...(contract.baseline ? [`El registro de lo existente en ${contract.baseline}`] : [])],
-        invariants: ["Lo que la app hace no cambia", `${check.command} termina en verde en ${app}`], edge_cases: ["Lo existente que ya rompe las reglas"] },
+      contract: { inputs: [t`El contrato de arquitectura de ${app} en .Nilo/architecture (reglas, partes y colocación)`],
+        outputs: [t`La configuración de ${check.tool} con las reglas del contrato`, ...(contract.baseline ? [t`El registro de lo existente en ${contract.baseline}`] : [])],
+        invariants: [t("Lo que la app hace no cambia"), t`${check.command} termina en verde en ${app}`], edge_cases: [t("Lo existente que ya rompe las reglas")] },
       implementation_guidance: {
-        required: [`Instala la herramienta en ${app}: ${check.install}`, configure,
-          check.adopt ? `Registra lo existente con ${check.adopt} (en ${app}); el registro sólo puede encoger` : `Lo existente: ${check.note}`],
-        forbidden: ["Mover o reescribir código de la app para que pase: lo existente se registra, no se limpia aquí"],
+        required: [t`Instala la herramienta en ${app}: ${check.install}`, configure,
+          check.adopt ? t`Registra lo existente con ${check.adopt} (en ${app}); el registro sólo puede encoger` : t`Lo existente: ${check.note}`],
+        forbidden: [t("Mover o reescribir código de la app para que pase: lo existente se registra, no se limpia aquí")],
         references: [`.Nilo/architecture/app-${appKey(app)}.json`],
       },
-      acceptance: { checks: [`${check.tool} está instalado en la app ${app}`], test_command: installedCommand(app, check.packages) },
+      acceptance: { checks: [t`${check.tool} está instalado en la app ${app}`], test_command: installedCommand(app, check.packages) },
     },
     executionProfile: { deterministic: true, ambiguity: "low", architecture_dependency: true,
-      justification: `${verb} la arquitectura que eligió el propietario: la herramienta se instala y su comprobación la corre Nilo en el bloque` },
+      justification: t`${verb} la arquitectura que eligió el propietario: la herramienta se instala y su comprobación la corre Nilo en el bloque` },
   }, { createdBy });
   return { initiative, unit: unit.id, kind };
 }
@@ -232,56 +234,56 @@ export async function openAdoption(root, contract, { sessionId } = {}) {
 const appName = (directory) => (directory === "." ? "principal" : directory.split("/").slice(-2).join("/"));
 
 const SHAPES = Object.freeze({
-  fsd: (detection) => `ya sigue ${detection.partial ? "en parte " : ""}las capas de Feature-Sliced Design`,
-  hexagonal: () => "ya separa las reglas del negocio de lo de fuera",
-  capas: () => "ya está ordenada en capas alrededor del negocio",
-  "por-funcionalidad": () => "ya tiene una carpeta por funcionalidad",
-  "por-tipo": () => "hoy está ordenada por tipo de archivo (componentes, utilidades, servicios), no por funcionalidad",
-  ninguna: () => "no sigue una organización reconocible",
+  fsd: (detection) => t`ya sigue ${either(detection.partial, "en parte ", "")}las capas de Feature-Sliced Design`,
+  hexagonal: () => t("ya separa las reglas del negocio de lo de fuera"),
+  capas: () => t("ya está ordenada en capas alrededor del negocio"),
+  "por-funcionalidad": () => t("ya tiene una carpeta por funcionalidad"),
+  "por-tipo": () => t("hoy está ordenada por tipo de archivo (componentes, utilidades, servicios), no por funcionalidad"),
+  ninguna: () => t("no sigue una organización reconocible"),
 });
 
 /** Lo que tiene hoy la app, en una frase del propietario: su forma y lo que ya la rompe. */
 function describeDetection(detection) {
   const issues = [];
-  if (detection.catch_all.length) issues.push(`${detection.catch_all.length} carpeta${detection.catch_all.length === 1 ? "" : "s"} que mezcla${detection.catch_all.length === 1 ? "" : "n"} de todo`);
-  if (detection.cross_feature.length) issues.push(`${detection.cross_feature.length} sitio${detection.cross_feature.length === 1 ? "" : "s"} donde una funcionalidad usa el código de otra`);
+  if (detection.catch_all.length) issues.push(t`${detection.catch_all.length} carpeta${either(detection.catch_all.length === 1, "", "s")} que mezcla${either(detection.catch_all.length === 1, "", "n")} de todo`);
+  if (detection.cross_feature.length) issues.push(t`${detection.cross_feature.length} sitio${either(detection.cross_feature.length === 1, "", "s")} donde una funcionalidad usa el código de otra`);
   // Lo planificado y aún sin escribir (AQ1, 1.4.1): una app sin código se describe por lo que va a tener.
   const planned = detection.folders.filter((folder) => folder.planned && !folder.files).map((folder) => folder.name);
   if (planned.length && !detection.folders.some((folder) => folder.files)) {
-    return `La app «${appName(detection.app)}» aún no tiene código; lo planificado crea ${planned.join(", ")}`;
+    return t`La app «${appName(detection.app)}» aún no tiene código; lo planificado crea ${planned.join(", ")}`;
   }
-  return `La app «${appName(detection.app)}» ${SHAPES[detection.shape](detection)}${issues.length ? `, y tiene ${issues.join(" y ")}` : ""}`
-    + (planned.length ? `; lo planificado le añade ${planned.join(", ")}` : "");
+  return t`La app «${appName(detection.app)}» ${SHAPES[detection.shape](detection)}${issues.length ? t`, y tiene ${issues.join(t(" y "))}` : ""}`
+    + (planned.length ? t`; lo planificado le añade ${planned.join(", ")}` : "");
 }
 
 /** Cada clase de documento declarado, en palabras del propietario. */
-const DOCUMENT_NAMES = Object.freeze({ arquitectura: "el documento de arquitectura del proyecto", adr: "una decisión que el equipo dejó escrita",
-  readme: "la presentación del proyecto", contribucion: "la guía para colaborar en el proyecto" });
+const DOCUMENT_NAMES = Object.freeze({ arquitectura: t("el documento de arquitectura del proyecto"), adr: t("una decisión que el equipo dejó escrita"),
+  readme: t("la presentación del proyecto"), contribucion: t("la guía para colaborar en el proyecto") });
 
 /** Lo que dice de una alternativa la documentación del proyecto (P2, 1.0.23): qué documento la describe y en qué línea. */
 function declaredSentence(detection, architecture) {
   const source = declaredBy(detection, architecture);
   if (!source) return "";
   const line = source.evidence.slice(source.evidence.lastIndexOf(":") + 1);
-  return ` Es ${architecture === "current" ? "la organización" : "la"} que describe ${DOCUMENT_NAMES[source.kind]}, en su línea ${line}.`;
+  return t` Es ${either(architecture === "current", "la organización", "la")} que describe ${DOCUMENT_NAMES[source.kind]}, en su línea ${line}.`;
 }
 
 /** Cada alternativa en palabras del propietario: qué cambia, qué la exigirá y qué entra al registro de lo existente. */
 function alternativeOption(detection, architecture) {
   const entry = ARCHITECTURES[architecture];
   const resolved = resolveContractTool(architecture, detection.ecosystem, detection.configs);
-  const enforced = architecture === "current" ? "Nilo comprueba dónde va cada archivo nuevo."
-    : !resolved ? "Su lenguaje no tiene herramienta para esto: sólo se comprueba dónde va cada archivo nuevo."
-      : resolved.config ? `Lo comprobará ${resolved.tool.name.split(" (")[0]}, que el proyecto ya tiene configurado.`
-        : `Lo comprobará ${resolved.tool.name.split(" (")[0]}${resolved.id === "steiger" ? " (en beta)" : ""}, que hay que instalar.`;
-  return { label: entry.title, description: `${entry.change}${declaredSentence(detection, architecture)} ${enforced} Lo existente: ${baselineSummary(detection, architecture)}.` };
+  const enforced = architecture === "current" ? t("Nilo comprueba dónde va cada archivo nuevo.")
+    : !resolved ? t("Su lenguaje no tiene herramienta para esto: sólo se comprueba dónde va cada archivo nuevo.")
+      : resolved.config ? t`Lo comprobará ${resolved.tool.name.split(" (")[0]}, que el proyecto ya tiene configurado.`
+        : t`Lo comprobará ${resolved.tool.name.split(" (")[0]}${either(resolved.id === "steiger", " (en beta)", "")}, que hay que instalar.`;
+  return { label: entry.title, description: t`${entry.change}${declaredSentence(detection, architecture)} ${enforced} Lo existente: ${baselineSummary(detection, architecture)}.` };
 }
 
 /** La pregunta de arquitectura de una app (A2): la recomendada primero y «fijar la actual» siempre. */
 export function appArchitectureQuestion(detection) {
   const options = architectureAlternatives(detection).slice(0, 4).map((architecture) => alternativeOption(detection, architecture));
-  return { key: architectureQuestionKey(detection.app), kind: "decision", header: "Arquitectura", retains: false, needed_before: "work",
-    question: `${describeDetection(detection)}. ¿Qué organización quieres que Nilo haga cumplir desde ahora?`, options, recommended: options[0].label };
+  return { key: architectureQuestionKey(detection.app), kind: "decision", header: t("Arquitectura"), retains: false, needed_before: "work",
+    question: t`${describeDetection(detection)}. ¿Qué organización quieres que Nilo haga cumplir desde ahora?`, options, recommended: options[0].label };
 }
 
 /**
@@ -292,21 +294,21 @@ export function appArchitectureQuestion(detection) {
 export function changeArchitectureQuestion(detection, current) {
   const alternatives = architectureAlternatives(detection).filter((architecture) => architecture !== current.architecture).slice(0, 3);
   const options = [...alternatives.map((architecture) => alternativeOption(detection, architecture)),
-    { label: KEEP_CURRENT, description: `Se conserva ${ARCHITECTURES[current.architecture].title}; no cambia nada.` }];
-  return { key: architectureQuestionKey(detection.app, { change: true }), kind: "decision", header: "Cambiar arq.", retains: false, needed_before: "work",
-    question: `La app «${appName(detection.app)}» sigue hoy ${ARCHITECTURES[current.architecture].title}. Si la cambias, Nilo la migra aparte de las funcionalidades y lo nuevo sigue la nueva desde el primer día. ¿La cambias por otra organización?`,
-    options, recommended: KEEP_CURRENT };
+    { label: t(KEEP_CURRENT), description: t`Se conserva ${ARCHITECTURES[current.architecture].title}; no cambia nada.` }];
+  return { key: architectureQuestionKey(detection.app, { change: true }), kind: "decision", header: t("Cambiar arq."), retains: false, needed_before: "work",
+    question: t`La app «${appName(detection.app)}» sigue hoy ${ARCHITECTURES[current.architecture].title}. Si la cambias, Nilo la migra aparte de las funcionalidades y lo nuevo sigue la nueva desde el primer día. ¿La cambias por otra organización?`,
+    options, recommended: t(KEEP_CURRENT) };
 }
 
 /** La pregunta del ecosistema: cómo se relacionan sus apps. */
 export function ecosystemQuestion(apps, crossings) {
   const using = new Set(crossings.map((entry) => entry.from)).size;
-  return { key: architectureQuestionKey(ECOSYSTEM_CONTRACT), kind: "decision", header: "Ecosistema", retains: false, needed_before: "work",
-    question: `El proyecto tiene ${apps.length} apps (${apps.map((app) => appName(app.directory)).join(", ")}) y ${using} de ellas usa${using === 1 ? "" : "n"} el código de otra directamente. ¿Cómo quieres que se relacionen?`,
+  return { key: architectureQuestionKey(ECOSYSTEM_CONTRACT), kind: "decision", header: t("Ecosistema"), retains: false, needed_before: "work",
+    question: t`El proyecto tiene ${apps.length} apps (${apps.map((app) => appName(app.directory)).join(", ")}) y ${using} de ellas usa${either(using === 1, "", "n")} el código de otra directamente. ¿Cómo quieres que se relacionen?`,
     options: [
-      { label: "Apps independientes", description: "Ninguna app usa el código de otra directamente; lo que comparten va en un paquete común. Lo que hoy lo incumple queda como deuda que sólo baja." },
-      { label: "Fijar la actual", description: "Se registra cómo se relacionan hoy y no se permite ninguna relación nueva entre apps." },
-    ], recommended: "Apps independientes" };
+      { label: t("Apps independientes"), description: t("Ninguna app usa el código de otra directamente; lo que comparten va en un paquete común. Lo que hoy lo incumple queda como deuda que sólo baja.") },
+      { label: t("Fijar la actual"), description: t("Se registra cómo se relacionan hoy y no se permite ninguna relación nueva entre apps.") },
+    ], recommended: t("Apps independientes") };
 }
 
 /**
@@ -322,9 +324,9 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const root = await resolveProject(project);
   const { session } = await requirePlanningAuthority(root, { sessionId });
   const apps = ecosystemApps(root);
-  if (change && app === null) throw new Error("ARCHITECTURE-CHANGE-APP-REQUIRED: architecture:propose --change pregunta por una app: --app DIR");
+  if (change && app === null) throw new Error(t("ARCHITECTURE-CHANGE-APP-REQUIRED: architecture:propose --change pregunta por una app: --app DIR"));
   if (app !== null && !apps.some((entry) => entry.directory === app)) {
-    throw new Error(`ARCHITECTURE-APP-UNKNOWN: ${app} no es una app del proyecto (${apps.map((entry) => entry.directory).join(", ") || "no hay ninguna con manifiesto"})`);
+    throw new Error(t`ARCHITECTURE-APP-UNKNOWN: ${app} no es una app del proyecto (${apps.map((entry) => entry.directory).join(", ") || t("no hay ninguna con manifiesto")})`);
   }
   const gate = await readHumanGate(root, PROJECT_GATE);
   const contracts = await listArchitectureContracts(root);
@@ -334,32 +336,33 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   const detections = [];
   if (change) {
     const current = contracts.find((contract) => contract.app === app);
-    if (!current) throw new Error(`ARCHITECTURE-NOT-CHOSEN: ${app} no tiene arquitectura elegida que cambiar; su pregunta es la de elegir: nilo architecture:propose --app ${app}`);
+    if (!current) throw new Error(t`ARCHITECTURE-NOT-CHOSEN: ${app} no tiene arquitectura elegida que cambiar; su pregunta es la de elegir: nilo architecture:propose --app ${app}`);
     const detection = detect(apps.find((entry) => entry.directory === app));
     detections.push(detection);
-    questions.push(changeArchitectureQuestion(detection, current));
+    questions.push(toOwner(() => changeArchitectureQuestion(detection, current)));
   }
   for (const entry of change ? [] : apps.filter((candidate) => (app === null ? !contracts.some((contract) => contract.app === candidate.directory) : candidate.directory === app))) {
     if (contracts.some((contract) => contract.app === entry.directory)) {
-      throw new Error(`ARCHITECTURE-ALREADY-CHOSEN: ${entry.directory} ya tiene contrato (${contracts.find((contract) => contract.app === entry.directory).architecture}); `
-        + `cambiarlo es otra decisión del propietario: nilo architecture:propose --change --app ${entry.directory}`);
+      throw new Error(t(p`ARCHITECTURE-ALREADY-CHOSEN: ${entry.directory} ya tiene contrato (${contracts.find((contract) => contract.app === entry.directory).architecture}); `,
+        p`cambiarlo es otra decisión del propietario: nilo architecture:propose --change --app ${entry.directory}`));
     }
     const detection = detect(entry);
     detections.push(detection);
-    questions.push(appArchitectureQuestion(detection));
+    questions.push(toOwner(() => appArchitectureQuestion(detection)));
   }
   const crossings = apps.length > 1 && !change ? ecosystemCrossings(root) : [];
   if (app === null && apps.length > 1 && !(await readArchitectureContract(root, ECOSYSTEM_CONTRACT))) {
-    questions.push(ecosystemQuestion(apps, crossings));
+    questions.push(toOwner(() => ecosystemQuestion(apps, crossings)));
   }
   // El límite de tamaño, en el mismo lote (E1): vale para toda app, con o sin contrato. Se pregunta una vez.
   if (!change && app === null && apps.length && !(await structureValidation(root)) && !gate.questions.some((question) => question.key === STRUCTURE_QUESTION_KEY)) {
-    questions.push(structureQuestion((await readStructureSettings(root)).max_file_lines));
+    const { max_file_lines: lines } = await readStructureSettings(root);
+    questions.push(toOwner(() => structureQuestion(lines)));
   }
   const asked = await askProjectOwner(root, questions, { sessionId: session.session_id });
   return { asked,
     detections, crossings, ...(planned.without.length ? { planned_without_app: planned.without } : {}),
-    then: asked.length ? "pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply" : "no hay nada nuevo que preguntar" };
+    then: asked.length ? t("pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply") : t("no hay nada nuevo que preguntar") };
 }
 
 /** `nilo architecture:show [--app DIR]`: el contrato de una app, o de cada app y del ecosistema, y qué apps no lo tienen. */

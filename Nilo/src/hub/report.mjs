@@ -1,4 +1,5 @@
 import { autonomyReport } from "#autonomy/report";
+import { t } from "#core/texts";
 import { listHumanGates } from "#work/human-gate";
 import { hubPaths, hubSync, readHubConfig, readHubFile } from "#hub/hub";
 import { readdir } from "node:fs/promises";
@@ -41,7 +42,7 @@ export async function machineSections(projects, { env = process.env, now = new D
  * publicó: sus preguntas pendientes, con dónde se responden, y su parte.
  */
 export async function hubReport({ env = process.env } = {}) {
-  if (!(await readHubConfig(env))) throw new Error("HUB-NOT-JOINED: esta máquina no está en ningún hub: nilo hub:join --remote URL");
+  if (!(await readHubConfig(env))) throw new Error(t("HUB-NOT-JOINED: esta máquina no está en ningún hub: nilo hub:join --remote URL"));
   let offline = null;
   try { await hubSync({ env }); } catch (error) { offline = error.message; }
   const directory = join(hubPaths(env).clone, "nodes");
@@ -53,8 +54,8 @@ export async function hubReport({ env = process.env } = {}) {
       last_wake_at: card.last_wake_at ?? null, human_gate: card.human_gate ?? [], report: card.report ?? [] });
   }
   const pending = machines.flatMap((machine) => machine.human_gate.map((entry) => ({ machine: machine.machine_id, ...entry })));
-  return { ...(offline ? { offline: `se leyó lo último que bajó esta máquina: ${offline}` } : {}),
+  return { ...(offline ? { offline: t`se leyó lo último que bajó esta máquina: ${offline}` } : {}),
     pending: pending.reduce((total, entry) => total + entry.pending, 0),
-    human_gate: pending.map((entry) => ({ ...entry, answer: `en la máquina ${entry.machine}: nilo human-gate:list --project <ruta de ${entry.name}>` })),
+    human_gate: pending.map((entry) => ({ ...entry, answer: t`en la máquina ${entry.machine}: nilo human-gate:list --project <ruta de ${entry.name}>` })),
     machines };
 }

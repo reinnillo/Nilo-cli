@@ -2,6 +2,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 import { safeSessionName } from "#core/session-key";
+import { t } from "#core/texts";
 export { safeSessionName } from "#core/session-key";
 
 /**
@@ -38,7 +39,7 @@ export { safeSessionName } from "#core/session-key";
 export function contextVerdict({ contextTokens, contextLimit, source = "explicit", windowSource = source } = {}) {
   if (!Number.isFinite(contextTokens) || !Number.isFinite(contextLimit) || contextLimit <= 0) {
     return { measured: false,
-      note: "Sin medida real del contexto: instala la integración de agente (`nilo agents:integration --apply`) o pasa --context-tokens y --context-limit." };
+      note: t("Sin medida real del contexto: instala la integración de agente (`nilo agents:integration --apply`) o pasa --context-tokens y --context-limit.") };
   }
   return { measured: true, used_pct: Math.round((contextTokens / contextLimit) * 100), used_tokens: contextTokens, window: contextLimit, source,
     ...(windowSource === source ? {} : { window_source: windowSource }) };

@@ -2,6 +2,7 @@ import { assertString } from "#core/json";
 import { projectRoleProfile } from "#agents/model-profile";
 import { installedNativeProfile } from "#agents/native-profiles";
 import { providerRoleProfile } from "#agents/roles";
+import { t } from "#core/texts";
 
 /**
  * Los argumentos que admite la herramienta de lanzamiento de cada superficie,
@@ -14,9 +15,9 @@ import { providerRoleProfile } from "#agents/roles";
  * porque su encargo es autosuficiente; sin él, Codex la copia entera.
  */
 export const HOST_LAUNCH = Object.freeze({
-  "claude-code": Object.freeze({ verified: "2.1.330", source: "esquema de la herramienta Agent de Claude Code 2.1.330",
+  "claude-code": Object.freeze({ verified: "2.1.330", source: t("esquema de la herramienta Agent de Claude Code 2.1.330"),
     arguments: Object.freeze(["subagent_type", "prompt", "description", "model", "effort"]) }),
-  collaboration: Object.freeze({ verified: "0.159.0", source: "esquema de spawn_agent (multi_agents_v2) de Codex 0.159.0",
+  collaboration: Object.freeze({ verified: "0.159.0", source: t("esquema de spawn_agent (multi_agents_v2) de Codex 0.159.0"),
     arguments: Object.freeze(["task_name", "message", "fork_turns"]), fixed: Object.freeze({ fork_turns: "none" }) }),
 });
 
@@ -96,7 +97,7 @@ export function launchSettings(profile, { installed, expected = providerRoleProf
 export async function effectiveLaunch(root, { provider, surface, role, risk = null, model }) {
   const roleProfile = await projectRoleProfile(root, provider, role, { risk });
   const inherited = provider === "codex" && surface === "collaboration";
-  if (inherited && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre");
+  if (inherited && model !== undefined) throw new Error(t("DELEGATION-MODEL-UNSUPPORTED: esta superficie hereda el modelo del padre"));
   const resolvedModel = inherited ? null : assertDelegationModel(roleProfile, model);
   const installed = provider === "claude" ? await installedNativeProfile(root, role) : null;
   const launchProfile = { ...roleProfile, model: resolvedModel, surface };

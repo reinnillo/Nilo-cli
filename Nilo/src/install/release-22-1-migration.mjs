@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { legacySubagentImport } from "#runtime/usage-ledger";
 
 /**
@@ -9,5 +10,5 @@ import { legacySubagentImport } from "#runtime/usage-ledger";
 export async function usageLedgerMigration(root) {
   const { target, retirement, imported } = await legacySubagentImport(root);
   return { targets: target ? [target] : [], retirements: retirement ? [retirement] : [],
-    report: imported || retirement ? { subagent_metrics_imported: imported, detail: "las métricas de subagentes pasan al registro de consumo (.Nilo/runtime/metrics/usage.jsonl); subagents.jsonl se retira" } : null };
+    report: imported || retirement ? { subagent_metrics_imported: imported, detail: t("las métricas de subagentes pasan al registro de consumo (.Nilo/runtime/metrics/usage.jsonl); subagents.jsonl se retira") } : null };
 }

@@ -24,6 +24,7 @@
  * juntan: no decide ninguna transición.
  */
 
+import { p, t } from "#core/texts";
 export const FAILURE_TAXONOMY_VERSION = "1.0.0";
 
 export const FAILURE_CLASSES = Object.freeze([
@@ -81,23 +82,23 @@ export function declaredFailureClass(checkResults) {
     if (entry?.failure_class === undefined || entry.failure_class === null) continue;
     const value = entry.failure_class;
     if (DERIVED_ONLY.includes(value)) {
-      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: ${value} lo deriva el arnés de la evidencia; `
-        + `el auditor declara una de ${DECLARABLE_FAILURE_CLASSES.join(", ")}`);
+      throw new Error(t(p`CODE-AUDIT-CLASSIFICATION-INVALID: ${value} lo deriva el arnés de la evidencia; `,
+        p`el auditor declara una de ${DECLARABLE_FAILURE_CLASSES.join(", ")}`));
     }
     if (!DECLARABLE_FAILURE_CLASSES.includes(value)) {
-      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida ${JSON.stringify(value)}; `
-        + `las clases son ${FAILURE_CLASSES.join(", ")}`);
+      throw new Error(t(p`CODE-AUDIT-CLASSIFICATION-INVALID: clase desconocida ${JSON.stringify(value)}; `,
+        p`las clases son ${FAILURE_CLASSES.join(", ")}`));
     }
     if (entry.status === "PASS") {
-      throw new Error(`CODE-AUDIT-CLASSIFICATION-INVALID: ${entry.check}: una clase de fallo sólo se declara sobre un check FAIL`);
+      throw new Error(t`CODE-AUDIT-CLASSIFICATION-INVALID: ${entry.check}: una clase de fallo sólo se declara sobre un check FAIL`);
     }
     declared.push({ check: entry.check, class: value });
   }
   if (!declared.length) return null;
   const classes = [...new Set(declared.map((entry) => entry.class))];
   if (classes.length > 1) {
-    throw new Error(`CODE-AUDIT-CLASSIFICATION-CONTRADICTORY: los checks reprobados declaran clases distintas `
-      + `(${declared.map((entry) => `${entry.check}=${entry.class}`).join("; ")}); el veredicto tiene una sola clase`);
+    throw new Error(t(p`CODE-AUDIT-CLASSIFICATION-CONTRADICTORY: los checks reprobados declaran clases distintas `,
+      p`(${declared.map((entry) => `${entry.check}=${entry.class}`).join("; ")}); el veredicto tiene una sola clase`));
   }
   return { class: classes[0], checks: declared.map((entry) => entry.check) };
 }
@@ -117,31 +118,31 @@ export function classifyAudit({ result, blocked, failures, commands, verificatio
   const base = { schema_version: FAILURE_TAXONOMY_VERSION, declared, causes: failureCauses(failures, commands, acceptanceComparison) };
   if (blocked && dependencyDrift.length) {
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
-      basis: `${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,
+      basis: t`${dependencyDrift.map((entry) => entry.detail).join("; ")}; el candidato no se puede juzgar hasta instalar`,
       evidence_refs: dependencyDrift.map((_, index) => `audit.dependency_drift[${index}]`) };
   }
   if (acceptanceComparison?.status === "INESTABLE") {
     return { ...base, class: "INESTABLE", origin: "derived",
-      basis: "el mismo comando dio resultados distintos en dos ejecuciones del candidato; no se atribuye a la unit",
+      basis: t("el mismo comando dio resultados distintos en dos ejecuciones del candidato; no se atribuye a la unit"),
       evidence_refs: ["audit.acceptance_comparison", ...commands.map((_, index) => `audit.commands[${index}]`)] };
   }
   if (blocked) {
     const refs = [...commands.map((_, index) => `audit.commands[${index}]`), ...failures.map((_, index) => `audit.failures[${index}]`)];
     return { ...base, class: "INFRASTRUCTURE", origin: "derived",
-      basis: "la evidencia identifica infraestructura o binding de forma inequívoca; el candidato no se puede juzgar", evidence_refs: refs };
+      basis: t("la evidencia identifica infraestructura o binding de forma inequívoca; el candidato no se puede juzgar"), evidence_refs: refs };
   }
   if (declared && declared.class !== "LOCAL_IMPLEMENTATION") {
     return { ...base, class: declared.class, origin: "auditor",
-      basis: `el auditor declara ${declared.class} y lo sostiene con expected, observed, evidence, constraint y recommendation del check`,
+      basis: t`el auditor declara ${declared.class} y lo sostiene con expected, observed, evidence, constraint y recommendation del check`,
       evidence_refs: declared.checks.map((check) => `audit.failures[check=${check}]`) };
   }
   const scopeBreach = pendingScopeFailure || !verification?.ok;
   return { ...base, class: "LOCAL_IMPLEMENTATION", origin: declared ? "auditor" : "derived",
     basis: declared
-      ? "el auditor declara LOCAL_IMPLEMENTATION: la corrección cabe en el write-set"
+      ? t("el auditor declara LOCAL_IMPLEMENTATION: la corrección cabe en el write-set")
       : (scopeBreach
-        ? "el candidato incumple el alcance de la unit (rutas prohibidas o límite de ficheros): se corrige revirtiendo o acotando el cambio"
-        : "fallo funcional sin clase semántica declarada; corregible dentro del write-set"),
+        ? t("el candidato incumple el alcance de la unit (rutas prohibidas o límite de ficheros): se corrige revirtiendo o acotando el cambio")
+        : t("fallo funcional sin clase semántica declarada; corregible dentro del write-set")),
     evidence_refs: scopeBreach ? ["audit.scope_verification"] : failures.map((_, index) => `audit.failures[${index}]`) };
 }
 
@@ -170,11 +171,11 @@ export const RECOVERY_SCHEMA_VERSION = "1.0.0";
 
 const DECISION = Object.freeze({
   AMBIGUOUS_REQUIREMENT: { route: "planner-decision", actor: "orchestrator",
-    reason: "la aceptación o el requisito admite más de una lectura: otro reintento del developer sólo elige una al azar" },
+    reason: t("la aceptación o el requisito admite más de una lectura: otro reintento del developer sólo elige una al azar") },
   ARCHITECTURAL_CONFLICT: { route: "architecture-decision", actor: "orchestrator",
-    reason: "el cambio choca con una decisión de arquitectura vigente: no se resuelve dentro de la unit" },
+    reason: t("el cambio choca con una decisión de arquitectura vigente: no se resuelve dentro de la unit") },
   CROSS_MODULE_REGRESSION: { route: "scope-decision", actor: "orchestrator",
-    reason: "la regresión cae fuera del alcance de la unit: corregirla exige decidir alcance o abrir otra unit" },
+    reason: t("la regresión cae fuera del alcance de la unit: corregirla exige decidir alcance o abrir otra unit") },
 });
 
 /**
@@ -192,20 +193,20 @@ export function recoveryFor(classification, { round, maxRounds, scopeOk = true }
   switch (classification.class) {
     case "INESTABLE":
       return { ...base, action: "hold", route: "stabilization", actor: "orchestrator", gate: null, consumes_round: false,
-        reason: "estabiliza la prueba o su entorno antes de volver a juzgar el bloque; repetir hasta verde ocultaría la inestabilidad" };
+        reason: t("estabiliza la prueba o su entorno antes de volver a juzgar el bloque; repetir hasta verde ocultaría la inestabilidad") };
     case "LOCAL_IMPLEMENTATION":
-      return budget ? { ...retry, reason: "corrección local dentro del write-set y con presupuesto" }
-        : debuggerRoute("el presupuesto de rondas se agotó con un fallo local");
+      return budget ? { ...retry, reason: t("corrección local dentro del write-set y con presupuesto") }
+        : debuggerRoute(t("el presupuesto de rondas se agotó con un fallo local"));
     case "SPEC_MISMATCH":
       if (!scopeOk) {
         return { ...base, action: "escalate", route: "scope-decision", actor: "orchestrator", gate: "role-decision", consumes_round: false,
-          reason: "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación" };
+          reason: t("la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación") };
       }
-      return budget ? { ...retry, reason: "la desviación de la especificación se corrige dentro del write-set y con presupuesto" }
-        : debuggerRoute("el presupuesto de rondas se agotó con una desviación de la especificación");
+      return budget ? { ...retry, reason: t("la desviación de la especificación se corrige dentro del write-set y con presupuesto") }
+        : debuggerRoute(t("el presupuesto de rondas se agotó con una desviación de la especificación"));
     case "INFRASTRUCTURE":
       return { ...base, action: "escalate", route: "configuration", actor: "orchestrator", gate: "configuration", consumes_round: false,
-        reason: "el candidato no se pudo juzgar: falta configuración o autoridad de ejecución, no una corrección de código" };
+        reason: t("el candidato no se pudo juzgar: falta configuración o autoridad de ejecución, no una corrección de código") };
     default: {
       const decision = DECISION[classification.class];
       if (!decision) throw new Error(`CODE-RUN-RECOVERY-UNKNOWN-CLASS: ${classification.class}`);

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readJson } from "#core/json";
 import { exists } from "#core/paths";
+import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { countLines, fileWeight, versionedFiles } from "#execution/file-weight";
 import { scmFor } from "#core/scm";
@@ -21,19 +22,19 @@ const INTEGER_KEYS = Object.freeze({ max_file_lines: [50, 100_000], hotspot_unit
 /** Lo que está mal en `quality.structure`, en palabras de quien lo corrige. Lo usa `validate`. */
 export function structureConfigProblems(value) {
   if (value === undefined) return [];
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ["quality.structure debe ser un objeto"];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [t("quality.structure debe ser un objeto")];
   const problems = [];
   for (const key of Object.keys(value)) {
-    if (!(key in INTEGER_KEYS) && key !== "exclude") problems.push(`quality.structure.${key} es una clave desconocida (admite ${[...Object.keys(INTEGER_KEYS), "exclude"].join(", ")})`);
+    if (!(key in INTEGER_KEYS) && key !== "exclude") problems.push(t`quality.structure.${key} es una clave desconocida (admite ${[...Object.keys(INTEGER_KEYS), "exclude"].join(", ")})`);
   }
   for (const [key, [minimum, maximum]] of Object.entries(INTEGER_KEYS)) {
     if (value[key] === undefined) continue;
     if (!Number.isInteger(value[key]) || value[key] < minimum || value[key] > maximum) {
-      problems.push(`quality.structure.${key} debe ser un entero entre ${minimum} y ${maximum}`);
+      problems.push(t`quality.structure.${key} debe ser un entero entre ${minimum} y ${maximum}`);
     }
   }
   if (value.exclude !== undefined && (!Array.isArray(value.exclude) || value.exclude.some((entry) => typeof entry !== "string" || !entry.trim()))) {
-    problems.push("quality.structure.exclude debe ser una lista de globs");
+    problems.push(t("quality.structure.exclude debe ser una lista de globs"));
   }
   return problems;
 }
@@ -101,17 +102,17 @@ export async function structureCheck(root, { base = "HEAD", scm = scmFor(root) }
   for (const { path, lines } of weights) {
     if (lines <= settings.max_file_lines) continue;
     const before = revision && scm.contentId(revision, path) !== null ? countLines(scm.blobAt(revision, path)) : null;
-    if (before === null) violations.push({ path, lines, lines_before: null, reason: "nace por encima del umbral" });
-    else if (lines > before) violations.push({ path, lines, lines_before: before, reason: "creció por encima del umbral" });
+    if (before === null) violations.push({ path, lines, lines_before: null, reason: t("nace por encima del umbral") });
+    else if (lines > before) violations.push({ path, lines, lines_before: before, reason: t("creció por encima del umbral") });
     else {
       existing += 1;
-      if (enforceExisting) violations.push({ path, lines, lines_before: before, reason: "ya estaba por encima del umbral (enforce_existing_debt)" });
+      if (enforceExisting) violations.push({ path, lines, lines_before: before, reason: t("ya estaba por encima del umbral (enforce_existing_debt)") });
     }
   }
   return { ok: violations.length === 0, max_file_lines: settings.max_file_lines, base: revision, enforce_existing_debt: enforceExisting,
     violations, existing_over_threshold: existing,
-    then: violations.length ? "reduce o parte esos archivos dentro de tu unit, o planifica su reorganización como unit intent refactor"
-      : existing ? `${existing} archivo(s) ya estaban por encima del umbral: no crecieron (trinquete); su reducción es trabajo de refactor` : "ningún archivo por encima del umbral creció" };
+    then: violations.length ? t("reduce o parte esos archivos dentro de tu unit, o planifica su reorganización como unit intent refactor")
+      : existing ? t`${existing} archivo(s) ya estaban por encima del umbral: no crecieron (trinquete); su reducción es trabajo de refactor` : t("ningún archivo por encima del umbral creció") };
 }
 
 /**

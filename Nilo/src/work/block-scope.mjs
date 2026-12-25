@@ -1,6 +1,7 @@
 import { assertString } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
+import { p, t } from "#core/texts";
 import { liveBlockRun } from "#work/block-runs";
 import { parseBlockRef } from "#work/blocks";
 import { normalizeScope } from "#work/phase-kinds";
@@ -34,32 +35,32 @@ export async function expandBlockScope({ project = ".", block: ref, add, reason,
   return withLock(harnessPaths(root).locks, "control", async () => {
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const stored = await readInitiativeTree(root, initiativeId);
-    if (!stored) throw new Error(`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId}`);
+    if (!stored) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId}`);
     const { $schema: _schema, schema_version: _version, ...tree } = stored.tree;
     const block = (tree.phases ?? []).flatMap((phase) => phase.blocks ?? []).find((node) => node.id === blockId);
-    if (!block) throw new Error(`BLOCK-UNKNOWN: ${ref} no es un bloque del árbol de ${initiativeId}`);
+    if (!block) throw new Error(t`BLOCK-UNKNOWN: ${ref} no es un bloque del árbol de ${initiativeId}`);
     const units = (block.units ?? []).map((unit) => unit.work_item_id);
     const locations = [...(await unitLocations(root)).values()];
     const items = new Map(locations.filter((entry) => entry.initiative_id === initiativeId).map((entry) => [entry.item.id, entry.item]));
     const run = await liveBlockRun(root, ref);
-    if (run) throw new Error(`BLOCK-SCOPE-AUDITING: ${ref} tiene su auditoría en curso (run ${run.run_id}); se juzga con el ámbito con que empezó. Amplíalo cuando termine`);
+    if (run) throw new Error(t`BLOCK-SCOPE-AUDITING: ${ref} tiene su auditoría en curso (run ${run.run_id}); se juzga con el ámbito con que empezó. Amplíalo cuando termine`);
     const closed = units.filter((id) => isClosed(items.get(id)?.status));
     if (closed.length && closed.length === units.length) {
-      throw new Error(`BLOCK-SCOPE-CLOSED: ${ref} ya tiene todas sus units cerradas (${closed.join(", ")}), juzgadas con su ámbito; lo nuevo va en otro bloque `
-        + "(nilo work:add con --block-title y --block-scope)");
+      throw new Error(t(p`BLOCK-SCOPE-CLOSED: ${ref} ya tiene todas sus units cerradas (${closed.join(", ")}), juzgadas con su ámbito; lo nuevo va en otro bloque `,
+        "(nilo work:add con --block-title y --block-scope)"));
     }
     if (!Array.isArray(block.scope)) {
-      throw new Error(`BLOCK-SCOPE-UNDECLARED: ${ref} no declara ámbito (su árbol es anterior al estándar); reescríbelo con nilo work:plan:write`);
+      throw new Error(t`BLOCK-SCOPE-UNDECLARED: ${ref} no declara ámbito (su árbol es anterior al estándar); reescríbelo con nilo work:plan:write`);
     }
     const previous = normalizeScope(block.scope);
     const scope = normalizeScope([...previous, ...added]);
     const growth = scope.filter((path) => !previous.includes(path));
-    if (!growth.length) throw new Error(`BLOCK-SCOPE-UNCHANGED: ${ref} ya cubre ${added.join(", ")}; no se escribió nada`);
+    if (!growth.length) throw new Error(t`BLOCK-SCOPE-UNCHANGED: ${ref} ya cubre ${added.join(", ")}; no se escribió nada`);
     const own = new Set(units);
     const held = (await liveReservations(root)).find((entry) => !own.has(entry.unit_id) && reservationOverlaps(entry, growth));
     if (held) {
-      throw new Error(`BLOCK-SCOPE-RESERVED: ${growth.join(", ")} pisa la reserva viva de ${held.unit_id}; amplía el bloque cuando esa unit cierre `
-        + "o lo suelte");
+      throw new Error(t(p`BLOCK-SCOPE-RESERVED: ${growth.join(", ")} pisa la reserva viva de ${held.unit_id}; amplía el bloque cuando esa unit cierre `,
+        "o lo suelte"));
     }
     const actor = planningActor(authority);
     block.scope = scope;

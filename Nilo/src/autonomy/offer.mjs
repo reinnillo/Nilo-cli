@@ -4,6 +4,7 @@ import { exists, resolveProject } from "#core/paths";
 import { CHAT_ENV, UNATTENDED_ENV, assertAttended, machinePaths, machineProject, principalAccount, readRegistry } from "#autonomy/machine";
 import { observeMachineType } from "#autonomy/probe";
 import { PROVIDER_IDS } from "#agents/roles";
+import { either, p, t } from "#core/texts";
 
 /**
  * La propuesta de autonomía (P1, 22.7.0). Hasta 22.6.x ninguna pieza de Nilo la
@@ -48,17 +49,17 @@ export async function autonomyOffer(root, { openUnits, provider = null, env = pr
   const flags = `--project ${JSON.stringify(root)}`;
   return {
     machine_type: type, account,
-    does: "Trabaja las initiatives que elijas, en orden, con la sesión ya iniciada de tu CLI: en una rama propia (nilo/auto/<initiative>) y cediendo en cuanto escribes.",
-    does_not: "No hace push, despliegues, servicios ni migraciones; lo que es tuyo espera en el Human-Gate.",
-    question: "¿Quieres que Nilo trabaje solo en esta máquina? Si sí, ¿qué initiatives debe hacer y en qué orden?"
-      + ` Detecté que esta máquina es ${type.type === "server" ? "un servidor" : "una PC"} (${type.why}): ¿es correcto?`,
+    does: t("Trabaja las initiatives que elijas, en orden, con la sesión ya iniciada de tu CLI: en una rama propia (nilo/auto/<initiative>) y cediendo en cuanto escribes."),
+    does_not: t("No hace push, despliegues, servicios ni migraciones; lo que es tuyo espera en el Human-Gate."),
+    question: t("¿Quieres que Nilo trabaje solo en esta máquina? Si sí, ¿qué initiatives debe hacer y en qué orden?",
+      p` Detecté que esta máquina es ${either(type.type === "server", "un servidor", "una PC")} (${type.why}): ¿es correcto?`),
     commands: {
       yes: `nilo autonomy:setup --initiatives ID[,ID…]${type.type ? ` --type ${type.type}` : ""}${account ? ` --account ${account}` : ""} ${flags}`,
       later: `nilo autonomy:offer --later ${flags}`,
       no: `nilo autonomy:offer --decline ${flags}`,
     },
     guide: "autonomy",
-    why: "la autonomía no está instalada en esta máquina y hay trabajo pendiente: pregúntaselo una vez al propietario con tu herramienta de preguntas y corre el comando de su respuesta; él no escribe ninguno",
+    why: t("la autonomía no está instalada en esta máquina y hay trabajo pendiente: pregúntaselo una vez al propietario con tu herramienta de preguntas y corre el comando de su respuesta; él no escribe ninguno"),
   };
 }
 
@@ -67,12 +68,12 @@ export async function autonomyOffer(root, { openUnits, provider = null, env = pr
  * respuesta del propietario a la propuesta. Se niega en una sesión desatendida.
  */
 export async function answerAutonomyOffer({ project = ".", answer, env = process.env, now = new Date() } = {}) {
-  assertAttended(env, "responder a la propuesta de autonomía");
-  if (!["declined", "later"].includes(answer)) throw new Error("AUTONOMY-OFFER-ANSWER: --decline (no la quiere) o --later (más tarde, 7 días)");
+  assertAttended(env, t("responder a la propuesta de autonomía"));
+  if (!["declined", "later"].includes(answer)) throw new Error(t("AUTONOMY-OFFER-ANSWER: --decline (no la quiere) o --later (más tarde, 7 días)"));
   const root = await resolveProject(project);
   const offers = await readOffers(env);
   await writeJsonAtomic(offersPath(env), { schema_version: "1.0.0", projects: { ...offers, [root]: { answer, at: now.toISOString() } } });
   return { status: answer, project: root,
-    why: answer === "declined" ? "No se vuelve a proponer en este proyecto; si un día la quiere, que se lo pida a la sesión (nilo autonomy:setup)."
-      : `Se vuelve a proponer dentro de ${OFFER_LATER_DAYS} días.` };
+    why: answer === "declined" ? t("No se vuelve a proponer en este proyecto; si un día la quiere, que se lo pida a la sesión (nilo autonomy:setup).")
+      : t`Se vuelve a proponer dentro de ${OFFER_LATER_DAYS} días.` };
 }

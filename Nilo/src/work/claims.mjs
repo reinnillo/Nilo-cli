@@ -5,6 +5,7 @@ import { claimError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
+import { either, p, t } from "#core/texts";
 import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWorkItem } from "#work/work-items";
 import { CLAIM_STARTS, blockDecided, claimRule, isClosed } from "#work/unit-states";
 import { readHistoryAt } from "#work/history-store";
@@ -117,8 +118,8 @@ async function allowedRole(root, item, role, owner) {
 function assertClaimRequest({ owner, role, ttlSeconds }) {
   assertString(owner, "owner");
   assertString(role, "role");
-  if (!KNOWN_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol desconocido: ${role}`);
-  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error("ttl debe estar entre 30 y 86400 segundos");
+  if (!KNOWN_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(t`Rol desconocido: ${role}`);
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 30 || ttlSeconds > 86400) throw new Error(t("ttl debe estar entre 30 y 86400 segundos"));
 }
 
 /** El documento de un claim. Un claim de bloque (8.1.0) comparte `claim_id` con las demás units del bloque y lo nombra. */
@@ -175,9 +176,9 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
 async function assertAuditedByBlock(root, id, owner) {
   if ((await getWorkItem(root, id)).item.kind !== "code") return;
   const block = await blockOf(root, id);
-  throw new Error(`CLAIM-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque${block
+  throw new Error(t`CLAIM-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque${block
     ? `: nilo claim --block ${block.ref} --owner ${owner} --role auditor`
-    : `, y no está en ninguno: ubícala con ${placeCommand(id)}`}`);
+    : t`, y no está en ninguno: ubícala con ${placeCommand(id)}`}`);
 }
 
 /** Si `owner` tiene encargadas en el bloque sólo algunas units (sus delegaciones abiertas), cuáles; o null si nada las limita. */
@@ -198,7 +199,7 @@ async function delegatedUnits(root, ref, owner, role) {
 export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   if (!BLOCK_ROLES.has(role)) {
-    throw new Error(`BLOCK-CLAIM-ROLE: lo entregado de un bloque lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
+    throw new Error(t`BLOCK-CLAIM-ROLE: lo entregado de un bloque lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
   }
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
@@ -209,7 +210,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const debugging = role === "debugger";
     const awaitsDiagnosis = state.ready === "debug";
     if (debugging && !awaitsDiagnosis) {
-      throw new Error(`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} sólo cuando su comprobación conjunta falló y espera diagnóstico`);
+      throw new Error(t`BLOCK-CLAIM-ROLE: el debugger toma ${block.ref} sólo cuando su comprobación conjunta falló y espera diagnóstico`);
     }
     if (!debugging && awaitsDiagnosis) throw blockAwaitsDiagnosis(block.ref);
     const { active, released } = await settleExpired(paths);
@@ -220,7 +221,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     // Si todas las tiene ya otro, la admisión dice quién.
     const units = free.length ? separableUnits(state, free) : candidates.filter((unit) => judging.has(unit));
     if (!units.length) {
-      throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que ${owner} (${role}) pueda juzgar ahora${await missingWork(root, paths, active, state)}`);
+      throw new Error(t`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que ${owner} (${role}) pueda juzgar ahora${await missingWork(root, paths, active, state)}`);
     }
     const admitted = [];
     const refused = [];
@@ -230,7 +231,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
       catch (error) { refused.push(`${id}: ${error.message}`); }
     }
     if (refused.length) {
-      throw new Error(`BLOCK-CLAIM-REFUSED: ${owner} no puede tomar lo entregado de ${block.ref}; no se reclamó ninguna unit:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
+      throw new Error(t`BLOCK-CLAIM-REFUSED: ${owner} no puede tomar lo entregado de ${block.ref}; no se reclamó ninguna unit:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
     }
     const claimId = randomUUID();
     const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, ...entry }));
@@ -245,9 +246,9 @@ async function missingWork(root, paths, active, state) {
   for (const entry of state.units) {
     if (entry.phase === "working") {
       const { item } = await getWorkItem(root, entry.unit);
-      lines.push(`${entry.unit}: sin entregar${await openCycleStep(paths, item, active) ?? ` (${entry.run_state ?? "sin run"})`}`);
+      lines.push(t`${entry.unit}: sin entregar${await openCycleStep(paths, item, active) ?? ` (${entry.run_state ?? t("sin run")})`}`);
     } else {
-      lines.push(`${entry.unit}: entregada; ${entry.waits_for ? `espera a ${entry.waits_for.join(", ")}` : `la juzga ${entry.closer === "auditor" ? "un auditor" : "su aceptación"}`}`);
+      lines.push(t`${entry.unit}: entregada; ${entry.waits_for ? t`espera a ${entry.waits_for.join(", ")}` : t`la juzga ${either(entry.closer === "auditor", "un auditor", "su aceptación")}`}`);
     }
   }
   return lines.length ? `:\n${lines.map((line) => `  - ${line}`).join("\n")}` : "";
@@ -265,8 +266,8 @@ async function openCycleStep(paths, item, active) {
   const live = active.find((claim) => claim.work_item_id === item.id) ?? null;
   const step = codeRunStep(run, item.id, live && { ...live, expired: false }, item);
   const who = step.claim?.role ?? step.actor?.role ?? "orchestrator";
-  return `; su ciclo de código está en ${run.state} (ronda ${run.round}/${run.max_rounds}) y lo continúa el ${who}: `
-    + `${step.do}: ${step.command} (${step.why})`;
+  return t(p`; su ciclo de código está en ${run.state} (ronda ${run.round}/${run.max_rounds}) y lo continúa el ${who}: `,
+    p`${step.do}: ${step.command} (${step.why})`);
 }
 
 /**
@@ -279,18 +280,18 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const { item: current } = await getWorkItem(root, id);
   const reconciled = await reconcileCodeRunStatus(root, paths, current);
   const item = await reconcileLegacyAuditingRun(root, reconciled, role);
-  if (isClosed(item.status)) throw new Error(`${id} no puede reclamarse desde ${item.status}`);
+  if (isClosed(item.status)) throw new Error(t`${id} no puede reclamarse desde ${item.status}`);
   // Una unit anterior a 11.0.0 que escribe en otro repo no se abre (G1): se lee, y la replanifica el planner.
   const outside = await unitWriteOutsideProblem(root, item);
   if (outside) throw new Error(outsideWriteRetention(id, outside));
   if (new Set(["READY", "IN_PROGRESS"]).has(item.status) && item.assigned_role && item.assigned_role !== role) {
-    throw new Error(`${id} requiere rol ${item.assigned_role}; recibió ${role}${await openCycleStep(paths, item, active) ?? ""}`);
+    throw new Error(t`${id} requiere rol ${item.assigned_role}; recibió ${role}${await openCycleStep(paths, item, active) ?? ""}`);
   }
   const dependency = dependencyResolver(root);
   for (const ref of (await dependencyRefs(root))(item)) {
     const { kind, status, satisfied } = await dependency(ref, item);
-    if (status === null) throw new Error(kind === "request" ? `Petición inexistente: ${ref}` : `Work-item inexistente: ${ref}`);
-    if (!satisfied) throw new Error(`${id} depende de ${ref} en estado ${status}`);
+    if (status === null) throw new Error(kind === "request" ? t`Petición inexistente: ${ref}` : t`Work-item inexistente: ${ref}`);
+    if (!satisfied) throw new Error(t`${id} depende de ${ref} en estado ${status}`);
   }
   // Las fases anteriores son una dependencia de toda unit que se abre (A2, 9.0.0).
   const gate = (await phaseGate(root)).get(id);
@@ -303,12 +304,12 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
       ? await auditorIndependence(root, item, owner) : null;
     const cycle = refusal ? null : await openCycleStep(paths, item, active);
-    throw new Error(`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}${cycle ?? ""}`);
+    throw new Error(t`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}${cycle ?? ""}`);
   }
   let security = null;
   if (role === "hack") {
     if (item.security.phase === "discovery" && item.write_set.length) {
-      throw new Error("hack discovery no admite write_set de producto; opera read-only");
+      throw new Error(t("hack discovery no admite write_set de producto; opera read-only"));
     }
     if (item.status === "AWAITING_SECURITY_RETEST") {
       const prerequisite = await verifySecurityRetestPrerequisite(root, id);
@@ -316,7 +317,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     }
     if (item.security.mode === "active") {
       // La autorizó el propietario en el Human-Gate (R3, 14.0.0): `claimWorkItem` lo comprobó antes del lock.
-      if (!activeTest) throw new Error(`${id} es una prueba activa: la reclama el hack con nilo claim --role hack, que exige su autorización en el Human-Gate`);
+      if (!activeTest) throw new Error(t`${id} es una prueba activa: la reclama el hack con nilo claim --role hack, que exige su autorización en el Human-Gate`);
       security = { mode: "active", safe_test: item.security.safe_test, authorization: { human_gate: activeTest } };
     } else {
       security = { mode: "passive", safe_test: item.security.safe_test, authorization: null };
@@ -326,8 +327,8 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const conflict = active.find((claim) => claim.work_item_id === id);
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {
-    throw claimError(`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `
-      + `su titular debe soltarlo antes: nilo release --id ${conflict.work_item_id ?? conflict.planning_context} --claim-id UUID --owner ${conflict.owner}`);
+    throw claimError(t(p`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `,
+      p`su titular debe soltarlo antes: nilo release --id ${conflict.work_item_id ?? conflict.planning_context} --claim-id UUID --owner ${conflict.owner}`));
   }
   // Quien va a escribir no puede pisar la reserva viva de otra unit (L1, 9.0.0):
   // su write-set y sus extensiones, también la de una unit que ya entregó y
@@ -335,9 +336,9 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   if (!blockDiagnosis && claimWrites({ role, write_set: effectiveWriteSet }, item)) {
     const reserved = await retainingReservation(root, item, effectiveWriteSet);
     if (reserved) {
-      throw new Error(`RESERVATION-CONFLICT: el write-set de ${id} pisa la reserva viva de ${reserved.unit_id} `
-        + `(${reserved.holder ? `${reserved.holder.owner}, ${reserved.holder.role}` : `${reserved.status}, con su entrega en el árbol`}); `
-        + `${id} espera a que ${reserved.unit_id} se cierre`);
+      throw new Error(t(p`RESERVATION-CONFLICT: el write-set de ${id} pisa la reserva viva de ${reserved.unit_id} `,
+        p`(${reserved.holder ? `${reserved.holder.owner}, ${reserved.holder.role}` : t`${reserved.status}, con su entrega en el árbol`}); `,
+        p`${id} espera a que ${reserved.unit_id} se cierre`));
     }
   }
   return { item, security, writeSet: effectiveWriteSet };
@@ -360,9 +361,9 @@ async function mutateOwnedClaim({ project, id, claimId, owner, holderEnded = fal
         }
       }
     }
-    if (!claim) throw new Error(`No hay claim activo para ${id}`);
-    if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error("El claim no pertenece al solicitante");
-    if (!holderEnded && !await isClaimLive(root, claim)) throw new Error("El claim expiro y requiere recovery");
+    if (!claim) throw new Error(t`No hay claim activo para ${id}`);
+    if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error(t("El claim no pertenece al solicitante"));
+    if (!holderEnded && !await isClaimLive(root, claim)) throw new Error(t("El claim expiro y requiere recovery"));
     const claimKey = claim.work_item_id ? unitKey(claim.work_item_id) : `planning-${claim.claim_id}`;
     return operation({ root, paths, claimPath, claim, claimKey });
   });
@@ -378,7 +379,7 @@ async function blockClaims(root, ref, claimId) {
     const claim = (await exists(path)) ? await readJson(path) : null;
     if (claim?.block === block.ref && claim.claim_id === claimId) claims.push(claim);
   }
-  if (!claims.length) throw new Error(`No hay claim de bloque activo para ${block.ref} con ese claim_id`);
+  if (!claims.length) throw new Error(t`No hay claim de bloque activo para ${block.ref} con ese claim_id`);
   return { block, claims };
 }
 

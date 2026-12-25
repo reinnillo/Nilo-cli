@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { exists, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 
 /**
  * Guías bajo demanda (X2, 5.13.0).
@@ -30,7 +31,7 @@ export function guideTemplate(topic) {
 export async function readGuide({ project = ".", topic } = {}) {
   if (topic === undefined) return { topics: [...GUIDE_TOPICS] };
   if (!GUIDE_TOPICS.includes(topic)) {
-    throw new Error(`GUIDE-UNKNOWN: ${topic} no es una guía; las que hay: ${GUIDE_TOPICS.join(", ")}`);
+    throw new Error(t`GUIDE-UNKNOWN: ${topic} no es una guía; las que hay: ${GUIDE_TOPICS.join(", ")}`);
   }
   const root = await resolveProject(project).catch(() => null);
   if (root && await exists(guidePath(root, topic))) return { topic, source: "project", content: await readFile(guidePath(root, topic), "utf8") };

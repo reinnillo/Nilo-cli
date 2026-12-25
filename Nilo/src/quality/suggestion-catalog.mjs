@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { projectTree } from "#core/project-boundary";
+import { either, t, toOwner } from "#core/texts";
 
 /**
  * Lo que un proyecto suele necesitar y su dueño quizá no sabe pedir (SG1, 1.8.0).
@@ -10,23 +11,23 @@ import { projectTree } from "#core/project-boundary";
  * Aquí no se decide cuándo preguntar ni se guarda nada: eso es de `#work/suggestions`.
  */
 
-export const SIGNALS = Object.freeze({
-  "guarda-datos": "guarda datos que se perderían",
-  "tiene-usuarios": "lo usan otras personas",
-  "se-publica": "se publica para que otros lo usen",
-  "varios-servicios": "son varios programas que corren a la vez",
-});
+export const SIGNALS = toOwner(() => Object.freeze({
+  "guarda-datos": t("guarda datos que se perderían"),
+  "tiene-usuarios": t("lo usan otras personas"),
+  "se-publica": t("se publica para que otros lo usen"),
+  "varios-servicios": t("son varios programas que corren a la vez"),
+}));
 export const SIGNAL_IDS = Object.freeze(Object.keys(SIGNALS));
 
 /** Lo que está mal en unas señales declaradas, o null. */
 export const signalsProblem = (signals) => (Array.isArray(signals) && signals.length && signals.every((signal) => SIGNAL_IDS.includes(signal)) && new Set(signals).size === signals.length
-  ? null : `signals es una lista sin repetir de ${SIGNAL_IDS.join(", ")}`);
+  ? null : t`signals es una lista sin repetir de ${SIGNAL_IDS.join(", ")}`);
 
-export const YES = "Sí, prepáralo";
-export const ALREADY = "Ya lo tengo";
-export const AS_TODAY = "Seguir como hoy";
-const elsewhere = (who) => ({ label: ALREADY, description: `${who} Nilo no vuelve a preguntártelo.` });
-const asToday = { label: AS_TODAY, description: "No cambia nada y Nilo no te lo vuelve a sugerir. Puedes pedirlo cuando quieras." };
+export const YES = toOwner(() => t("Sí, prepáralo"));
+export const ALREADY = toOwner(() => t("Ya lo tengo"));
+export const AS_TODAY = toOwner(() => t("Seguir como hoy"));
+const elsewhere = (who) => ({ label: ALREADY, description: t`${who} Nilo no vuelve a preguntártelo.` });
+const asToday = toOwner(() => ({ label: AS_TODAY, description: t("No cambia nada y Nilo no te lo vuelve a sugerir. Puedes pedirlo cuando quieras.") }));
 
 const DATABASE = /(?<![\w-])(?:pg|postgres|postgresql|pgx|lib\/pq|psycopg[\w-]*|asyncpg|mysql2?|mysqlclient|pymysql|mariadb|mongodb|mongo-driver|mongoose|pymongo|better-sqlite3|sqlite3?|prisma|@prisma\/client|typeorm|sequelize|knex|drizzle-orm|sqlalchemy|django|gorm|sqlx|diesel|firebase(?:-admin)?|@supabase\/supabase-js)(?![\w-])/i;
 const DATABASE_IMAGE = /^\s*image:\s*["']?(?:[\w.-]+\/)*(?:postgres|postgis|mysql|mariadb|mongo|mssql)\b/im;
@@ -104,38 +105,38 @@ export function readSignals(root, { declared = [], deploys = false, docker = fal
  * que verse juntas; `planned`, las que bastan si las declaró quien planifica: lo
  * que se va a construir no deja rastro en el árbol, y declararlo ya es un juicio.
  */
-export const SUGGESTIONS = Object.freeze([
+export const SUGGESTIONS = toOwner(() => Object.freeze([
   {
-    id: "copias", title: "Copias de seguridad", header: "Copias",
+    id: "copias", title: t("Copias de seguridad"), header: t("Copias"),
     when: [["guarda-datos", "se-publica"]], planned: [["guarda-datos"]],
     solved: ({ project }) => project.find(BACKUP_FILE) ?? project.find(SCRIPT, (text) => BACKUP_TOOL.test(text)),
-    question: ({ planned }) => `${planned ? "Lo que vas a construir guarda datos" : "Tu proyecto guarda datos y no encuentro quién los copia"}. Si se borran por error o falla el disco, se pierden. ¿Quieres copias de seguridad automáticas?`,
+    question: ({ planned }) => t`${either(planned, "Lo que vas a construir guarda datos", "Tu proyecto guarda datos y no encuentro quién los copia")}. Si se borran por error o falla el disco, se pierden. ¿Quieres copias de seguridad automáticas?`,
     options: [
-      { label: YES, description: "Los datos se copian solos a otro sitio y se comprueba que se pueden recuperar. Cuesta un trabajo más y algo de espacio; antes de instalar nada te lo dice." },
-      elsewhere("Las hace tu proveedor u otro sistema."), asToday],
+      { label: YES, description: t("Los datos se copian solos a otro sitio y se comprueba que se pueden recuperar. Cuesta un trabajo más y algo de espacio; antes de instalar nada te lo dice.") },
+      elsewhere(t("Las hace tu proveedor u otro sistema.")), asToday],
   },
   {
-    id: "pruebas", title: "Un entorno de pruebas aparte", header: "Pruebas",
+    id: "pruebas", title: t("Un entorno de pruebas aparte"), header: t("Pruebas"),
     when: [["guarda-datos", "se-publica"]], planned: [["se-publica", "guarda-datos"], ["se-publica", "tiene-usuarios"]],
     // Estos alojamientos ya publican cada cambio en una dirección de prueba.
     solved: ({ project }) => project.tree.files.find((path) => STAGING.test(path)) ?? project.find(/(?:^|\/)(?:vercel\.json|netlify\.toml)$/),
-    question: ({ planned }) => `${planned ? "Lo que vas a construir se publicará para otras personas" : "Cada cambio de tu proyecto sale directo a donde lo usan los demás"}. ¿Quieres un sitio aparte, con datos de mentira, donde verlo antes?`,
+    question: ({ planned }) => t`${either(planned, "Lo que vas a construir se publicará para otras personas", "Cada cambio de tu proyecto sale directo a donde lo usan los demás")}. ¿Quieres un sitio aparte, con datos de mentira, donde verlo antes?`,
     options: [
-      { label: YES, description: "Ves cada cambio funcionando antes que nadie, y un fallo no toca los datos de verdad. Cuesta un trabajo más y, según dónde esté, pagar otro sitio pequeño." },
-      elsewhere("Ya pruebas en otro sitio antes de publicar."), asToday],
+      { label: YES, description: t("Ves cada cambio funcionando antes que nadie, y un fallo no toca los datos de verdad. Cuesta un trabajo más y, según dónde esté, pagar otro sitio pequeño.") },
+      elsewhere(t("Ya pruebas en otro sitio antes de publicar.")), asToday],
   },
   {
-    id: "docker", title: "Un Docker sólo para este proyecto", header: "Docker",
+    id: "docker", title: t("Un Docker sólo para este proyecto"), header: "Docker",
     when: [["varios-servicios"]], planned: [["varios-servicios"], ["guarda-datos"]],
     // Donde está comprobado que aísla (DK1, 1.8.0).
     offered: (platform) => platform === "linux",
     solved: ({ docker }) => (docker ? "docker:status" : null),
-    question: ({ planned }) => `${planned ? "Lo que vas a construir necesitará" : "Tu proyecto necesita"} varios programas a la vez, como una base de datos. ¿Quieres un sitio aparte donde el agente los monte y pruebe sin tocar los de otros proyectos?`,
+    question: ({ planned }) => t`${either(planned, "Lo que vas a construir necesitará", "Tu proyecto necesita")} varios programas a la vez, como una base de datos. ¿Quieres un sitio aparte donde el agente los monte y pruebe sin tocar los de otros proyectos?`,
     options: [
-      { label: YES, description: "El agente construye y prueba por su cuenta, y no puede ver ni parar lo demás de este equipo. Gasta memoria mientras se usa y se apaga solo. Necesita Docker instalado." },
-      elsewhere("Ya lo tienes separado de otra forma."), asToday],
+      { label: YES, description: t("El agente construye y prueba por su cuenta, y no puede ver ni parar lo demás de este equipo. Gasta memoria mientras se usa y se apaga solo. Necesita Docker instalado.") },
+      elsewhere(t("Ya lo tienes separado de otra forma.")), asToday],
   },
-]);
+]));
 
 const together = (sets, has) => sets.find((set) => set.every(has)) ?? null;
 

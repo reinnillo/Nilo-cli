@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { ownerDecisionBlock, roleContractBlock, subagentGuardLine } from "#agents/roles";
+import { t } from "#core/texts";
 
 const templatesRoot = new URL("../../templates/", import.meta.url);
 
@@ -40,7 +41,7 @@ export async function renderRolePrompt(roleId, context) {
     // exponía una ruta de reporte hacia el producto productor. El contrato de
     // rol generado abajo conserva las reglas operativas necesarias.
     if (roleId !== "orchestrator" || error?.code !== "ENOENT") throw error;
-    body = "Coordina el trabajo dentro del proyecto consumidor y conserva toda evidencia localmente.";
+    body = t("Coordina el trabajo dentro del proyecto consumidor y conserva toda evidencia localmente.");
   }
   return `${body}\n\n${roleContractBlock(roleId)}\n\n${ownerDecisionBlock(roleId)}\n`;
 }

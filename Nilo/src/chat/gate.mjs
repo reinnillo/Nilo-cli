@@ -8,6 +8,7 @@ import { placeOf } from "#core/host-paths";
 import { runCli } from "#agents/external-agents";
 import { readChatProject, updateChatProject } from "#chat/projects";
 import { WALL_REAL, wallEnvironment } from "#chat/wall";
+import { either, t, toOwner } from "#core/texts";
 
 /**
  * La puerta del encierro (CH2, 1.7.5): lo único que sale de él. Dentro no está la
@@ -16,9 +17,9 @@ import { WALL_REAL, wallEnvironment } from "#chat/wall";
  * intérprete y con la cuenta, en un encierro donde el agente no está.
  */
 
-const TITLES = Object.freeze({ "pr create": "Abrir un pull request", "pr merge": "Fusionar un pull request", "pr close": "Cerrar un pull request", "pr comment": "Comentar en un pull request",
-  "issue create": "Crear un issue", "issue close": "Cerrar un issue", "issue comment": "Comentar en un issue", "release create": "Publicar una versión en GitHub", "release delete": "BORRAR una versión de GitHub",
-  "run rerun": "Repetir las pruebas de GitHub", "workflow run": "Lanzar un proceso de GitHub", "repo delete": "BORRAR un repositorio de GitHub" });
+const TITLES = toOwner(() => Object.freeze({ "pr create": t("Abrir un pull request"), "pr merge": t("Fusionar un pull request"), "pr close": t("Cerrar un pull request"), "pr comment": t("Comentar en un pull request"),
+  "issue create": t("Crear un issue"), "issue close": t("Cerrar un issue"), "issue comment": t("Comentar en un issue"), "release create": t("Publicar una versión en GitHub"), "release delete": t("BORRAR una versión de GitHub"),
+  "run rerun": t("Repetir las pruebas de GitHub"), "workflow run": t("Lanzar un proceso de GitHub"), "repo delete": t("BORRAR un repositorio de GitHub") }));
 /** Lo que `gh` sólo lee. */
 const READS = Object.freeze({ run: ["list", "view", "watch"], pr: ["list", "view", "status", "checks", "diff"], issue: ["list", "view", "status"], release: ["list", "view"], workflow: ["list", "view"] });
 /** Las opciones de git cuyo valor va en la palabra siguiente: sin ellas no se sabe cuál es el remoto. */
@@ -51,12 +52,12 @@ function creation(words) {
     const [word, inline] = /^--description=/.test(words[index]) ? ["--description", words[index].slice("--description=".length)] : [words[index]];
     if (["--private", "--public", "--internal"].includes(word)) asked.visibility = word.slice(2);
     else if (["-d", "--description"].includes(word)) asked.description = inline ?? words[index += 1] ?? "";
-    else if (word.startsWith("-")) return refuse(`Al crear un repositorio desde el chat, ${word.split("=")[0]} no se admite: sólo el nombre, --private o --public, y --description. Subir viene después, con \`git push\`, y tiene su permiso.`);
+    else if (word.startsWith("-")) return refuse(t`Al crear un repositorio desde el chat, ${word.split("=")[0]} no se admite: sólo el nombre, --private o --public, y --description. Subir viene después, con \`git push\`, y tiene su permiso.`);
     else names.push(word);
   }
   const [, owner = null, name] = names.length === 1 ? /^(?:([\w-]+)\/)?([\w.-]{1,100})$/.exec(names[0]) ?? [] : [];
-  if (!name) return refuse("Di un solo nombre, sin espacios: `gh repo create NOMBRE --private`, o ORGANIZACIÓN/NOMBRE.");
-  return { title: asked.visibility === "public" ? "Crear un repositorio PÚBLICO en GitHub: lo verá cualquiera" : "Crear un repositorio en GitHub", create: { ...asked, owner, name } };
+  if (!name) return refuse(t("Di un solo nombre, sin espacios: `gh repo create NOMBRE --private`, o ORGANIZACIÓN/NOMBRE."));
+  return { title: asked.visibility === "public" ? t("Crear un repositorio PÚBLICO en GitHub: lo verá cualquiera") : t("Crear un repositorio en GitHub"), create: { ...asked, owner, name } };
 }
 
 /**
@@ -67,32 +68,32 @@ function creation(words) {
 export function judge({ program, args }) {
   if (program === "gh") {
     const [group, action] = args;
-    if (["auth", "config", "alias", "extension", "ssh-key", "gpg-key"].includes(group)) return refuse("Eso toca la sesión de GitHub y no se hace desde el chat.");
-    if (group === "pr" && action === "checkout") return refuse("Desde el chat, trae el pull request con `git fetch origin pull/NUMERO/head` y cámbiate con `git switch --detach FETCH_HEAD`.");
+    if (["auth", "config", "alias", "extension", "ssh-key", "gpg-key"].includes(group)) return refuse(t("Eso toca la sesión de GitHub y no se hace desde el chat."));
+    if (group === "pr" && action === "checkout") return refuse(t("Desde el chat, trae el pull request con `git fetch origin pull/NUMERO/head` y cámbiate con `git switch --detach FETCH_HEAD`."));
     if (group === "repo" && action === "create") return creation(args.slice(2));
-    if (group === "repo" && action === "fork") return refuse("Copiar un repositorio de otro (fork) no se hace desde el chat.");
+    if (group === "repo" && action === "fork") return refuse(t("Copiar un repositorio de otro (fork) no se hace desde el chat."));
     const reads = Boolean(READS[group]?.includes(action)) && !args.some((word) => /^(-R|--repo|-w|--web|--hostname)/.test(word) || word.includes("://"));
-    return { title: reads ? "Consultar GitHub" : TITLES[`${group} ${action}`] ?? "Usar tu cuenta de GitHub", args, folder: ".", reads };
+    return { title: reads ? t("Consultar GitHub") : TITLES[`${group} ${action}`] ?? t("Usar tu cuenta de GitHub"), args, folder: ".", reads };
   }
   let at = 0;
   let folder = ".";
   for (; at < args.length && args[at].startsWith("-"); at += 1) {
     if (args[at] === "-C") folder = join(folder, args[at += 1] ?? "");
-    else if (!["--no-pager", "-P"].includes(args[at])) return refuse(`La opción ${args[at].split("=")[0]} de git cambia qué se ejecuta, y no se permite en una orden que usa tu cuenta.`);
+    else if (!["--no-pager", "-P"].includes(args[at])) return refuse(t`La opción ${args[at].split("=")[0]} de git cambia qué se ejecuta, y no se permite en una orden que usa tu cuenta.`);
   }
   const words = args.slice(at);
   const [verb, ...rest] = words;
-  if (!["push", "fetch", "ls-remote"].includes(verb)) return refuse("Esa orden no se puede pedir desde el chat.");
-  if (rest.some((word) => /^--(?:repo|exec|receive-pack|upload-pack|all$|multiple)/.test(word)) && verb !== "push") return refuse("Di de qué remoto: una orden que usa tu cuenta va a un solo sitio.");
-  if (rest.some((word) => /^--(?:repo|exec|receive-pack)/.test(word))) return refuse("Di el remoto como `git push REMOTO RAMA`.");
-  if (verb === "push" && rest.some((word) => /^(?:--force|--mirror|\+)/.test(word) || /^-[a-z]*f/i.test(word))) return refuse("Un push forzado borra historia en GitHub y no se hace desde el chat.");
+  if (!["push", "fetch", "ls-remote"].includes(verb)) return refuse(t("Esa orden no se puede pedir desde el chat."));
+  if (rest.some((word) => /^--(?:repo|exec|receive-pack|upload-pack|all$|multiple)/.test(word)) && verb !== "push") return refuse(t("Di de qué remoto: una orden que usa tu cuenta va a un solo sitio."));
+  if (rest.some((word) => /^--(?:repo|exec|receive-pack)/.test(word))) return refuse(t("Di el remoto como `git push REMOTO RAMA`."));
+  if (verb === "push" && rest.some((word) => /^(?:--force|--mirror|\+)/.test(word) || /^-[a-z]*f/i.test(word))) return refuse(t("Un push forzado borra historia en GitHub y no se hace desde el chat."));
   let remote = null;
   for (let index = 0; index < rest.length && remote === null; index += 1) {
     if (WITH_VALUE.has(rest[index])) index += 1;
     else if (!rest[index].startsWith("-")) remote = rest[index];
   }
   const deletes = verb === "push" && rest.some((word) => /^(?:--delete|--prune|-[a-z]*d|:)/.test(word));
-  return { title: verb !== "push" ? "Traer cambios de GitHub" : deletes ? "BORRAR una rama en GitHub" : "Subir cambios a GitHub", args: words, folder, remote, verb };
+  return { title: verb !== "push" ? t("Traer cambios de GitHub") : deletes ? t("BORRAR una rama en GitHub") : t("Subir cambios a GitHub"), args: words, folder, remote, verb };
 }
 
 /** La carpeta desde la que se pidió, si de verdad está en el proyecto. */
@@ -109,7 +110,7 @@ export function execute({ command, args }, words, { cwd, env, timeoutMs = ORDER_
   return new Promise((done) => {
     const child = spawn(command, [...args, ...words], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const out = { stdout: "", stderr: "" };
-    const timer = setTimeout(() => { out.stderr += "\nTardó demasiado y se paró.\n"; child.kill("SIGKILL"); }, timeoutMs);
+    const timer = setTimeout(() => { out.stderr += t("\nTardó demasiado y se paró.\n"); child.kill("SIGKILL"); }, timeoutMs);
     for (const name of ["stdout", "stderr"]) child[name].setEncoding("utf8").on("data", (chunk) => { if (out[name].length < OUTPUT_CHARS) out[name] += chunk; });
     child.once("error", (error) => { clearTimeout(timer); done({ code: 127, ...out, stderr: `${error.message}\n` }); });
     child.once("close", (code) => { clearTimeout(timer); done({ code: code ?? 1, ...out }); });
@@ -141,7 +142,7 @@ export async function destination({ verdict, cwd, wall, env }) {
   const git = (...words) => execute(wall.order(cwd), ["git", ...words], { cwd, env: orderEnvironment(env, null), timeoutMs: 20_000 });
   const names = (await git("config", "--includes", "--show-scope", "--name-only", "--list")).stdout.split("\n").map((line) => line.split("\t"));
   const diverted = names.find(([scope, name]) => ["local", "worktree"].includes(scope) && DIVERTS.test(name ?? ""))?.[1];
-  if (diverted) return refuse(`La configuración de git de este proyecto desvía la conexión (${diverted}). Con eso no se usa tu cuenta desde el chat.`);
+  if (diverted) return refuse(t`La configuración de git de este proyecto desvía la conexión (${diverted}). Con eso no se usa tu cuenta desde el chat.`);
   const branch = (await git("symbolic-ref", "--short", "-q", "HEAD")).stdout.trim();
   const setting = async (...keys) => { for (const key of keys) { const { code, stdout } = await git("config", "--get", key); if (code === 0) return stdout.trim(); } return null; };
   const push = verdict.verb === "push";
@@ -149,8 +150,8 @@ export async function destination({ verdict, cwd, wall, env }) {
   const urls = /[:/]/.test(remote) ? [(await git("ls-remote", "--get-url", remote)).stdout.trim()]
     : (await git("remote", "get-url", ...(push ? ["--push"] : []), "--all", remote)).stdout.trim().split("\n").filter(Boolean);
   const repositories = [...new Set(urls.map(githubRepository))];
-  if (!urls.length) return refuse(`Este proyecto no tiene el remoto ${remote}: no se sabe en qué repositorio de GitHub va. Si ya existe, pídele al propietario su dirección y añádela con \`git remote add ${remote} DIRECCIÓN\`; si no, ofrécele crearlo con \`gh repo create NOMBRE --private\`.`);
-  if (repositories.length !== 1 || !repositories[0]) return refuse(`Desde el chat sólo se usa GitHub, y ${remote} apunta a otro sitio.`);
+  if (!urls.length) return refuse(t`Este proyecto no tiene el remoto ${remote}: no se sabe en qué repositorio de GitHub va. Si ya existe, pídele al propietario su dirección y añádela con \`git remote add ${remote} DIRECCIÓN\`; si no, ofrécele crearlo con \`gh repo create NOMBRE --private\`.`);
+  if (repositories.length !== 1 || !repositories[0]) return refuse(t`Desde el chat sólo se usa GitHub, y ${remote} apunta a otro sitio.`);
   // El hook que correría de verdad: sin la configuración que los apaga.
   const hooks = push && (await execute(wall.order(cwd), ["sh", "-c", 'test -x "$(git rev-parse --git-path hooks/pre-push)"'], { cwd, env: orderEnvironment(env, null, { hooks: true }), timeoutMs: 20_000 })).code === 0;
   return { repository: repositories[0], login: await setting("credential.https://github.com.username"), hooks };
@@ -160,7 +161,7 @@ export async function destination({ verdict, cwd, wall, env }) {
 async function perform({ order, wall, env, run = runCli }) {
   const { code, stdout } = await run("gh", ["auth", "token", "--hostname", "github.com", ...(order.login ? ["--user", order.login] : [])], { env, timeoutMs: 20_000 });
   const token = stdout.trim();
-  if (code !== 0 || !token) return { code: 1, stdout: "", stderr: `En este equipo no hay sesión de GitHub${order.login ? ` de ${order.login}` : ""}: el propietario la abre ahí${placeOf(env)} con \`gh auth login\`.\n` };
+  if (code !== 0 || !token) return { code: 1, stdout: "", stderr: t`En este equipo no hay sesión de GitHub${order.login ? t` de ${order.login}` : ""}: el propietario la abre ahí${placeOf(env)} con \`gh auth login\`.\n` };
   const environment = orderEnvironment(env, token, { hooks: order.args[0] === "push" });
   const result = await execute(wall.order(order.cwd), [order.program, ...order.args], { cwd: order.cwd, env: { ...environment, ...(order.pinned ? { GH_REPO: order.pinned } : {}) } });
   // La clave no vuelve al agente ni aunque la orden la escriba.
@@ -174,7 +175,7 @@ export const noAnswer = (text) => ({ code: 1, stdout: "", stderr: `${text}\n` })
 async function activeAccount({ cwd, login, wall, env, run }) {
   const { code, stdout, stderr } = await perform({ order: { program: "gh", args: ["api", "user", "--jq", ".login"], cwd, login }, wall, env, run });
   const account = stdout.trim();
-  return code === 0 && /^[\w-]+$/.test(account) ? { account } : refuse(stderr.trim() || "GitHub no dice con qué cuenta se entra.");
+  return code === 0 && /^[\w-]+$/.test(account) ? { account } : refuse(stderr.trim() || t("GitHub no dice con qué cuenta se entra."));
 }
 
 /** Crear un repositorio: el destino es el resultado, así que se enseña el que va a tener. */
@@ -184,16 +185,16 @@ async function prepareCreation({ title, create }, { root, cwd, wall, env, run })
   if (found.refuse) return found;
   const repository = `${create.owner ?? found.account}/${create.name}`;
   const order = { program: "gh", args: ["repo", "create", repository, `--${create.visibility}`, ...(create.description ? ["--description", create.description] : [])], cwd, login, creates: repository, account: found.account };
-  return { order, command: shown(order), title, details: [`En github.com/${repository}, ${{ private: "privado", public: "PÚBLICO", internal: "visible para tu organización" }[create.visibility]}, con la cuenta ${found.account}.`, "Se crea vacío. Subir el proyecto te lo pedirá aparte."] };
+  return { order, command: shown(order), title, details: [t`En github.com/${repository}, ${{ private: t("privado"), public: t("PÚBLICO"), internal: t("visible para tu organización") }[create.visibility]}, con la cuenta ${found.account}.`, t("Se crea vacío. Subir el proyecto te lo pedirá aparte.")] };
 }
 
 async function create(order, { root, wall, env, run }) {
   const found = await activeAccount({ ...order, wall, env, run });
-  if (found.account !== order.account) return noAnswer("La cuenta de GitHub cambió después de pedir el permiso. Pídelo otra vez.");
+  if (found.account !== order.account) return noAnswer(t("La cuenta de GitHub cambió después de pedir el permiso. Pídelo otra vez."));
   const result = await perform({ order, wall, env, run });
   if (result.code !== 0) return result;
   await updateChatProject(root, (project) => { project.repository ??= order.creates; }, env);
-  return { ...result, stdout: `${result.stdout.trimEnd()}\nYa existe y está vacío. Añádelo con \`git remote add origin https://github.com/${order.creates}.git\` y sube con \`git push\`.\n` };
+  return { ...result, stdout: t`${result.stdout.trimEnd()}\nYa existe y está vacío. Añádelo con \`git remote add origin https://github.com/${order.creates}.git\` y sube con \`git push\`.\n` };
 }
 
 /** Las órdenes de `git` y `gh` que usan la cuenta: ver `KINDS` en `#chat/approvals`. */
@@ -204,7 +205,7 @@ export const githubOrder = Object.freeze({
     const verdict = judge(asked);
     if (verdict.refuse) return verdict;
     const cwd = await insideProject(root, asked.cwd, verdict.folder ?? ".");
-    if (!cwd) return refuse("Esa carpeta no es de este proyecto.");
+    if (!cwd) return refuse(t("Esa carpeta no es de este proyecto."));
     if (verdict.create) return prepareCreation(verdict, { root, cwd, wall, env, run });
     const to = await destination({ verdict, cwd, wall, env });
     if (to.refuse) return to;
@@ -212,8 +213,8 @@ export const githubOrder = Object.freeze({
     const known = await readChatProject(root, env);
     const free = verdict.reads && known.repository === to.repository && (known.login ?? null) === (to.login ?? null);
     return { free, order: { ...order, ...(free ? { pinned: to.repository } : {}) }, command: shown(order), title: verdict.title,
-      details: [`${verdict.reads || verdict.verb === "fetch" || verdict.verb === "ls-remote" ? "De" : "En"} github.com/${to.repository}${to.login ? `, con la cuenta ${to.login}` : ""}.`,
-        ...(to.hooks ? ["Este proyecto corre un programa suyo al subir (pre-push), con tu cuenta a la vista."] : [])] };
+      details: [t`${either(verdict.reads || verdict.verb === "fetch" || verdict.verb === "ls-remote", "De", "En")} github.com/${to.repository}${to.login ? t`, con la cuenta ${to.login}` : ""}.`,
+        ...(to.hooks ? [t("Este proyecto corre un programa suyo al subir (pre-push), con tu cuenta a la vista.")] : [])] };
   },
 
   async run(order, { root, env, wall, run }) {
@@ -221,7 +222,7 @@ export const githubOrder = Object.freeze({
     // Lo que sólo consulta se acaba de juzgar.
     if (!order.pinned) {
       const to = await destination({ verdict: judge(order), cwd: order.cwd, wall, env });
-      if (to.repository !== order.repository || (to.login ?? null) !== (order.login ?? null)) return noAnswer("El destino cambió después de pedir el permiso. Pídelo otra vez.");
+      if (to.repository !== order.repository || (to.login ?? null) !== (order.login ?? null)) return noAnswer(t("El destino cambió después de pedir el permiso. Pídelo otra vez."));
     }
     return perform({ order, wall, env, run });
   },
@@ -262,7 +263,7 @@ export async function openGate({ root, handle }) {
         const work = Promise.resolve(handle(JSON.parse(text.slice(0, text.indexOf("\n"))), gone.signal));
         running.add(work);
         reply = await work.finally(() => running.delete(work));
-      } catch (error) { reply = { code: 1, stdout: "", stderr: `Nilo no pudo atender la orden: ${error.message}\n` }; }
+      } catch (error) { reply = { code: 1, stdout: "", stderr: t`Nilo no pudo atender la orden: ${error.message}\n` }; }
       if (!socket.destroyed) socket.end(JSON.stringify(reply));
     });
   });

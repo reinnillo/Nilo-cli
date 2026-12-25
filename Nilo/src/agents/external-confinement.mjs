@@ -2,6 +2,7 @@ import { access, readFile, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { exists } from "#core/paths";
+import { p, t } from "#core/texts";
 import { insideWall } from "#core/wall";
 
 /**
@@ -57,7 +58,7 @@ const sysctl = async (host, file) => {
   return value === null ? null : String(value).trim();
 };
 
-const RISK_UNCONFINED = "Trabajar sin aislamiento deja al agente con todos los permisos de tu usuario en esta máquina.";
+const RISK_UNCONFINED = t("Trabajar sin aislamiento deja al agente con todos los permisos de tu usuario en esta máquina.");
 
 /**
  * La causa de que el sandbox no arranque, o null si la comprobación no falló, la
@@ -79,11 +80,11 @@ export async function diagnoseConfinement(agent, check, host, { env = process.en
   ];
   if (settings.length) {
     return { cause: "userns-disabled", helper: path, settings,
-      why: `esta máquina no deja a los programas sin privilegios crear espacios de usuario (${settings.map((setting) => setting.split("=")[0]).join(", ")}), y ${helper.command} los necesita para aislar` };
+      why: t`esta máquina no deja a los programas sin privilegios crear espacios de usuario (${settings.map((setting) => setting.split("=")[0]).join(", ")}), y ${helper.command} los necesita para aislar` };
   }
   if (await sysctl(host, SYSCTL.restrict) === "1") {
     return { cause: "apparmor-userns-restricted", helper: path,
-      why: `AppArmor (kernel.apparmor_restrict_unprivileged_userns=1, lo normal desde Ubuntu 23.10) sólo deja crear espacios de usuario a los programas con un perfil que lo permita, y ${path} no lo tiene`,
+      why: t`AppArmor (kernel.apparmor_restrict_unprivileged_userns=1, lo normal desde Ubuntu 23.10) sólo deja crear espacios de usuario a los programas con un perfil que lo permita, y ${path} no lo tiene`,
       profile: { installs_to: APPARMOR_PROFILE_TARGET, text: apparmorProfile(path) },
       target_present: await host.exists(APPARMOR_PROFILE_TARGET) };
   }
@@ -93,8 +94,8 @@ export async function diagnoseConfinement(agent, check, host, { env = process.en
 /** El perfil que el reportero de #98 verificó en Ubuntu 24.04: sólo amplía al ayudante; la restricción sigue para todo lo demás. */
 function apparmorProfile(path) {
   return [
-    "# Preparado por Nilo: deja a bubblewrap crear sus espacios de usuario para aislar.",
-    "# La restricción de AppArmor sigue para el resto de programas.",
+    t("# Preparado por Nilo: deja a bubblewrap crear sus espacios de usuario para aislar."),
+    t("# La restricción de AppArmor sigue para el resto de programas."),
     "abi <abi/4.0>,",
     "include <tunables/global>",
     "",
@@ -112,8 +113,8 @@ function apparmorProfile(path) {
  * no autorizó correr sin él: espera al arreglo de la máquina, y la siguiente
  * detección lo ve. La misma frase en `external:run` y en `next`.
  */
-export const awaitingFix = (profileFile = null) => `espera al arreglo de la máquina${profileFile ? ` que Nilo dejó preparado en ${profileFile}` : ""}: `
-  + "cuando quien administra la máquina lo aplique, nilo external:list lo vuelve a observar y se usa aislado";
+export const awaitingFix = (profileFile = null) => t(p`espera al arreglo de la máquina${profileFile ? t` que Nilo dejó preparado en ${profileFile}` : ""}: `,
+  "cuando quien administra la máquina lo aplique, nilo external:list lo vuelve a observar y se usa aislado");
 
 /**
  * Lo que el administrador hace con un diagnóstico: los pasos (texto, no se
@@ -125,18 +126,18 @@ export function confinementRemedy(diagnosis, { profileFile = null, shown = null 
   if (diagnosis.cause === "userns-disabled") {
     return { steps: [...diagnosis.settings.map((setting) => `sudo sysctl -w ${setting}`), "nilo external:list"],
       undo: diagnosis.settings.map((setting) => `sudo sysctl -w ${setting.split("=")[0]}=0`),
-      risks: { remedy: "Activar ese ajuste vale para toda la máquina: cualquier programa podrá crear espacios aislados, como en la mayoría de sistemas.",
+      risks: { remedy: t("Activar ese ajuste vale para toda la máquina: cualquier programa podrá crear espacios aislados, como en la mayoría de sistemas."),
         unconfined: RISK_UNCONFINED } };
   }
   const target = diagnosis.profile.installs_to;
   const steps = diagnosis.target_present
-    ? [`${target} ya existe: revísalo antes de nada; Nilo no propone sobrescribirlo. El perfil que haría falta está en ${profileFile ? `"${profileFile}"` : "la respuesta"}.`, "nilo external:list"]
-    : [`apparmor_parser -Q -K "${profileFile}"`, `sudo install -m 644 -o root -g root "${profileFile}" ${target}`, `sudo apparmor_parser -r ${target}`, "nilo external:list"];
+    ? [t`${target} ya existe: revísalo antes de nada; Nilo no propone sobrescribirlo. El perfil que haría falta está en ${profileFile ? `"${profileFile}"` : t("la respuesta")}.`, "nilo external:list"]
+    : [`apparmor_parser -Q -K "${profileFile}"`, t`sudo install -m 644 -o root -g root "${profileFile}" ${target}`, `sudo apparmor_parser -r ${target}`, "nilo external:list"];
   return { ...(shown ? { profile_file: shown } : {}), installs_to: target, steps,
     undo: [`sudo apparmor_parser -R ${target}`, `sudo rm ${target}`],
     risks: {
-      remedy: "El perfil sólo deja al programa con que el agente se aísla crear sus espacios aislados; la protección sigue igual para todo lo demás.",
-      system_wide: "Quitar esa protección para toda la máquina la quita a todos los programas: no hace falta.",
+      remedy: t("El perfil sólo deja al programa con que el agente se aísla crear sus espacios aislados; la protección sigue igual para todo lo demás."),
+      system_wide: t("Quitar esa protección para toda la máquina la quita a todos los programas: no hace falta."),
       unconfined: RISK_UNCONFINED,
     } };
 }

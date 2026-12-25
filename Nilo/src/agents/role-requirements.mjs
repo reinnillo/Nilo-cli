@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { readHistory } from "#work/history-store";
 import { producedCandidate, readUnitCodeRun } from "#work/candidate";
 import { AUDITED_RISKS, isClosed } from "#work/unit-states";
@@ -40,21 +41,21 @@ export function requiredRolesFor(item) {
 
   // Desde 20.0.0 (A1) sólo el riesgo alto exige un auditor: una unit de código por
   // debajo la cierra su aceptación con la sesión, y eso lo exige su run, no un rol.
-  if (AUDITED_RISKS.has(item?.risk)) add("auditor", `riesgo ${item.risk} exige auditoria independiente`);
+  if (AUDITED_RISKS.has(item?.risk)) add("auditor", t`riesgo ${item.risk} exige auditoria independiente`);
   // hack queda fuera del desarrollo diario por decision explicita:
   // se usa en pruebas aisladas. L5 es precisamente ese caso deliberado, y ahi la
   // superficie de seguridad del write-set lo confirma en vez de inventarlo.
   if (item?.risk === "l5") {
     add("hack", surfaces.includes("security")
-      ? "riesgo l5 sobre superficie de seguridad declarada"
-      : "riesgo l5");
+      ? t("riesgo l5 sobre superficie de seguridad declarada")
+      : t("riesgo l5"));
   }
   return [...required].map(([role, reason]) => ({ role, reason })).sort((a, b) => a.role.localeCompare(b.role));
 }
 
 /** Por que la obligacion del auditor es condicional y no absoluta. */
 export const CANDIDATE_CONDITION =
-  "solo si la unit produce un candidato auditable: un evento de developer o ui-ux en el historial, o una entrega en su code-run";
+  t("solo si la unit produce un candidato auditable: un evento de developer o ui-ux en el historial, o una entrega en su code-run");
 
 /** Esta unit ya no puede producir un candidato nuevo. */
 const isTerminal = (status) => isClosed(status) || status === "BLOCKED";

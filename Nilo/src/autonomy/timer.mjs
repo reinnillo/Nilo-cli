@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { cliEntry, temporaryCopy } from "#core/cli-entry";
 import { exists } from "#core/paths";
 import { systemRun } from "#core/system";
+import { p, t } from "#core/texts";
 
 /**
  * El timer del sistema que corre `nilo wake` (M1, 21.6.0).
@@ -33,7 +34,7 @@ const CHAT_NAME = "nilo-chat-listen";
 const WINDOWS_CHAT = "Nilo\\chat";
 const LAUNCHD_CHAT = "dev.nilo.chat";
 const OWN_MARK = "Generado por nilo";
-const GENERATED = "# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.";
+const GENERATED = ("# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.");
 
 // En systemd, `%` abre un especificador también dentro de comillas: se dobla.
 const systemdQuote = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
@@ -51,7 +52,7 @@ const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&
  * variables: ahí puede haber secretos. `autonomy.env` sigue por encima.
  */
 export function autonomyTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = cliEntry(), intervalMinutes = 15, uid = process.getuid?.() ?? 0 } = {}) {
-  if (!(Number.isInteger(intervalMinutes) && intervalMinutes > 0 && intervalMinutes <= 60)) throw new Error("AUTONOMY-INTERVAL: el intervalo es un entero de 1 a 60 minutos");
+  if (!(Number.isInteger(intervalMinutes) && intervalMinutes > 0 && intervalMinutes <= 60)) throw new Error(t("AUTONOMY-INTERVAL: el intervalo es un entero de 1 a 60 minutos"));
   // La prueba de instalación (U3, 22.4.1) es la unidad hermana del timer: mismo entorno, mismo ejecutable, otro argumento.
   const wake = ["wake"];
   const probe = ["wake", "--probe"];
@@ -62,11 +63,11 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
       `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
       `ExecStart=${[node, cli].map(systemdQuote).join(" ")} ${args.join(" ")}`, ""].join("\n") });
     return { kind: "systemd", files: [
-      service(TIMER_NAME, "Nilo wake: decide sin modelo si hay trabajo desatendido", wake),
+      service(TIMER_NAME, t("Nilo wake: decide sin modelo si hay trabajo desatendido"), wake),
       { path: join(directory, `${TIMER_NAME}.timer`), content: [GENERATED, "[Unit]",
-        "Description=Nilo wake cada pocos minutos", "", "[Timer]", `OnCalendar=*:0/${intervalMinutes}`, "Persistent=true",
+        t("Description=Nilo wake cada pocos minutos"), "", "[Timer]", `OnCalendar=*:0/${intervalMinutes}`, "Persistent=true",
         `Unit=${TIMER_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") },
-      service(PROBE_NAME, "Nilo wake --probe: prueba que lo que lanza el timer sobrevive y encuentra sus CLIs", probe)],
+      service(PROBE_NAME, t("Nilo wake --probe: prueba que lo que lanza el timer sobrevive y encuentra sus CLIs"), probe)],
       enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", "--now", `${TIMER_NAME}.timer`]]],
       disable: [["systemctl", ["--user", "disable", "--now", `${TIMER_NAME}.timer`]]],
       after_remove: [["systemctl", ["--user", "daemon-reload"]]],
@@ -96,9 +97,9 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
       disable: [["schtasks", ["/Delete", "/TN", WINDOWS_TASK, "/F"]], ["schtasks", ["/Delete", "/TN", WINDOWS_PROBE, "/F"]]], after_remove: [],
       query: ["schtasks", ["/Query", "/TN", WINDOWS_TASK]],
       probe: [["schtasks", ["/Run", "/TN", WINDOWS_PROBE]]],
-      note: "si NILO_HOME no es el de por defecto, defínelo como variable de entorno de tu usuario: la tarea la hereda" };
+      note: t("si NILO_HOME no es el de por defecto, defínelo como variable de entorno de tu usuario: la tarea la hereda") };
   }
-  throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay timer de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
+  throw new Error(t`AUTONOMY-PLATFORM-UNSUPPORTED: no hay timer de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
 /**
@@ -116,10 +117,10 @@ export function resumeTimer({ platform = process.platform, home = homedir(), nil
     const directory = join(home, ".config", "systemd", "user");
     const when = `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
     return { kind: "systemd", files: [
-      { path: join(directory, `${RESUME_NAME}.service`), content: [GENERATED, "[Unit]", "Description=Nilo sigue una conversación al volver su cupo", "", "[Service]", "Type=oneshot",
+      { path: join(directory, `${RESUME_NAME}.service`), content: [GENERATED, "[Unit]", t("Description=Nilo sigue una conversación al volver su cupo"), "", "[Service]", "Type=oneshot",
         `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
         `ExecStart=${[node, cli].map(systemdQuote).join(" ")} resume:run`, ""].join("\n") },
-      { path: join(directory, `${RESUME_NAME}.timer`), content: [GENERATED, "[Unit]", "Description=La hora en que vuelve el cupo", "", "[Timer]", `OnCalendar=${when}`, "Persistent=true",
+      { path: join(directory, `${RESUME_NAME}.timer`), content: [GENERATED, "[Unit]", t("Description=La hora en que vuelve el cupo"), "", "[Timer]", `OnCalendar=${when}`, "Persistent=true",
         `Unit=${RESUME_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") }],
       // `restart` y no `enable --now`: uno que ya está activo no relee su hora.
       enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", `${RESUME_NAME}.timer`]], ["systemctl", ["--user", "restart", `${RESUME_NAME}.timer`]]],
@@ -135,7 +136,7 @@ export function resumeTimer({ platform = process.platform, home = homedir(), nil
   }
   if (platform === "win32") {
     const file = { path: join(niloHome, "resume-task.xml"), encoding: "utf16le", content: `\ufeff${['<?xml version="1.0" encoding="UTF-16"?>',
-      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', "  <RegistrationInfo><Description>Nilo sigue una conversación al volver su cupo</Description></RegistrationInfo>",
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', t("  <RegistrationInfo><Description>Nilo sigue una conversación al volver su cupo</Description></RegistrationInfo>"),
       `  <Triggers><TimeTrigger><StartBoundary>${at.toISOString().slice(0, 19)}Z</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>`,
       "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
       "    <StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT15M</ExecutionTimeLimit></Settings>",
@@ -143,7 +144,7 @@ export function resumeTimer({ platform = process.platform, home = homedir(), nil
     return { kind: "schtasks", files: [file], enable: [["schtasks", ["/Create", "/TN", WINDOWS_RESUME, "/XML", file.path, "/F"]]],
       disable: [["schtasks", ["/Delete", "/TN", WINDOWS_RESUME, "/F"]]], after_remove: [] };
   }
-  throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
+  throw new Error(t`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
 /**
@@ -159,10 +160,10 @@ export function chatTimer({ platform = process.platform, home = homedir(), niloH
   if (platform === "linux") {
     const directory = join(home, ".config", "systemd", "user");
     return { kind: "systemd", files: [
-      { path: join(directory, `${CHAT_NAME}.service`), content: [GENERATED, "[Unit]", "Description=Nilo escucha tus chats", "", "[Service]", "Type=exec",
+      { path: join(directory, `${CHAT_NAME}.service`), content: [GENERATED, "[Unit]", t("Description=Nilo escucha tus chats"), "", "[Service]", "Type=exec",
         `Environment=${systemdQuote(`NILO_HOME=${niloHome}`)}`, ...(path ? [`Environment=${systemdQuote(`PATH=${path}`)}`] : []),
         `ExecStart=${[node, cli].map(systemdQuote).join(" ")} chat:listen`, ""].join("\n") },
-      { path: join(directory, `${CHAT_NAME}.timer`), content: [GENERATED, "[Unit]", "Description=Que siempre haya quien escuche los chats de Nilo", "", "[Timer]", "OnCalendar=*:0/1", "AccuracySec=5s",
+      { path: join(directory, `${CHAT_NAME}.timer`), content: [GENERATED, "[Unit]", t("Description=Que siempre haya quien escuche los chats de Nilo"), "", "[Timer]", "OnCalendar=*:0/1", "AccuracySec=5s",
         `Unit=${CHAT_NAME}.service`, "", "[Install]", "WantedBy=timers.target", ""].join("\n") }],
       // Reponerlo no corta al que escucha: `start` sobre uno vivo no hace nada.
       enable: [["systemctl", ["--user", "daemon-reload"]], ["systemctl", ["--user", "enable", "--now", `${CHAT_NAME}.timer`]], ["systemctl", ["--user", "start", "--no-block", `${CHAT_NAME}.service`]]],
@@ -180,7 +181,7 @@ export function chatTimer({ platform = process.platform, home = homedir(), niloH
   }
   if (platform === "win32") {
     const file = { path: join(niloHome, "chat-task.xml"), encoding: "utf16le", content: `\ufeff${['<?xml version="1.0" encoding="UTF-16"?>',
-      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', "  <RegistrationInfo><Description>Nilo escucha tus chats</Description></RegistrationInfo>",
+      '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">', t("  <RegistrationInfo><Description>Nilo escucha tus chats</Description></RegistrationInfo>"),
       "  <Triggers><TimeTrigger><Repetition><Interval>PT1M</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>",
       "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
       "    <StartWhenAvailable>true</StartWhenAvailable><Hidden>true</Hidden><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>",
@@ -189,7 +190,7 @@ export function chatTimer({ platform = process.platform, home = homedir(), niloH
       enable: [["schtasks", ["/Create", "/TN", WINDOWS_CHAT, "/XML", file.path, "/F"]], ["schtasks", ["/Run", "/TN", WINDOWS_CHAT]]],
       disable: [["schtasks", ["/End", "/TN", WINDOWS_CHAT]], ["schtasks", ["/Delete", "/TN", WINDOWS_CHAT, "/F"]]], after_remove: [] };
   }
-  throw new Error(`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
+  throw new Error(t`AUTONOMY-PLATFORM-UNSUPPORTED: no hay temporizador de Nilo para ${platform} (systemd en Linux, launchd en macOS, Programador de tareas en Windows)`);
 }
 
 /**
@@ -206,9 +207,9 @@ async function foreignFile(timer) {
 /** Escribe el timer y lo activa. Reinstalar reescribe los mismos ficheros y la misma tarea: no duplica. */
 export async function installTimer(timer, { run = systemRun, cli = cliEntry() } = {}) {
   // Uno que arrancara la copia de npx se quedaría sin programa al limpiarse su caché, sin decir nada.
-  if (temporaryCopy(cli)) throw new Error("AUTONOMY-TIMER-TEMPORARY: esta copia de Nilo es temporal (npx) y dejaría de arrancar. Instálalo con npm install -g nilo-cli y repite con la orden nilo");
+  if (temporaryCopy(cli)) throw new Error(t("AUTONOMY-TIMER-TEMPORARY: esta copia de Nilo es temporal (npx) y dejaría de arrancar. Instálalo con npm install -g nilo-cli y repite con la orden nilo"));
   const foreign = await foreignFile(timer);
-  if (foreign) throw new Error(`AUTONOMY-TIMER-TAKEN: ${foreign} es de otro programa y no lo he tocado: cámbiale el nombre y repite`);
+  if (foreign) throw new Error(t`AUTONOMY-TIMER-TAKEN: ${foreign} es de otro programa y no lo he tocado: cámbiale el nombre y repite`);
   // El que se reprograma desde dentro de su propio trabajo se deja como está si ya existe (macOS, MC7).
   if (timer.files.some((file) => file.keep) && (await Promise.all(timer.files.map((file) => exists(file.path)))).every(Boolean)) return [];
   for (const file of timer.files) {
@@ -221,7 +222,7 @@ export async function installTimer(timer, { run = systemRun, cli = cliEntry() } 
     const result = run(command, args);
     commands.push({ command: [command, ...args].join(" "), code: result.code });
     if (result.code !== 0) {
-      throw new Error(`AUTONOMY-TIMER-FAILED: \`${[command, ...args].join(" ")}\` salió con ${result.code}: ${String(result.stderr || result.stdout).trim().slice(0, 300)}`);
+      throw new Error(t`AUTONOMY-TIMER-FAILED: \`${[command, ...args].join(" ")}\` salió con ${result.code}: ${String(result.stderr || result.stdout).trim().slice(0, 300)}`);
     }
   }
   return commands;
@@ -270,6 +271,6 @@ export function ensureLinger({ env = process.env, run = systemRun } = {}) {
   if (linger) return { user, linger: "active" };
   const enabled = run("loginctl", ["enable-linger", user]);
   if (enabled.code === 0 && lingerState({ env, run }).linger !== false) return { user, linger: "enabled" };
-  throw new Error(`AUTONOMY-LINGER: el timer de usuario no corre sin una sesión iniciada y el sistema no dejó activar el linger de ${user}`
-    + `${String(enabled.stderr || enabled.stdout).trim() ? ` (${String(enabled.stderr || enabled.stdout).trim().slice(0, 200)})` : ""}; actívalo con: sudo loginctl enable-linger ${user}`);
+  throw new Error(t(p`AUTONOMY-LINGER: el timer de usuario no corre sin una sesión iniciada y el sistema no dejó activar el linger de ${user}`,
+    p`${String(enabled.stderr || enabled.stdout).trim() ? ` (${String(enabled.stderr || enabled.stdout).trim().slice(0, 200)})` : ""}; actívalo con: sudo loginctl enable-linger ${user}`));
 }

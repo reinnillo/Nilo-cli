@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
+import { t } from "#core/texts";
 import { memoryEntries, memoryPaths, parseMemoryEntry } from "#knowledge/memory";
 import { applyMemoryTransaction } from "#knowledge/memory-transaction";
 import { closeNote, importedNote } from "#knowledge/notes";
@@ -36,7 +37,7 @@ function importError(code, detail) {
 /** El título de la nota: el que diga el agente o el del original, entre 3 y 200 caracteres. */
 function noteTitle(given, fallback) {
   const title = String(given ?? fallback ?? "").replace(/\s+/g, " ").trim();
-  if (title.length < 3) throw importError("NOTE-IMPORT-TITLE", "el original no dice de qué trata: da --title");
+  if (title.length < 3) throw importError("NOTE-IMPORT-TITLE", t("el original no dice de qué trata: da --title"));
   return title.length > 200 ? `${title.slice(0, 199)}…` : title;
 }
 
@@ -46,12 +47,12 @@ const day = (date) => date.toISOString().slice(0, 10);
 async function docFile(root, path) {
   const relative = safeRelativePath(path, "--doc");
   if (!relative.startsWith(`${DOCS_DIRECTORY}/`) || !/\.md$/i.test(relative)) {
-    throw importError("NOTE-IMPORT-DOC-INVALID", `${relative} no es un documento .md de ${DOCS_DIRECTORY}/: sólo se trasladan esos`);
+    throw importError("NOTE-IMPORT-DOC-INVALID", t`${relative} no es un documento .md de ${DOCS_DIRECTORY}/: sólo se trasladan esos`);
   }
   const absolute = underRoot(root, relative);
   const info = await lstat(absolute).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-  if (!info) throw importError("NOTE-IMPORT-NOT-FOUND", `no existe ${relative}`);
-  if (!info.isFile()) throw importError("NOTE-IMPORT-DOC-INVALID", `${relative} no es un fichero normal`);
+  if (!info) throw importError("NOTE-IMPORT-NOT-FOUND", t`no existe ${relative}`);
+  if (!info.isFile()) throw importError("NOTE-IMPORT-DOC-INVALID", t`${relative} no es un fichero normal`);
   return { relative, absolute, mtime: info.mtime };
 }
 
@@ -70,7 +71,7 @@ function splitDocument(text, fallback) {
  * restaura.
  */
 export async function importNote({ project = ".", memory = null, doc = null, title = null, kind = "mejora", now = () => new Date() } = {}) {
-  if (Boolean(memory) === Boolean(doc)) throw importError("NOTE-IMPORT-SOURCE", "di qué se pasa a nota: --memory NOMBRE o --doc RUTA, uno");
+  if (Boolean(memory) === Boolean(doc)) throw importError("NOTE-IMPORT-SOURCE", t("di qué se pasa a nota: --memory NOMBRE o --doc RUTA, uno"));
   const root = await resolveProject(project);
   const id = `import-${randomUUID()}`;
   return withLock(harnessPaths(root).locks, "note-import", async () => {
@@ -83,7 +84,7 @@ export async function importNote({ project = ".", memory = null, doc = null, tit
 
 async function fromMemory(root, { id, name, title, kind, now }) {
   const listed = (await memoryEntries(root)).find((candidate) => candidate.name === name);
-  if (!listed) throw importError("NOTE-IMPORT-NOT-FOUND", `no hay entrada de memoria ${name}; nilo memory:list da las que hay`);
+  if (!listed) throw importError("NOTE-IMPORT-NOT-FOUND", t`no hay entrada de memoria ${name}; nilo memory:list da las que hay`);
   // El catálogo describe la entrada; lo que se traslada es su fichero entero.
   const text = await readFile(join(memoryPaths(root).directory, listed.file), "utf8");
   const entry = parseMemoryEntry(text, listed.file);
@@ -94,7 +95,7 @@ async function fromMemory(root, { id, name, title, kind, now }) {
   await applyMemoryTransaction(root, { id, inputs: [{ file: entry.file, sha256: record.sha256 }], outputs: [] }, {
     afterOutput: async () => {
       note = await importedNote(root, { title: noteTitle(title, entry.description), body: entry.body, kind, topic: entry.topic ?? null,
-        sources: entry.sources.filter((source) => source.sha256), created: entry.updated ?? day(now()), origin: `memoria ${entry.name}` });
+        sources: entry.sources.filter((source) => source.sha256), created: entry.updated ?? day(now()), origin: t`memoria ${entry.name}` });
     },
   });
   const done = { ...record, status: "completed", note: note.id, imported_at: now().toISOString() };
@@ -109,10 +110,10 @@ async function fromDoc(root, { id, path, title, kind, now }) {
   await writeJsonAtomic(importPath(root, id), record);
   const parts = splitDocument(text, basename(file.relative).replace(/\.md$/i, "").replace(/[-_]+/g, " "));
   const note = await importedNote(root, { title: noteTitle(title, parts.title), body: parts.body || parts.title, kind, topic: null, sources: [],
-    created: day(file.mtime), origin: `documento ${file.relative}` });
+    created: day(file.mtime), origin: t`documento ${file.relative}` });
   // Se borra lo que se leyó: si cambió entretanto, la nota no lo tiene y el documento se queda.
   if (sha256(await readFile(file.absolute, "utf8")) !== record.sha256) {
-    throw importError("NOTE-IMPORT-CHANGED", `${file.relative} cambió durante el traslado: queda en su sitio; la nota ${note.id} tiene lo que se leyó`);
+    throw importError("NOTE-IMPORT-CHANGED", t`${file.relative} cambió durante el traslado: queda en su sitio; la nota ${note.id} tiene lo que se leyó`);
   }
   await rm(file.absolute);
   const done = { ...record, status: "completed", note: note.id, imported_at: now().toISOString() };
@@ -126,23 +127,23 @@ async function fromDoc(root, { id, path, title, kind, now }) {
  * abierta.
  */
 export async function restoreImport({ project = ".", id, now = () => new Date() } = {}) {
-  if (typeof id !== "string" || !IMPORT_ID.test(id)) throw importError("NOTE-IMPORT-ID", "--id es el de un traslado (import-…), como lo dio note:import");
+  if (typeof id !== "string" || !IMPORT_ID.test(id)) throw importError("NOTE-IMPORT-ID", t("--id es el de un traslado (import-…), como lo dio note:import"));
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "note-import", async () => {
     const record = await readJson(importPath(root, id)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-    if (!record || !["completed", "restored"].includes(record.status)) throw importError("NOTE-IMPORT-NOT-FOUND", `no hay un traslado terminado ${id}`);
+    if (!record || !["completed", "restored"].includes(record.status)) throw importError("NOTE-IMPORT-NOT-FOUND", t`no hay un traslado terminado ${id}`);
     if (record.status === "restored") return publicImport(record);
-    if (sha256(record.text) !== record.sha256) throw importError("NOTE-IMPORT-ARCHIVE-CHANGED", `el original archivado de ${id} no es el que se trasladó`);
+    if (sha256(record.text) !== record.sha256) throw importError("NOTE-IMPORT-ARCHIVE-CHANGED", t`el original archivado de ${id} no es el que se trasladó`);
     if (record.from === "memory") {
       await applyMemoryTransaction(root, { id: `restore-${randomUUID()}`, inputs: [{ file: record.file, sha256: null }], outputs: [{ file: record.file, text: record.text }] });
     } else {
       const absolute = underRoot(root, record.path);
-      if (await exists(absolute)) throw importError("NOTE-IMPORT-RESTORE-CONFLICT", `${record.path} ya existe: no se sustituye`);
+      if (await exists(absolute)) throw importError("NOTE-IMPORT-RESTORE-CONFLICT", t`${record.path} ya existe: no se sustituye`);
       await mkdir(dirname(absolute), { recursive: true });
       await writeFile(absolute, record.text, { encoding: "utf8", flag: "wx" });
     }
-    const where = record.from === "memory" ? `la memoria (${record.name})` : record.path;
-    await closeNote({ project: root, id: record.note, as: "descartada", reason: `Devuelta a ${where} con nilo note:import:restore`, by: "nilo", now })
+    const where = record.from === "memory" ? t`la memoria (${record.name})` : record.path;
+    await closeNote({ project: root, id: record.note, as: "descartada", reason: t`Devuelta a ${where} con nilo note:import:restore`, by: "nilo", now })
       // Una nota que ya se cerró (resuelta o descartada por alguien) se deja como está.
       .catch((error) => { if (error.code !== "NOTE-CLOSED") throw error; });
     const restored = { ...record, status: "restored", restored_at: now().toISOString() };
@@ -193,9 +194,9 @@ export async function looseNotesCandidates(root, { niloDocs = [] } = {}) {
 export async function importReviewNotice(root) {
   const state = await readReview(root);
   if (!state?.pending) return null;
-  return { message: "Antes de las notas, lo pendiente se guardaba en la memoria o en .Nilo/docs/. Léelos por lotes (nilo memory:list; los documentos de "
-    + ".Nilo/docs/), pasa a nota lo que es para más adelante, no lo vigente, y cuéntale al propietario qué pasaste con nilo note:import:list.",
-  command: "nilo note:import --memory NOMBRE | --doc RUTA [--title T] [--kind idea|mejora|error]", report: "nilo note:import:list", guide: "knowledge-placement" };
+  return { message: t("Antes de las notas, lo pendiente se guardaba en la memoria o en .Nilo/docs/. Léelos por lotes (nilo memory:list; los documentos de ",
+    ".Nilo/docs/), pasa a nota lo que es para más adelante, no lo vigente, y cuéntale al propietario qué pasaste con nilo note:import:list."),
+  command: t("nilo note:import --memory NOMBRE | --doc RUTA [--title T] [--kind idea|mejora|error]"), report: "nilo note:import:list", guide: "knowledge-placement" };
 }
 
 /** La revisión ya se propuso: no se vuelve a proponer, y se guarda el índice de la memoria de ese momento para el informe. */

@@ -2,6 +2,7 @@ import { admissionCapacity } from "#agents/admission";
 import { listDelegations } from "#agents/delegation-store";
 import { providerPause } from "#agents/external-providers";
 import { DEFAULT_ACCOUNT, canonicalAccount, parseAccount, principalAccount, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
+import { t } from "#core/texts";
 import { readAccountLimits } from "#runtime/account-limits";
 import { readUsage, usageAccount } from "#runtime/usage-ledger";
 import { totalTokens } from "#runtime/usage-formats";
@@ -54,18 +55,18 @@ export function rankAccounts(accounts, now = Date.now()) {
     accounts: measured.map((account) => ({ ...account, score: score(account) })).sort((left, right) => last(left) - last(right) || right.score - left.score) };
 }
 
-const span = (hours) => (hours === null ? "" : hours < 1 ? ", que vuelve en menos de una hora" : hours < 48 ? `, que vuelve en ${Math.round(hours)} h` : `, que vuelve en ${Math.round(hours / 24)} días`);
-const windowName = (minutes) => (minutes === 300 ? "sus 5 horas" : minutes === 10_080 ? "su semana" : `su ventana de ${Math.round(minutes / 60)} h`);
-const busy = (live) => (live ? ` y ${live === 1 ? "1 agente en marcha" : `${live} agentes en marcha`}` : "");
+const span = (hours) => (hours === null ? "" : hours < 1 ? t(", que vuelve en menos de una hora") : hours < 48 ? t`, que vuelve en ${Math.round(hours)} h` : t`, que vuelve en ${Math.round(hours / 24)} días`);
+const windowName = (minutes) => (minutes === 300 ? t("sus 5 horas") : minutes === 10_080 ? t("su semana") : t`su ventana de ${Math.round(minutes / 60)} h`);
+const busy = (live) => (live ? t` y ${live === 1 ? t("1 agente en marcha") : t`${live} agentes en marcha`}` : "");
 const millions = (tokens) => `${(tokens / 1_000_000).toFixed(1).replace(".", ",")} M`;
 
 /** El porqué del orden, con los números que lo decidieron: lo que guarda cada delegación. Va en cada `next`, así que nombra a la elegida y a la siguiente. */
 export function shareWhy({ by, accounts }) {
   if (by === "limits") {
-    return accounts.slice(0, 2).map(({ key, tight, live }) => `a ${key} le queda el ${Math.round(tight.free * 100)} % de ${windowName(tight.minutes)}${span(tight.hours)}${busy(live)}`).join("; ");
+    return accounts.slice(0, 2).map(({ key, tight, live }) => t`a ${key} le queda el ${Math.round(tight.free * 100)} % de ${windowName(tight.minutes)}${span(tight.hours)}${busy(live)}`).join("; ");
   }
   const missing = accounts.filter((account) => !account.tight).map((account) => account.key).join(", ");
-  return `falta la lectura del cupo de ${missing}, así que se compara lo gastado en ${MEASURED_DAYS} días: ${accounts.slice(0, 2).map(({ key, spent, live }) => `${key}, ${millions(spent)} de tokens${busy(live)}`).join("; ")}`;
+  return t`falta la lectura del cupo de ${missing}, así que se compara lo gastado en ${MEASURED_DAYS} días: ${accounts.slice(0, 2).map(({ key, spent, live }) => t`${key}, ${millions(spent)} de tokens${busy(live)}`).join("; ")}`;
 }
 
 /** Lo que Nilo ha medido en este proyecto por cuenta, en los últimos días. */
@@ -126,5 +127,5 @@ export async function accountShare(root, { role, principal, unit = null, block =
   const allowed = ranked.accounts.filter(({ key }) => !barred(key));
   const kept = previous ? allowed.find(({ key, tight }) => key === canonicalAccount(registry, previous) && tight?.free !== 0) : null;
   return { mine, accounts: [...(kept ? [kept] : []), ...allowed.filter((account) => account !== kept)].map(({ key }) => key),
-    why: `${kept ? `ya trabajó esto en ${kept.key}, y ahí puede seguir donde lo dejó` : shareWhy({ ...ranked, accounts: allowed })}` };
+    why: `${kept ? t`ya trabajó esto en ${kept.key}, y ahí puede seguir donde lo dejó` : shareWhy({ ...ranked, accounts: allowed })}` };
 }

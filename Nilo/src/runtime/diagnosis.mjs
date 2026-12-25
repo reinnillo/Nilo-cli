@@ -1,5 +1,6 @@
 import { resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
+import { t } from "#core/texts";
 import { readStageSummary, readStages } from "#runtime/timing-ledger";
 import { isClosed } from "#work/unit-states";
 import { initiativeTrees } from "#work/work-plan";
@@ -20,9 +21,9 @@ import { initiativeTrees } from "#work/work-plan";
 
 /** Lo que explica tiempo, con las palabras de quien lo lee. El resto de tipos son envolturas. */
 export const TIME_KINDS = Object.freeze({
-  model: "el agente pensando y escribiendo", tool: "herramientas del agente", "provider+tool": "un agente en otra CLI, sin separar",
-  test: "pruebas y comprobaciones", exploration: "exploración", coordination: "Nilo decidiendo y preparando agentes",
-  "wait-owner": "esperando tu respuesta", "wait-capacity": "esperando sitio para otro agente", "wait-provider": "pausa de la cuenta",
+  model: t("el agente pensando y escribiendo"), tool: t("herramientas del agente"), "provider+tool": t("un agente en otra CLI, sin separar"),
+  test: t("pruebas y comprobaciones"), exploration: t("exploración"), coordination: t("Nilo decidiendo y preparando agentes"),
+  "wait-owner": t("esperando tu respuesta"), "wait-capacity": t("esperando sitio para otro agente"), "wait-provider": t("pausa de la cuenta"),
 });
 const ENVELOPES = new Set(["claim", "cycle"]);
 const MAX_GAPS = 5;
@@ -85,18 +86,18 @@ export function diagnoseStages(stages, { from = null, to = null, now = Date.now(
     coverage: { ms: covered, percent: percentOf(covered, wall) },
     unknown: { ms: wall - covered, percent: percentOf(wall - covered, wall), held_ms: gaps.reduce((sum, gap) => sum + heldMs(gap), 0),
       gaps: gaps.sort((left, right) => (right[1] - right[0]) - (left[1] - left[0])).slice(0, MAX_GAPS).map((gap) => ({ from: iso(gap[0]), to: iso(gap[1]), ms: gap[1] - gap[0],
-        during: heldMs(gap) >= (gap[1] - gap[0]) / 2 ? "alguien tenía la unit reservada" : "nadie la tenía reservada" })) },
+        during: heldMs(gap) >= (gap[1] - gap[0]) / 2 ? t("alguien tenía la unit reservada") : t("nadie la tenía reservada") })) },
     ...(failed ? { failed: { count: failed, ms: failedMs } } : {}),
-    ...(open.length ? { open: { count: open.length, means: "etapas que no dijeron cuándo acabaron; no cuentan", kinds: [...new Set(open.map((stage) => stage.kind))].sort() } } : {}),
+    ...(open.length ? { open: { count: open.length, means: t("etapas que no dijeron cuándo acabaron; no cuentan"), kinds: [...new Set(open.map((stage) => stage.kind))].sort() } } : {}),
     ...(unmeasured ? { unmeasured } : {}),
   };
 }
 
 /** `nilo diagnose --id UNIT | --initiative ID | [--since ISO] [--until ISO]`. */
 export async function diagnose({ project = ".", id = null, initiative = null, since = null, until = null, now = Date.now() } = {}) {
-  for (const [name, value] of [["since", since], ["until", until]]) if (value && Number.isNaN(Date.parse(value))) throw invalid(`--${name} debe ser una fecha ISO`);
-  if (since && until && Date.parse(since) > Date.parse(until)) throw invalid("--since va después de --until");
-  if ([id, initiative, since || until].filter(Boolean).length > 1) throw invalid("elige una unit (--id), una initiative (--initiative) o un periodo (--since, --until)");
+  for (const [name, value] of [["since", since], ["until", until]]) if (value && Number.isNaN(Date.parse(value))) throw invalid(t`--${name} debe ser una fecha ISO`);
+  if (since && until && Date.parse(since) > Date.parse(until)) throw invalid(t("--since va después de --until"));
+  if ([id, initiative, since || until].filter(Boolean).length > 1) throw invalid(t("elige una unit (--id), una initiative (--initiative) o un periodo (--since, --until)"));
   const root = await resolveProject(project);
   const [stages, { trees, items }, delegations, { through }] = await Promise.all([readStages(root), initiativeTrees(root), listDelegations(root), readStageSummary(root)]);
   const placed = new Map();
@@ -120,7 +121,7 @@ export async function diagnose({ project = ".", id = null, initiative = null, si
   };
   const notes = (from) => (through && from && Date.parse(from) < Date.parse(through) ? { summarized_until: through } : {});
   if (id) {
-    if (!items.has(id)) throw invalid(`no hay unit ${id}`);
+    if (!items.has(id)) throw invalid(t`no hay unit ${id}`);
     const own = unitStages(id); const result = limits([id], own);
     // Las pausas son de la cuenta, no de la unit: se dicen, sin repartirlas.
     const pauses = result.measured ? lengthOf(united(clipped(stages.filter((stage) => stage.kind === "wait-provider").map((stage) => [Date.parse(stage.started_at), stage.ended_at ? Date.parse(stage.ended_at) : now]), [Date.parse(result.from), Date.parse(result.to)]))) : 0;
@@ -128,7 +129,7 @@ export async function diagnose({ project = ".", id = null, initiative = null, si
   }
   if (initiative) {
     const units = [...placed].filter(([, place]) => place.initiative === initiative).map(([unit]) => unit);
-    if (!units.length) throw invalid(`no hay units en la initiative ${initiative}`);
+    if (!units.length) throw invalid(t`no hay units en la initiative ${initiative}`);
     const own = [...new Set([...units.flatMap(unitStages), ...stages.filter((stage) => stage.initiative === initiative)])];
     const result = limits(units, own);
     const slowest = units.map((unit) => ({ unit, status: items.get(unit).status, ...limits([unit], unitStages(unit)) })).filter((entry) => entry.measured)
@@ -141,7 +142,7 @@ export async function diagnose({ project = ".", id = null, initiative = null, si
 
 /** Qué se puede concluir y qué no. */
 function reading(result) {
-  if (!result.measured) return { means: "nadie registró tiempos aquí: no se sabe en qué se fue" };
-  return { means: result.coverage.percent >= 60 ? "los tipos se solapan: no los sumes; lo desconocido es tiempo que nadie midió"
-    : "se explica menos del 60 % del tiempo: no saques una causa de lo que hay" };
+  if (!result.measured) return { means: t("nadie registró tiempos aquí: no se sabe en qué se fue") };
+  return { means: result.coverage.percent >= 60 ? t("los tipos se solapan: no los sumes; lo desconocido es tiempo que nadie midió")
+    : t("se explica menos del 60 % del tiempo: no saques una causa de lo que hay") };
 }

@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
 import { containerTouched } from "#execution/container-check";
@@ -62,7 +63,7 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     if (validations.some((value) => value.id === entry.id) || skipped.some((value) => value.id === entry.id)) return;
     const scope = scopeAffected(graph, affected, entry.scope);
     if (!scope.applies) { skipped.push({ id: entry.id, category: entry.category, scope: entry.scope, reason: scope.reason, units }); return; }
-    const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
+    const cwd = await resolveOperationCwd(root, graph, { id: t`validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
     validations.push({ id: entry.id, category: entry.category, command: entry.command, cwd, units });
   };
   for (const category of [...required.keys()].sort()) {
@@ -76,7 +77,7 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
   for (const { id, category, scope, command, container } of registered.filter((entry) => entry.category === CONTAINER_CATEGORY && entry.container)) {
     const units = items.map((item) => item.id).sort();
     if (await containerTouched(root, container, paths)) containers.push({ id, command, container, units });
-    else skipped.push({ id, category, scope, reason: "nada de lo que cambió entra en el contenedor", units });
+    else skipped.push({ id, category, scope, reason: t("nada de lo que cambió entra en el contenedor"), units });
   }
   return { categories: [...required.keys()].sort(), validations, containers, skipped, missing };
 }
@@ -84,13 +85,13 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
 /** El seguimiento de una categoría que falta: lo encauza la sesión del orchestrator. */
 export function missingValidationFollowUp({ category, units }) {
   return { kind: "missing-validation", category, units,
-    detail: `el riesgo de ${units.join(", ")} exige una validación ${category} y el proyecto no tiene ninguna registrada; `
-      + `la sesión del orchestrator la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento` };
+    detail: t(p`el riesgo de ${units.join(", ")} exige una validación ${category} y el proyecto no tiene ninguna registrada; `,
+      p`la sesión del orchestrator la registra (nilo quality:validation:add --category ${category} ...) o crea la unit de seguimiento`) };
 }
 
 /** Un fallo previo conserva la evidencia determinista o el diagnóstico que lo atribuyó. */
 export function preexistingFailureFollowUp(result, units, diagnosis) {
   return { kind: "preexisting-failure", category: result.category, validation: result.id, units,
     ...(result.evidence ? { evidence: result.evidence } : {}),
-    detail: `la validación ${result.id} (${result.command}) ya fallaba: ${diagnosis.cause}` };
+    detail: t`la validación ${result.id} (${result.command}) ya fallaba: ${diagnosis.cause}` };
 }

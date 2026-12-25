@@ -2,6 +2,7 @@ import { harnessPaths, ownerHome } from "#core/paths";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { compareReleases, releaseOfProduct } from "#core/release-order";
+import { t } from "#core/texts";
 import { RELEASE_LINE, VERSION } from "#core/version";
 
 /**
@@ -46,7 +47,7 @@ export async function updateNotice(env = process.env) {
 }
 
 /** La orden de una persona: pregunta antes de cada paso y pone al día también el proyecto. */
-const HOW = "En la terminal, en la carpeta del proyecto: nilo update\nDespués cierra esta sesión y ábrela de nuevo.";
+const HOW = t("En la terminal, en la carpeta del proyecto: nilo update\nDespués cierra esta sesión y ábrela de nuevo.");
 
 /**
  * Lo que ve la persona al abrir una sesión (AV1, 1.8.0): que hay una versión nueva,
@@ -55,9 +56,9 @@ const HOW = "En la terminal, en la carpeta del proyecto: nilo update\nDespués c
  */
 export async function updateMessage(root, env = process.env) {
   const record = await readUpdateRecord(env);
-  if (newerThanInstalled(record?.latest)) return `Hay una versión nueva de Nilo: ${record.latest} (tienes ${VERSION}).\n${HOW}`;
+  if (newerThanInstalled(record?.latest)) return t`Hay una versión nueva de Nilo: ${record.latest} (tienes ${VERSION}).\n${HOW}`;
   const manifest = await readJson(harnessPaths(root).manifest).catch(() => null);
   const project = manifest?.product ? releaseOfProduct(manifest.product) : null;
   return project && compareReleases(project, { version: VERSION, line: RELEASE_LINE }) < 0
-    ? `Tu Nilo es ${VERSION}, pero este proyecto sigue en ${project.version}.\n${HOW}` : null;
+    ? t`Tu Nilo es ${VERSION}, pero este proyecto sigue en ${project.version}.\n${HOW}` : null;
 }

@@ -13,7 +13,7 @@ import { connectChannel } from "#chat/connect";
 const IDLE_MS = 3 * 60_000;
 const CANCELLED = () => Object.assign(new Error("CANCELLED"), { code: "CANCELLED" });
 /** Repetir, en una terminal, es escribir la orden otra vez; aquí hay un botón. */
-const reason = (text) => plainReason(text).replace(/\.?\s*Repite nilo chat:connect\.?$/, ".");
+const reason = (text) => plainReason(text).replace(/\.?\s*(?:Repite nilo chat:connect|Run nilo chat:connect again)\.?$/, ".");
 
 export class ConnectSession {
   #stop = new AbortController();

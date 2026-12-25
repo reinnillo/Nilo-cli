@@ -4,6 +4,7 @@ import { dirname, join, posix } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { containingProject, exists, ownerHome } from "#core/paths";
 import { withLock } from "#core/lock";
+import { p, t, toOwner } from "#core/texts";
 import { sensitiveMaterial } from "#core/untrusted-text";
 import { assertAttended, readMachine, sameRoot } from "#autonomy/machine";
 import { machineIdentity, projectIdentity } from "#autonomy/identity";
@@ -55,7 +56,7 @@ function run(cwd, args, { env = process.env } = {}) {
 
 function must(cwd, args, what, options) {
   const result = run(cwd, args, options);
-  if (result.code !== 0) throw hubError("HUB-GIT-FAILED", `${what}: git ${args.join(" ")} salió con ${result.code} (${result.stderr.trim()})`);
+  if (result.code !== 0) throw hubError("HUB-GIT-FAILED", t`${what}: git ${args.join(" ")} salió con ${result.code} (${result.stderr.trim()})`);
   return result.stdout.trim();
 }
 
@@ -94,24 +95,24 @@ export async function projectOwner(clone, projectId) {
 export async function writeRefusal(clone, machineId, relativePath) {
   const path = normalize(relativePath);
   const parts = path.split("/");
-  if (parts.some((part) => part === ".." || part === "") || parts.length < 3) return `${path} no es una ruta de ficha, proyecto o initiative del hub`;
+  if (parts.some((part) => part === ".." || part === "") || parts.length < 3) return t`${path} no es una ruta de ficha, proyecto o initiative del hub`;
   const [area, id, ...rest] = parts;
-  if (!SEGMENT.test(id)) return `${id} no es un id del hub`;
-  if (area === "nodes") return id === machineId ? null : `nodes/${id}/ es de la máquina ${id}`;
+  if (!SEGMENT.test(id)) return t`${id} no es un id del hub`;
+  if (area === "nodes") return id === machineId ? null : t`nodes/${id}/ es de la máquina ${id}`;
   if (area === "projects") {
     const owner = await projectOwner(clone, id);
-    return !owner || owner === machineId ? null : `projects/${id}/ es de la máquina ${owner}, casa de ese proyecto`;
+    return !owner || owner === machineId ? null : t`projects/${id}/ es de la máquina ${owner}, casa de ese proyecto`;
   }
   if (area === "initiatives") {
     if (rest[0] === "request" && rest.length === 2) {
       const coordinator = id.split(".")[0];
       const owner = await projectOwner(clone, coordinator);
-      return owner === machineId ? null : `initiatives/${id}/request/ es del coordinador, la casa de ${coordinator}${owner ? ` (${owner})` : ", que no está en el hub"}`;
+      return owner === machineId ? null : t`initiatives/${id}/request/ es del coordinador, la casa de ${coordinator}${owner ? ` (${owner})` : t(", que no está en el hub")}`;
     }
-    if (rest[0] === "parts" && rest.length === 3) return rest[1] === machineId ? null : `initiatives/${id}/parts/${rest[1]}/ es de la máquina ${rest[1]}`;
-    return `${path}: una initiative compartida sólo tiene request/<parte>.json y parts/<máquina>/<fichero>`;
+    if (rest[0] === "parts" && rest.length === 3) return rest[1] === machineId ? null : t`initiatives/${id}/parts/${rest[1]}/ es de la máquina ${rest[1]}`;
+    return t`${path}: una initiative compartida sólo tiene request/<parte>.json y parts/<máquina>/<fichero>`;
   }
-  return `${path} no está en nodes/, projects/ ni initiatives/`;
+  return t`${path} no está en nodes/, projects/ ni initiatives/`;
 }
 
 /** Las hojas de un JSON como `clave=valor`: así el detector reconoce un secreto también entre comillas. */
@@ -135,13 +136,13 @@ export function sensitiveContentDetail(text) {
 /** Los consumidores que sólo deciden si rechazar conservan su contrato booleano. */
 export const sensitiveContent = (text) => sensitiveContentDetail(text) !== null;
 
-const sensitiveReason = ({ rule, path }) => `lleva algo con forma de secreto: regla ${rule} en ${path}`;
+const sensitiveReason = ({ rule, path }) => t`lleva algo con forma de secreto: regla ${rule} en ${path}`;
 
 async function requireClone(env) {
   const paths = hubPaths(env);
   const config = await readHubConfig(env);
   if (!config || !(await exists(join(paths.clone, ".git")))) {
-    throw hubError("HUB-NOT-JOINED", "esta máquina no está en ningún hub: créalo con nilo hub:init --remote URL o únete con nilo hub:join --remote URL");
+    throw hubError("HUB-NOT-JOINED", t("esta máquina no está en ningún hub: créalo con nilo hub:init --remote URL o únete con nilo hub:join --remote URL"));
   }
   return { paths, config };
 }
@@ -155,10 +156,10 @@ export async function writeHubFile(env, relativePath, value) {
   const { paths } = await requireClone(env);
   const { machine_id: machineId } = await machineIdentity(env);
   const refusal = await writeRefusal(paths.clone, machineId, relativePath);
-  if (refusal) throw hubError("HUB-PATH-FOREIGN", `${machineId} no escribe ${normalize(relativePath)}: ${refusal}`);
+  if (refusal) throw hubError("HUB-PATH-FOREIGN", t`${machineId} no escribe ${normalize(relativePath)}: ${refusal}`);
   const text = `${JSON.stringify(value, null, 2)}\n`;
   const sensitive = sensitiveContentDetail(text);
-  if (sensitive) throw hubError("HUB-SENSITIVE", `${normalize(relativePath)} ${sensitiveReason(sensitive)}: el hub no guarda secretos, ni redactados`);
+  if (sensitive) throw hubError("HUB-SENSITIVE", t`${normalize(relativePath)} ${sensitiveReason(sensitive)}: el hub no guarda secretos, ni redactados`);
   await mkdir(dirname(join(paths.clone, relativePath)), { recursive: true });
   await writeFile(join(paths.clone, relativePath), text, "utf8");
   return normalize(relativePath);
@@ -173,7 +174,7 @@ export async function readHubFile(env, relativePath) {
 /** Lo cambiado en el clon sin commitear, con su estado de `git status`. */
 function pendingChanges(clone) {
   const status = run(clone, ["status", "--porcelain", "-z", "--untracked-files=all"]);
-  if (status.code !== 0) throw hubError("HUB-GIT-FAILED", `leer lo cambiado del hub: ${status.stderr.trim()}`);
+  if (status.code !== 0) throw hubError("HUB-GIT-FAILED", t`leer lo cambiado del hub: ${status.stderr.trim()}`);
   // Sin recortar: el estado de la primera entrada empieza por un espacio (` M`).
   return status.stdout.split("\0").filter(Boolean).map((entry) => ({ state: entry.slice(0, 2), path: entry.slice(3) }));
 }
@@ -192,15 +193,15 @@ async function commitOwn(clone, machineId, message) {
     }
   }
   if (refusals.length) {
-    throw hubError("HUB-SYNC-REFUSED", `no se commiteó nada; hay cambios que ${machineId} no puede subir:\n${refusals.map((line) => `  - ${line}`).join("\n")}\n`
-      + `deshazlos en ${clone} (git checkout -- RUTA, o borra lo nuevo) y vuelve a sincronizar`);
+    throw hubError("HUB-SYNC-REFUSED", t(p`no se commiteó nada; hay cambios que ${machineId} no puede subir:\n${refusals.map((line) => `  - ${line}`).join("\n")}\n`,
+      p`deshazlos en ${clone} (git checkout -- RUTA, o borra lo nuevo) y vuelve a sincronizar`));
   }
-  must(clone, ["add", "-A", "--", ...changes.map((change) => change.path)], "preparar lo propio");
-  must(clone, [...author(machineId), "commit", "-q", "-m", message], "commitear lo propio");
+  must(clone, ["add", "-A", "--", ...changes.map((change) => change.path)], t("preparar lo propio"));
+  must(clone, [...author(machineId), "commit", "-q", "-m", message], t("commitear lo propio"));
   return changes.map((change) => change.path);
 }
 
-const remoteHasHistory = (cwd, remote) => must(cwd, ["ls-remote", "--heads", remote], `leer el remoto ${remote}`).length > 0;
+const remoteHasHistory = (cwd, remote) => must(cwd, ["ls-remote", "--heads", remote], t`leer el remoto ${remote}`).length > 0;
 
 /**
  * Baja lo de los demás y sube lo propio. El rebase es limpio porque nadie más
@@ -212,27 +213,27 @@ export async function hubSync({ env = process.env, message = null } = {}) {
   const { paths } = await requireClone(env);
   const { machine_id: machineId } = await machineIdentity(env);
   return withLock(paths.locks, "hub", async () => {
-    const committed = await commitOwn(paths.clone, machineId, message ?? `${machineId}: sincroniza su parte`);
+    const committed = await commitOwn(paths.clone, machineId, message ?? t`${machineId}: sincroniza su parte`);
     for (let round = 1; round <= SYNC_ROUNDS; round += 1) {
-      must(paths.clone, ["fetch", "-q", "origin"], "bajar el hub");
+      must(paths.clone, ["fetch", "-q", "origin"], t("bajar el hub"));
       const remote = run(paths.clone, ["rev-parse", "--verify", "-q", `origin/${HUB_BRANCH}`]);
       if (remote.code === 0) {
         const rebased = run(paths.clone, [...author(machineId), "rebase", "-q", `origin/${HUB_BRANCH}`]);
         if (rebased.code !== 0) {
           run(paths.clone, ["rebase", "--abort"]);
-          throw hubError("HUB-SYNC-CONFLICT", `el rebase sobre origin/${HUB_BRANCH} chocó (${rebased.stderr.trim()}): alguien escribió en rutas de ${machineId}; `
-            + "revisa el historial del hub, nadie más debe escribirlas");
+          throw hubError("HUB-SYNC-CONFLICT", t(p`el rebase sobre origin/${HUB_BRANCH} chocó (${rebased.stderr.trim()}): alguien escribió en rutas de ${machineId}; `,
+            "revisa el historial del hub, nadie más debe escribirlas"));
         }
       }
-      const ahead = remote.code === 0 ? Number(must(paths.clone, ["rev-list", "--count", `origin/${HUB_BRANCH}..HEAD`], "contar lo propio")) : 1;
+      const ahead = remote.code === 0 ? Number(must(paths.clone, ["rev-list", "--count", `origin/${HUB_BRANCH}..HEAD`], t("contar lo propio"))) : 1;
       if (!ahead) return { status: "synced", machine: machineId, committed: committed ?? [], pushed: false, rounds: round };
       const pushed = run(paths.clone, ["push", "-q", "origin", `HEAD:${HUB_BRANCH}`]);
       if (pushed.code === 0) return { status: "synced", machine: machineId, committed: committed ?? [], pushed: true, rounds: round };
       if (!/non-fast-forward|fetch first|rejected|stale info|failed to update ref|cannot lock ref/i.test(pushed.stderr)) {
-        throw hubError("HUB-PUSH-FAILED", `el remoto rechazó el push (${pushed.stderr.trim()}): revisa la clave de despliegue de esta máquina`);
+        throw hubError("HUB-PUSH-FAILED", t`el remoto rechazó el push (${pushed.stderr.trim()}): revisa la clave de despliegue de esta máquina`);
       }
     }
-    throw hubError("HUB-SYNC-BUSY", `otras máquinas subieron en cada una de ${SYNC_ROUNDS} rondas; lo propio quedó commiteado en el clon y sube en la próxima sincronización`);
+    throw hubError("HUB-SYNC-BUSY", t`otras máquinas subieron en cada una de ${SYNC_ROUNDS} rondas; lo propio quedó commiteado en el clon y sube en la próxima sincronización`);
   }, { timeoutMs: 60_000, staleMs: 10 * 60_000 });
 }
 
@@ -256,14 +257,14 @@ async function rememberProject(env, project, config) {
 
 async function cloneInto(env, remote) {
   const paths = hubPaths(env);
-  if (await exists(paths.clone)) throw hubError("HUB-EXISTS", `${paths.clone} ya existe: esta máquina ya tiene un hub (nilo hub:sync); para cambiarlo, bórralo primero`);
+  if (await exists(paths.clone)) throw hubError("HUB-EXISTS", t`${paths.clone} ya existe: esta máquina ya tiene un hub (nilo hub:sync); para cambiarlo, bórralo primero`);
   await mkdir(paths.home, { recursive: true });
   return paths;
 }
 
 function assertRemote(remote) {
   if (typeof remote !== "string" || !remote.trim()) {
-    throw hubError("HUB-REMOTE-REQUIRED", "--remote es la URL del repo Git privado del hub (git@github.com:cuenta/nilo-hub.git), con la clave de despliegue de esta máquina");
+    throw hubError("HUB-REMOTE-REQUIRED", t("--remote es la URL del repo Git privado del hub (git@github.com:cuenta/nilo-hub.git), con la clave de despliegue de esta máquina"));
   }
   return remote.trim();
 }
@@ -273,19 +274,19 @@ function assertRemote(remote) {
  * máquina. Un remoto con historia ya es un hub: a ese se une con `hub:join`.
  */
 export async function hubInit({ remote, project = null, env = process.env, now = new Date(), prepare = null } = {}) {
-  assertAttended(env, "crear el hub");
+  assertAttended(env, t("crear el hub"));
   const url = assertRemote(remote);
   const paths = await cloneInto(env, url);
-  if (remoteHasHistory(paths.home, url)) throw hubError("HUB-REMOTE-NOT-EMPTY", `${url} ya tiene historia: si es el hub, únete con nilo hub:join --remote ${url}`);
+  if (remoteHasHistory(paths.home, url)) throw hubError("HUB-REMOTE-NOT-EMPTY", t`${url} ya tiene historia: si es el hub, únete con nilo hub:join --remote ${url}`);
   await mkdir(paths.clone, { recursive: true });
   try {
-    must(paths.clone, ["init", "-q", "-b", HUB_BRANCH], "crear el clon del hub");
-    must(paths.clone, ["remote", "add", "origin", url], "apuntar el clon al remoto");
+    must(paths.clone, ["init", "-q", "-b", HUB_BRANCH], t("crear el clon del hub"));
+    must(paths.clone, ["remote", "add", "origin", url], t("apuntar el clon al remoto"));
     const identity = await machineIdentity(env);
     await writeFile(join(paths.clone, "hub.json"), `${JSON.stringify({ schema_version: "1.0.0", created_at: now.toISOString(), created_by: identity.machine_id }, null, 2)}\n`, "utf8");
-    await writeFile(join(paths.clone, "README.md"), "# Hub de Nilo\n\nMemoria común de las máquinas del propietario. Lo escribe Nilo: cada máquina sólo sus rutas, sin secretos.\n", "utf8");
-    must(paths.clone, ["add", "hub.json", "README.md"], "preparar el hub");
-    must(paths.clone, [...author(identity.machine_id), "commit", "-q", "-m", `${identity.machine_id}: crea el hub`], "commitear el hub");
+    await writeFile(join(paths.clone, "README.md"), toOwner(() => t("# Hub de Nilo\n\nMemoria común de las máquinas del propietario. Lo escribe Nilo: cada máquina sólo sus rutas, sin secretos.\n")), "utf8");
+    must(paths.clone, ["add", "hub.json", "README.md"], t("preparar el hub"));
+    must(paths.clone, [...author(identity.machine_id), "commit", "-q", "-m", t`${identity.machine_id}: crea el hub`], t("commitear el hub"));
   } catch (error) {
     await rm(paths.clone, { recursive: true, force: true });
     throw error;
@@ -295,11 +296,11 @@ export async function hubInit({ remote, project = null, env = process.env, now =
 
 /** `nilo hub:join --remote URL`: clona el hub y une esta máquina. Un remoto vacío todavía no es un hub. */
 export async function hubJoin({ remote, project = null, env = process.env, now = new Date(), prepare = null } = {}) {
-  assertAttended(env, "unirse al hub");
+  assertAttended(env, t("unirse al hub"));
   const url = assertRemote(remote);
   const paths = await cloneInto(env, url);
-  if (!remoteHasHistory(paths.home, url)) throw hubError("HUB-REMOTE-EMPTY", `${url} está vacío: créalo con nilo hub:init --remote ${url}`);
-  must(paths.home, ["clone", "-q", "--branch", HUB_BRANCH, url, paths.clone], `clonar ${url}`);
+  if (!remoteHasHistory(paths.home, url)) throw hubError("HUB-REMOTE-EMPTY", t`${url} está vacío: créalo con nilo hub:init --remote ${url}`);
+  must(paths.home, ["clone", "-q", "--branch", HUB_BRANCH, url, paths.clone], t`clonar ${url}`);
   return joined(env, url, project, now, "joined", prepare);
 }
 
@@ -308,7 +309,7 @@ async function joined(env, remote, project, now, status, prepare) {
   await writeJsonAtomic(hubPaths(env).config, { schema_version: "1.0.0", remote, projects, joined_at: now.toISOString() });
   const identity = await registerMachine(env, now);
   await prepare?.();
-  const sync = await hubSync({ env, message: `${identity.machine_id}: se une al hub` });
+  const sync = await hubSync({ env, message: t`${identity.machine_id}: se une al hub` });
   return { status, machine: identity.machine_id, remote, clone: hubPaths(env).clone, projects, ...(root ? { project: root } : {}), sync };
 }
 

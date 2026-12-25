@@ -3,6 +3,7 @@ import { exists } from "#core/paths";
 import { agentPaths } from "#agents/delegation-store";
 import { activePauses } from "#agents/external-providers";
 import { externalRunPath, listExternalRuns } from "#agents/external-runs";
+import { t } from "#core/texts";
 import { codeRunPath } from "#execution/code-run";
 import { usageAccount, usageLedgerPath, readUsage, usageTotals } from "#runtime/usage-ledger";
 import { readAccountLimits } from "#runtime/account-limits";
@@ -52,14 +53,14 @@ export function usageFilters(params = {}) {
   const filters = {};
   for (const [name, raw] of entries) {
     if (name === "limit") continue;
-    if (!USAGE_FILTERS.includes(name)) throw filterError(`${name} no es un filtro (${USAGE_FILTERS.join(", ")})`);
+    if (!USAGE_FILTERS.includes(name)) throw filterError(t`${name} no es un filtro (${USAGE_FILTERS.join(", ")})`);
     const value = typeof raw === "string" ? raw.trim() : raw;
     if (value === undefined || value === null || value === "") continue;
-    if (typeof value !== "string") throw filterError(`${name} debe ser texto`);
-    if ((name === "since" || name === "until") && Number.isNaN(Date.parse(value))) throw filterError(`${name} debe ser una fecha ISO, no ${JSON.stringify(value)}`);
+    if (typeof value !== "string") throw filterError(t`${name} debe ser texto`);
+    if ((name === "since" || name === "until") && Number.isNaN(Date.parse(value))) throw filterError(t`${name} debe ser una fecha ISO, no ${JSON.stringify(value)}`);
     filters[name] = value;
   }
-  if (filters.since && filters.until && Date.parse(filters.since) > Date.parse(filters.until)) throw filterError("since va después de until");
+  if (filters.since && filters.until && Date.parse(filters.since) > Date.parse(filters.until)) throw filterError(t("since va después de until"));
   return filters;
 }
 
@@ -151,7 +152,7 @@ function endings(entries) {
 }
 
 function unmeasuredReasons(entries) {
-  return Object.fromEntries([...groupBy(entries.filter((entry) => !entry.tokens), (entry) => entry.unmeasured ?? "sin motivo").entries()]
+  return Object.fromEntries([...groupBy(entries.filter((entry) => !entry.tokens), (entry) => entry.unmeasured ?? t("sin motivo")).entries()]
     .map(([reason, group]) => [reason, group.length]));
 }
 
@@ -249,7 +250,7 @@ function sources(root, entry, { runFiles, externalFiles }) {
 export async function usageDetail(root, params = {}, { now = new Date(), env = process.env } = {}) {
   const limitRaw = params instanceof URLSearchParams ? params.get("limit") : params.limit;
   const limit = limitRaw === undefined || limitRaw === null || limitRaw === "" ? DETAIL_LIMIT : Number.parseInt(limitRaw, 10);
-  if (!Number.isInteger(limit) || limit < 1) throw filterError(`limit debe ser un entero positivo, no ${JSON.stringify(limitRaw)}`);
+  if (!Number.isInteger(limit) || limit < 1) throw filterError(t`limit debe ser un entero positivo, no ${JSON.stringify(limitRaw)}`);
   const { entries: found, crossed, view } = await collect(root, params, { now, context: null, env });
   const entries = [...found].sort((left, right) => String(right.recorded_at).localeCompare(String(left.recorded_at)));
   const executions = entries.slice(0, limit).map((entry) => ({ key: entry.key ?? null, source: entry.source, provider: entry.provider, account: usageAccount(entry), model: entry.model ?? null,

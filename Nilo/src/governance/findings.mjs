@@ -1,4 +1,5 @@
 import { usageError } from "#core/error-class";
+import { p, t } from "#core/texts";
 import { isClaimLive } from "#work/claim-liveness";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -43,18 +44,18 @@ function addRelation(item, relation) {
 }
 
 function validateClassification({ classification, targetId, causality, paths, evidence }) {
-  if (!CLASSIFICATIONS.has(classification)) throw new Error(`Clasificacion desconocida: ${classification}`);
-  if (!evidence.length) throw new Error(`${classification} requiere evidencia minima`);
+  if (!CLASSIFICATIONS.has(classification)) throw new Error(t`Clasificacion desconocida: ${classification}`);
+  if (!evidence.length) throw new Error(t`${classification} requiere evidencia minima`);
   if (classification === "RELATED-FOLLOW-UP") {
     if (targetId !== null && targetId !== undefined) assertString(targetId, "target-id", { pattern: UNIT_REF });
     assertString(causality, "causality", { min: 12 });
-    if (!paths.length) throw new Error("RELATED-FOLLOW-UP requiere rutas afectadas");
+    if (!paths.length) throw new Error(t("RELATED-FOLLOW-UP requiere rutas afectadas"));
   } else if (targetId) {
-    throw new Error(`${classification} no admite target-id`);
+    throw new Error(t`${classification} no admite target-id`);
   }
   if (classification === "DIRECT-CANDIDATE") {
     assertString(causality, "causality", { min: 12 });
-    if (!paths.length) throw new Error("DIRECT-CANDIDATE requiere rutas afectadas");
+    if (!paths.length) throw new Error(t("DIRECT-CANDIDATE requiere rutas afectadas"));
   }
 }
 
@@ -77,7 +78,7 @@ export async function createFinding({
   // Mismo motivo que en resolveFinding: una vista derivada se regenera sola, asi
   // que fijarla como evidencia no prueba nada y deja un fallo irresoluble.
   for (const path of normalizedEvidence) {
-    if (isDerivedView(path)) throw new Error(`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como evidencia`);
+    if (isDerivedView(path)) throw new Error(t`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como evidencia`);
   }
   validateClassification({ classification, targetId, causality, paths: normalizedPaths, evidence: normalizedEvidence });
 
@@ -89,7 +90,7 @@ export async function createFinding({
     const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
     const actorRole = claim?.role ?? null;
     if (actorRole === "hack" && classification === "DIRECT-CANDIDATE") {
-      throw new Error("hack no certifica ni bloquea el candidato; use RELATED-FOLLOW-UP o UNRELATED-EVIDENCE");
+      throw new Error(t("hack no certifica ni bloquea el candidato; use RELATED-FOLLOW-UP o UNRELATED-EVIDENCE"));
     }
     // Una deuda sin unit que la asuma abre su seguimiento en el bloque de la unit (U3, 9.0.0):
     // `next` la da al planner, que crea la unit y la enlaza con un finding con el id del seguimiento.
@@ -97,27 +98,27 @@ export async function createFinding({
       paths: normalizedPaths, evidence: normalizedEvidence, actorRole });
     let target = null;
     if (classification === "RELATED-FOLLOW-UP") {
-      if (targetId === id) throw new Error("RELATED-FOLLOW-UP requiere una unit destino diferente");
+      if (targetId === id) throw new Error(t("RELATED-FOLLOW-UP requiere una unit destino diferente"));
       target = (await getWorkItem(root, targetId)).item;
-      if (isClosed(target.status)) throw new Error(`La unit destino ${target.id} ya esta ${target.status} y no puede asumir deuda nueva`);
+      if (isClosed(target.status)) throw new Error(t`La unit destino ${target.id} ya esta ${target.status} y no puede asumir deuda nueva`);
       if (actorRole === "hack" && target.risk !== "l5") {
-        throw new Error("hack sólo puede crear o enlazar follow-ups L5");
+        throw new Error(t("hack sólo puede crear o enlazar follow-ups L5"));
       }
     }
 
     const directory = unitDirectory(harness.findings, id);
     const findingPath = join(directory, `${findingId}.json`);
-    if (await exists(findingPath)) throw new Error(`Finding ya existe: ${findingId}`);
+    if (await exists(findingPath)) throw new Error(t`Finding ya existe: ${findingId}`);
     const evidenceEntries = [];
     for (const path of normalizedEvidence) {
-      const pinned = await pinFile(root, path, "evidencia");
+      const pinned = await pinFile(root, path, t("evidencia"));
       evidenceEntries.push({ path: pinned.path, sha256: pinned.sha256 });
     }
     // Un fallo ajeno no es deuda de la unit ni la bloquea, pero tampoco se pierde (NT4, 1.4.0): queda en una nota,
     // nueva o la abierta que ya habla de lo mismo, y el finding guarda su número.
     const note = classification === "UNRELATED-EVIDENCE" ? (await deferToNote(root, { title: summary, kind: "error", paths: normalizedPaths,
-      body: [summary, causality, `Lo registró ${actorRole ?? "un agente"} en ${id} como ${findingId} (UNRELATED-EVIDENCE): no es de esa unit.`].filter(Boolean).join("\n\n"),
-      origin: `finding ${findingId} de ${id}` })).note.id : null;
+      body: [summary, causality, t`Lo registró ${actorRole ?? t("un agente")} en ${id} como ${findingId} (UNRELATED-EVIDENCE): no es de esa unit.`].filter(Boolean).join("\n\n"),
+      origin: t`finding ${findingId} de ${id}` })).note.id : null;
     const body = {
       schema_version: "1.2.0",
       finding_id: findingId,
@@ -157,17 +158,17 @@ export async function createFinding({
 
 async function openFindingFollowUp(root, { id, findingId, summary, causality, paths, evidence, actorRole }) {
   const block = await blockOf(root, id);
-  if (!block) throw new Error(`FINDING-FOLLOW-UP-UNPLACED: ${id} no está en ningún bloque que abra su seguimiento; ubícala con ${placeCommand(id)}`);
+  if (!block) throw new Error(t`FINDING-FOLLOW-UP-UNPLACED: ${id} no está en ningún bloque que abra su seguimiento; ubícala con ${placeCommand(id)}`);
   const pinned = [];
   for (const path of evidence) {
-    const exact = await pinFile(root, path, "evidencia");
+    const exact = await pinFile(root, path, t("evidencia"));
     pinned.push({ path: exact.path, sha256: exact.sha256 });
   }
   const [followUp] = await openFollowUps(root, block.ref, [{ kind: "finding", finding: findingId, units: [id],
-    detail: `${findingId} de ${id}: ${summary}. ${causality}`, causality, paths, evidence: pinned, opened_by: actorRole }]);
+    detail: t`${findingId} de ${id}: ${summary}. ${causality}`, causality, paths, evidence: pinned, opened_by: actorRole }]);
   return { follow_up: followUp, block: block.ref,
-    next: `la sesión del orchestrator crea la unit que lo asume y lo enlaza: nilo finding:add --id ${id} --finding-id ${followUp.id} `
-      + "--classification RELATED-FOLLOW-UP --summary TEXT --causality TEXT --path PATH --evidence PATH --target-id UNIT" };
+    next: t(p`la sesión del orchestrator crea la unit que lo asume y lo enlaza: nilo finding:add --id ${id} --finding-id ${followUp.id} `,
+      "--classification RELATED-FOLLOW-UP --summary TEXT --causality TEXT --path PATH --evidence PATH --target-id UNIT") };
 }
 
 function sameCandidate(left, right) {
@@ -190,7 +191,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 /** Dónde se guarda la copia del contenido fijado: su propio sha256, nada más. */
 function pinnedCopy(root, digest) {
-  if (!SHA256.test(digest ?? "")) throw new Error(`sha256 fijado inválido: ${String(digest)}`);
+  if (!SHA256.test(digest ?? "")) throw new Error(t`sha256 fijado inválido: ${String(digest)}`);
   return join(harnessPaths(root).findingEvidence, digest);
 }
 
@@ -208,9 +209,9 @@ async function pinFile(root, value, label) {
   const path = safeRelativePath(value, label);
   // Una vista derivada se regenera sola: fijar su hash como evidencia produce un
   // fallo permanente que nadie puede resolver, y ademas no prueba nada.
-  if (isDerivedView(path)) throw new Error(`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como ${label}`);
+  if (isDerivedView(path)) throw new Error(t`DERIVED-VIEW-NOT-EVIDENCE: ${path} se regenera y no puede fijarse como ${label}`);
   const absolute = underRoot(root, path);
-  if (!(await exists(absolute))) throw new Error(`No existe ${label}: ${path}`);
+  if (!(await exists(absolute))) throw new Error(t`No existe ${label}: ${path}`);
   const bytes = await readFile(absolute);
   const digest = sha256(bytes);
   const copy = pinnedCopy(root, digest);
@@ -246,7 +247,7 @@ async function pinnedContent(root, ref, commitSha = null) {
 /** Lo fijado sigue probado, pero la ruta ya no lo contiene: se dice, sin bloquear. */
 function copyWarning(findingId, label, ref, pinned) {
   return pinned.from === "copy"
-    ? `${findingId}: ${label} ${ref.path} cambió o se borró después de fijarse; se verificó con su copia en .Nilo/runtime/finding-evidence`
+    ? t`${findingId}: ${label} ${ref.path} cambió o se borró después de fijarse; se verificó con su copia en .Nilo/runtime/finding-evidence`
     : null;
 }
 
@@ -254,8 +255,8 @@ function copyWarning(findingId, label, ref, pinned) {
  * Cola de los mensajes de evidencia irrecuperable: dónde se buscó la copia y cuál es la salida (#66). Desde
  * 13.0.0 una pérdida ya no se atesta: lo fijado antes de 5.20.1 lo atestó, si hacía falta, un proyecto en 12.x.
  */
-const NO_COPY = "; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo que se fijó con versiones viejas no tiene copia). "
-  + "Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta";
+const NO_COPY = t("; su contenido fijado tampoco está en .Nilo/runtime/finding-evidence (lo que se fijó con versiones viejas no tiene copia). ",
+  "Restaura el fichero con el contenido que se fijó: una pérdida ya no se atesta");
 
 /**
  * `finding:resolve` (9.0.0): el auditor independiente de una unit que juzga sola
@@ -269,33 +270,33 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(claimId, "claim-id");
   assertString(owner, "owner");
-  if (!evidence.length) throw new Error("finding:resolve requiere evidencia nueva");
+  if (!evidence.length) throw new Error(t("finding:resolve requiere evidencia nueva"));
   const root = await resolveProject(project);
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const { item } = await getWorkItem(root, id);
     if (item.kind === "code") {
-      throw new Error(`FINDING-RESOLVE-BY-BLOCK-AUDIT: ${id} es de código: el auditor verifica ${findingId} corregido en la auditoría de su bloque, `
-        + `con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS", "observed": "...", "evidence": "..."} en nilo code:block:audit`);
+      throw new Error(t(p`FINDING-RESOLVE-BY-BLOCK-AUDIT: ${id} es de código: el auditor verifica ${findingId} corregido en la auditoría de su bloque, `,
+        p`con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS", "observed": "...", "evidence": "..."} en nilo code:block:audit`));
     }
     const admission = await auditorIndependence(root, item, owner);
     if (!admission.ok) throw new Error(`${admission.code}: ${admission.detail}`);
     const claimPath = unitFile(harness.claims, id);
-    if (!(await exists(claimPath))) throw new Error("finding:resolve requiere claim activo del auditor");
+    if (!(await exists(claimPath))) throw new Error(t("finding:resolve requiere claim activo del auditor"));
     const claim = await readJson(claimPath);
     if (claim.claim_id !== claimId || claim.owner !== owner || claim.role !== "auditor") {
-      throw new Error("finding:resolve sólo admite el auditor propietario del claim activo");
+      throw new Error(t("finding:resolve sólo admite el auditor propietario del claim activo"));
     }
-    if (!await isClaimLive(root, claim)) throw new Error("El claim del auditor expiró");
+    if (!await isClaimLive(root, claim)) throw new Error(t("El claim del auditor expiró"));
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
     const currentCandidate = await scmFor(root).candidate(head);
     if (sameCandidate(currentCandidate, finding.body.candidate) || currentCandidate.tree_sha === finding.body.candidate?.tree_sha) {
-      throw new Error("La resolución requiere un candidato nuevo con árbol distinto al finding");
+      throw new Error(t("La resolución requiere un candidato nuevo con árbol distinto al finding"));
     }
     const historicalPaths = new Set((finding.body.evidence ?? []).map((entry) => entry.path));
     const evidenceEntries = [];
     for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
-      if (historicalPaths.has(value)) throw new Error(`La evidencia de resolución debe ser nueva: ${value}`);
+      if (historicalPaths.has(value)) throw new Error(t`La evidencia de resolución debe ser nueva: ${value}`);
       const exact = await pinFile(root, value, "evidence");
       evidenceEntries.push({ path: exact.path, sha256: exact.sha256 });
     }
@@ -322,16 +323,16 @@ export async function resolveVerifiedFinding({ project = ".", id, findingId, aud
 /** El DIRECT-CANDIDATE abierto de la unit, íntegro, o el error que impide resolverlo. */
 async function openDirectFinding(root, harness, id, findingId) {
   const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
-  if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
+  if (!(await exists(findingPath))) throw new Error(t`Finding inexistente: ${findingId}`);
   const finding = await readJson(findingPath);
   if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
-    throw new Error("Finding no conserva sus firmas de integridad");
+    throw new Error(t("Finding no conserva sus firmas de integridad"));
   }
   if (finding.body.source_work_item_id !== id || finding.body.classification !== "DIRECT-CANDIDATE") {
-    throw new Error("finding:resolve sólo resuelve DIRECT-CANDIDATE de la unit indicada");
+    throw new Error(t("finding:resolve sólo resuelve DIRECT-CANDIDATE de la unit indicada"));
   }
   if (finding.lifecycle?.status !== "OPEN" || finding.lifecycle.resolution !== null) {
-    throw new Error("Sólo se permite la transición OPEN -> RESOLVED");
+    throw new Error(t("Sólo se permite la transición OPEN -> RESOLVED"));
   }
   return { findingPath, finding };
 }
@@ -354,23 +355,23 @@ export async function acceptFindingLimitation({
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(findingId, "finding-id", { pattern: FINDING_ID });
   assertString(reason, "reason", { min: 12 });
-  if (!apply) throw usageError("finding:accept-limitation requiere --apply");
-  if (!evidence.length) throw new Error("finding:accept-limitation requiere evidencia");
+  if (!apply) throw usageError(t("finding:accept-limitation requiere --apply"));
+  if (!evidence.length) throw new Error(t("finding:accept-limitation requiere evidencia"));
   const root = await resolveProject(project);
-  const approver = await requireApprover(root, approvedBy, "approved-by debe ser texto no vacío");
+  const approver = await requireApprover(root, approvedBy, t("approved-by debe ser texto no vacío"));
   const harness = harnessPaths(root);
   return withLock(harness.locks, "control", async () => {
     const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
-    if (!(await exists(findingPath))) throw new Error(`Finding inexistente: ${findingId}`);
+    if (!(await exists(findingPath))) throw new Error(t`Finding inexistente: ${findingId}`);
     const finding = await readJson(findingPath);
     if (finding.body_sha256 !== sha256(finding.body) || finding.lifecycle_sha256 !== sha256(finding.lifecycle)) {
-      throw new Error("Finding no conserva sus firmas de integridad");
+      throw new Error(t("Finding no conserva sus firmas de integridad"));
     }
     if (finding.body.source_work_item_id !== id || finding.body.classification !== "DIRECT-CANDIDATE") {
-      throw new Error("finding:accept-limitation sólo admite DIRECT-CANDIDATE de la unit indicada");
+      throw new Error(t("finding:accept-limitation sólo admite DIRECT-CANDIDATE de la unit indicada"));
     }
     if (finding.lifecycle?.status !== "OPEN" || finding.lifecycle.resolution !== null) {
-      throw new Error("Sólo se permite la transición OPEN -> ACCEPTED_LIMITATION");
+      throw new Error(t("Sólo se permite la transición OPEN -> ACCEPTED_LIMITATION"));
     }
     const acceptanceEvidence = [];
     for (const value of unique(evidence.map((entry) => safeRelativePath(entry, "evidence")))) {
@@ -421,26 +422,26 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
   const { item: source } = await getWorkItem(root, id);
   for (const entry of entries) {
     const { body, body_sha256: bodyHash } = entry.finding;
-    if (bodyHash !== sha256(body)) errors.push(`${body.finding_id}: body_sha256 no coincide`);
-    if (body.source_work_item_id !== id) errors.push(`${body.finding_id}: source_work_item_id no coincide`);
-    if (!CLASSIFICATIONS.has(body.classification)) errors.push(`${body.finding_id}: clasificacion desconocida`);
+    if (bodyHash !== sha256(body)) errors.push(t`${body.finding_id}: body_sha256 no coincide`);
+    if (body.source_work_item_id !== id) errors.push(t`${body.finding_id}: source_work_item_id no coincide`);
+    if (!CLASSIFICATIONS.has(body.classification)) errors.push(t`${body.finding_id}: clasificacion desconocida`);
     const lifecycle = entry.finding.lifecycle;
     const lifecycleValid = lifecycle && entry.finding.lifecycle_sha256 === sha256(lifecycle)
       && new Set(["OPEN", "RESOLVED", "ACCEPTED_LIMITATION"]).has(lifecycle.status)
       && ((lifecycle.status === "OPEN" && lifecycle.resolution === null)
         || (lifecycle.status === "RESOLVED" && lifecycle.resolution)
         || (lifecycle.status === "ACCEPTED_LIMITATION" && lifecycle.resolution === null && lifecycle.acceptance));
-    if (!lifecycleValid) errors.push(`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
+    if (!lifecycleValid) errors.push(t`${body.finding_id}: lifecycle ausente, inválido o con firma incorrecta`);
     // Una ref irrecuperable que un auditor atestó como perdida (hasta 13.0.0) deja de bloquear, y se dice (#66).
     const attestations = await evidenceAttestations(root, id, entry.finding);
     for (const rejected of attestations.rejected) {
-      warnings.push(`${body.finding_id}: la atestación ${rejected.attestation_id} no vale (${rejected.reason})`);
+      warnings.push(t`${body.finding_id}: la atestación ${rejected.attestation_id} no vale (${rejected.reason})`);
     }
     const attestedLoss = (label, ref) => {
       const attested = attestations.attested(ref);
       if (attested) {
-        warnings.push(`${body.finding_id}: ${label} ${ref.path} se perdió; el ${attested.decided_by?.role ?? "auditor"} ${attested.decided_by?.agent_id ?? "independiente"} atestó la pérdida `
-          + `el ${attested.at} (${attested.id}): ${attested.reason}; su contenido original no se verificó`);
+        warnings.push(t(p`${body.finding_id}: ${label} ${ref.path} se perdió; el ${attested.decided_by?.role ?? "auditor"} ${attested.decided_by?.agent_id ?? t("independiente")} atestó la pérdida `,
+          p`el ${attested.at} (${attested.id}): ${attested.reason}; su contenido original no se verificó`));
       }
       return Boolean(attested);
     };
@@ -452,17 +453,17 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
     let relatedRelationIntact = false;
     if (body.classification === "RELATED-FOLLOW-UP") {
       if (!body.target_work_item_id) {
-        errors.push(`${body.finding_id}: deuda relacionada sin unit responsable`);
+        errors.push(t`${body.finding_id}: deuda relacionada sin unit responsable`);
       } else {
         try { relatedTarget = (await getWorkItem(root, body.target_work_item_id)).item; }
-        catch { errors.push(`${body.finding_id}: unit destino inexistente ${body.target_work_item_id}`); }
+        catch { errors.push(t`${body.finding_id}: unit destino inexistente ${body.target_work_item_id}`); }
         if (relatedTarget) {
           const outbound = (source.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
             && relation.direction === "outbound" && relation.work_item_id === relatedTarget.id && relation.finding_id === body.finding_id);
           const inbound = (relatedTarget.relations ?? []).some((relation) => relation.type === "RELATED-FOLLOW-UP"
             && relation.direction === "inbound" && relation.work_item_id === source.id && relation.finding_id === body.finding_id);
           relatedRelationIntact = outbound && inbound;
-          if (!relatedRelationIntact) errors.push(`${body.finding_id}: relacion bidireccional incompleta con ${relatedTarget.id}`);
+          if (!relatedRelationIntact) errors.push(t`${body.finding_id}: relacion bidireccional incompleta con ${relatedTarget.id}`);
         }
       }
     }
@@ -471,10 +472,10 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
       try {
         const pinned = await pinnedContent(root, evidence, body.candidate?.commit_sha);
         drifted = pinned.state !== "intact";
-        const moved = copyWarning(body.finding_id, "evidencia", evidence, pinned);
+        const moved = copyWarning(body.finding_id, t("evidencia"), evidence, pinned);
         if (moved) warnings.push(moved);
       } catch (error) {
-        errors.push(`${body.finding_id}: evidencia estructuralmente inválida ${evidence.path}: ${error.message}`);
+        errors.push(t`${body.finding_id}: evidencia estructuralmente inválida ${evidence.path}: ${error.message}`);
         continue;
       }
       if (drifted) {
@@ -482,11 +483,11 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
         // Bloquear por eso deja el proyecto en rojo para siempre y entrena a
         // ignorar los FAIL, que es peor. Se reclasifica sin dejar de decirlo.
         if (isDerivedView(evidence.path)) {
-          warnings.push(`${body.finding_id}: evidencia no verificable por ser una vista derivada ${evidence.path}`);
+          warnings.push(t`${body.finding_id}: evidencia no verificable por ser una vista derivada ${evidence.path}`);
           continue;
         }
-        if (attestedLoss("evidencia", evidence)) continue;
-        const message = `${body.finding_id}: evidencia ausente o modificada ${evidence.path}${NO_COPY}`;
+        if (attestedLoss(t("evidencia"), evidence)) continue;
+        const message = t`${body.finding_id}: evidencia ausente o modificada ${evidence.path}${NO_COPY}`;
         (body.classification === "UNRELATED-EVIDENCE"
           || (body.classification === "DIRECT-CANDIDATE" && lifecycle?.status === "RESOLVED")
           || (body.classification === "RELATED-FOLLOW-UP" && relatedRelationIntact && isCompleted(relatedTarget?.status))
@@ -499,33 +500,33 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
       } else if (lifecycle.status === "RESOLVED") {
         const resolution = lifecycle.resolution;
         if (!await candidateStillReachable(root, resolution.candidate, head)) {
-          errors.push(`${body.finding_id}: el candidato de resolución ya no es alcanzable desde ${head}`);
+          errors.push(t`${body.finding_id}: el candidato de resolución ya no es alcanzable desde ${head}`);
         }
         if (typeof resolution.resolved_by !== "string" || !resolution.resolved_by
-          || !Number.isFinite(Date.parse(resolution.resolved_at))) errors.push(`${body.finding_id}: resolución sin auditor/fecha válidos`);
+          || !Number.isFinite(Date.parse(resolution.resolved_at))) errors.push(t`${body.finding_id}: resolución sin auditor/fecha válidos`);
         const resolutionEvidence = resolution.evidence ?? [];
         // La auditoría del bloque es su prueba (U3); las demás resoluciones fijan evidencia nueva.
-        if (!resolution.block_audit && !resolutionEvidence.length) errors.push(`${body.finding_id}: resolución sin evidencia nueva`);
+        if (!resolution.block_audit && !resolutionEvidence.length) errors.push(t`${body.finding_id}: resolución sin evidencia nueva`);
         for (const evidence of resolutionEvidence) {
           try {
             const pinned = await pinnedContent(root, evidence, resolution.candidate?.commit_sha);
             const { state } = pinned;
-            const moved = copyWarning(body.finding_id, "evidencia de resolución", evidence, pinned);
+            const moved = copyWarning(body.finding_id, t("evidencia de resolución"), evidence, pinned);
             if (moved) warnings.push(moved);
-            if (state !== "intact" && attestedLoss("evidencia de resolución", evidence)) continue;
-            if (state === "missing") errors.push(`${body.finding_id}: evidencia de resolución ausente ${evidence.path}${NO_COPY}`);
-            else if (state === "drifted") errors.push(`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}${NO_COPY}`);
-          } catch (error) { errors.push(`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
+            if (state !== "intact" && attestedLoss(t("evidencia de resolución"), evidence)) continue;
+            if (state === "missing") errors.push(t`${body.finding_id}: evidencia de resolución ausente ${evidence.path}${NO_COPY}`);
+            else if (state === "drifted") errors.push(t`${body.finding_id}: evidencia de resolución ausente o modificada ${evidence.path}${NO_COPY}`);
+          } catch (error) { errors.push(t`${body.finding_id}: evidencia de resolución inválida ${error.message}`); }
         }
         if (resolution.block_audit) {
           const audit = resolution.block_audit;
           if (typeof audit.block !== "string" || !audit.block || typeof audit.observed !== "string" || !audit.observed.trim()
             || typeof audit.evidence !== "string" || !audit.evidence.trim()) {
-            errors.push(`${body.finding_id}: resolución por la auditoría del bloque sin bloque, observado o evidencia`);
+            errors.push(t`${body.finding_id}: resolución por la auditoría del bloque sin bloque, observado o evidencia`);
           }
         } else if (resolution.audit) {
           if (typeof resolution.audit.claim_id !== "string" || !resolution.audit.claim_id) {
-            errors.push(`${body.finding_id}: resolución del auditor sin el claim con que la registró`);
+            errors.push(t`${body.finding_id}: resolución del auditor sin el claim con que la registró`);
           }
         } else if (resolution.manual_override === true) {
           // An override is an owner decision that the fix is real but the
@@ -537,9 +538,9 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           const approver = resolution.approved_by ?? resolution.resolved_by;
           if (typeof approver !== "string" || !approver.trim()
             || typeof resolution.reason !== "string" || resolution.reason.trim().length < 12) {
-            errors.push(`${body.finding_id}: override manual sin aprobador o razón suficientes`);
+            errors.push(t`${body.finding_id}: override manual sin aprobador o razón suficientes`);
           }
-          warnings.push(`${body.finding_id}: resuelto por override manual de ${approver?.trim() || "desconocido"} sin retest automático`);
+          warnings.push(t`${body.finding_id}: resuelto por override manual de ${approver?.trim() || t("desconocido")} sin retest automático`);
         } else {
           const planRef = resolution.retest?.quality_plan;
           const runRef = resolution.retest?.quality_run;
@@ -548,12 +549,12 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
             const planPinned = await pinnedContent(root, planRef);
             const runPinned = await pinnedContent(root, runRef);
             // Sin el plan o el run no hay retest que comparar: sólo lo salva una pérdida atestada de lo que falta.
-            const retest = [["plan del retest", planRef, planPinned], ["run del retest", runRef, runPinned]];
+            const retest = [[t("plan del retest"), planRef, planPinned], [t("run del retest"), runRef, runPinned]];
             const missing = retest.filter(([, , pinned]) => !pinned.bytes);
             if (missing.length && missing.every(([, ref]) => attestations.attested(ref))) {
               for (const [label, ref] of missing) attestedLoss(label, ref);
             } else {
-              if (missing.length) throw new Error(`plan o run fijado irrecuperable${NO_COPY}`);
+              if (missing.length) throw new Error(t`plan o run fijado irrecuperable${NO_COPY}`);
               for (const [label, ref, pinned] of retest) {
                 const moved = copyWarning(body.finding_id, label, ref, pinned);
                 if (moved) warnings.push(moved);
@@ -564,10 +565,10 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
                 || run.run_id !== runRef.run_id || run.work_item_id !== id || run.role !== "auditor" || !run.ok
                 || run.quality_plan !== planRef.path || run.quality_plan_sha256 !== planRef.sha256
                 || !(run.results ?? []).every((result) => result.exit_code === 0 && new Set(["PASS", "CACHED"]).has(result.result_status))) {
-                errors.push(`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
+                errors.push(t`${body.finding_id}: retest de resolución no coincide o dejó de ser PASS`);
               }
             }
-          } catch (error) { errors.push(`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
+          } catch (error) { errors.push(t`${body.finding_id}: retest de resolución ausente o inválido: ${error.message}`); }
         }
       } else {
         const acceptance = lifecycle.acceptance;
@@ -575,21 +576,21 @@ export async function verifyFindings(project = ".", id, { allowOpenDirect = fals
           || !Number.isFinite(Date.parse(acceptance.accepted_at))
           || typeof acceptance.reason !== "string" || !acceptance.reason.trim()
           || !(acceptance.evidence ?? []).length) {
-          errors.push(`${body.finding_id}: aceptación sin aprobador/fecha/razón/evidencia válidos`);
+          errors.push(t`${body.finding_id}: aceptación sin aprobador/fecha/razón/evidencia válidos`);
         }
         for (const evidence of acceptance?.evidence ?? []) {
           try {
             if (isDerivedView(evidence.path)) {
-              warnings.push(`${body.finding_id}: evidencia de aceptación no verificable por ser una vista derivada ${evidence.path}`);
+              warnings.push(t`${body.finding_id}: evidencia de aceptación no verificable por ser una vista derivada ${evidence.path}`);
             } else {
               const pinned = await pinnedContent(root, evidence);
-              if (pinned.state !== "intact" && !attestedLoss("evidencia de aceptación", evidence)) {
-                errors.push(`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}${NO_COPY}`);
+              if (pinned.state !== "intact" && !attestedLoss(t("evidencia de aceptación"), evidence)) {
+                errors.push(t`${body.finding_id}: evidencia de aceptación ausente o modificada ${evidence.path}${NO_COPY}`);
               }
-              const moved = copyWarning(body.finding_id, "evidencia de aceptación", evidence, pinned);
+              const moved = copyWarning(body.finding_id, t("evidencia de aceptación"), evidence, pinned);
               if (moved) warnings.push(moved);
             }
-          } catch (error) { errors.push(`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }
+          } catch (error) { errors.push(t`${body.finding_id}: evidencia de aceptación inválida ${error.message}`); }
         }
       }
     }

@@ -1,4 +1,5 @@
 import { usageError } from "#core/error-class";
+import { p, t } from "#core/texts";
 import { cleanExpired } from "#work/runtime-cleanup";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -51,7 +52,7 @@ export async function listStreams(project = ".") {
   }
   for (const tree of trees.values()) {
     if (!groups.has(tree.stream)) {
-      if (!tree.stream.startsWith("legacy:")) throw new Error(`STREAM-REGISTRY-MISSING: la initiative ${tree.id} referencia un frente inexistente`);
+      if (!tree.stream.startsWith("legacy:")) throw new Error(t`STREAM-REGISTRY-MISSING: la initiative ${tree.id} referencia un frente inexistente`);
       groups.set(tree.stream, { id: tree.id, title: tree.title, origin: null, status: "active", legacy: true, initiatives: [], progress: { closed: 0, total: 0 } });
     }
     const group = groups.get(tree.stream); const units = [...new Map(tree.units.map((unit) => [unit.work_item_id, unit])).values()];
@@ -93,7 +94,7 @@ export async function liveStreams(project = ".") {
     const tree = await readTree(join(paths.queue, id, "initiative.json"));
     if (!tree) continue;
     let group = tree.stream ? groups.get(tree.stream) : null;
-    if (tree.stream && !group) throw new Error(`STREAM-REGISTRY-MISSING: la initiative ${id} referencia un frente inexistente`);
+    if (tree.stream && !group) throw new Error(t`STREAM-REGISTRY-MISSING: la initiative ${id} referencia un frente inexistente`);
     if (!group) {
       const archived = await readTree(join(paths.work, "history", id, "initiative.json"));
       const settled = archived ? treeUnits(archived).length : 0;
@@ -112,7 +113,7 @@ export async function liveStreams(project = ".") {
 export async function assignStream({ project = ".", stream, title, initiatives = [] } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
   const ids = typeof initiatives === "string" ? initiatives.split(",").map((id) => id.trim()).filter(Boolean) : initiatives;
-  if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !INITIATIVE_ID.test(id))) throw new Error("STREAM-INITIATIVES-REQUIRED: declara --initiatives A,B");
+  if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !INITIATIVE_ID.test(id))) throw new Error(t("STREAM-INITIATIVES-REQUIRED: declara --initiatives A,B"));
   return withLock(paths.locks, "control", async () => {
     const prepared = await prepareStream(root, { id: stream, ...(title === undefined ? {} : { title }) });
     const changes = [];
@@ -123,7 +124,7 @@ export async function assignStream({ project = ".", stream, title, initiatives =
         if (!(await exists(path))) continue;
         found = true; changes.push({ path, tree: JSON.parse(await readFile(path, "utf8")) });
       }
-      if (!found) throw new Error(`STREAM-INITIATIVE-UNKNOWN: no existe la initiative ${id}`);
+      if (!found) throw new Error(t`STREAM-INITIATIVE-UNKNOWN: no existe la initiative ${id}`);
     }
     await assertStoreIntegrity(root, { initiatives: ids });
     // Lo archivado de cada initiative pasa con ella de frente: el avance asentado lo sigue.
@@ -160,12 +161,12 @@ function validateInitiative(value, items) {
 
 export function validateWorkPlan(value, items = []) {
   const plan = assertObject(value, "work-plan");
-  if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json");
-  if (!Array.isArray(plan.initiatives)) throw usageError("work-plan.initiatives debe ser una lista");
+  if (plan.schema_version !== "2.0.0" || plan.$schema !== "../schema/work-plan.schema.json") throw new Error(t("work-plan debe ser schema 2.0.0 en .Nilo/work/work-plan.json"));
+  if (!Array.isArray(plan.initiatives)) throw usageError(t("work-plan.initiatives debe ser una lista"));
   const map = new Map(items.map((x) => [x.id, x])); const initiatives = plan.initiatives.map((x) => validateInitiative(x, map));
-  if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error("work-plan.initiatives contiene ids duplicados");
+  if (new Set(initiatives.map((x) => x.id)).size !== initiatives.length) throw new Error(t("work-plan.initiatives contiene ids duplicados"));
   const allRows = rows({ initiatives });
-  if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error("work-plan contiene una unit en más de un block");
+  if (new Set(allRows.map((row) => row.unit.work_item_id)).size !== allRows.length) throw new Error(t("work-plan contiene una unit en más de un block"));
   return { ...plan, initiatives };
 }
 
@@ -189,7 +190,7 @@ export async function snapshotQueue(project = ".") {
       initiative_id: location.initiative_id, item: location.item });
   }
   entries.sort((left, right) => left.id.localeCompare(right.id));
-  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error("hay ids de unit duplicados");
+  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error(t("hay ids de unit duplicados"));
   return { schema_version: "2.0.0", source: ".Nilo/work/queue", entries };
 }
 
@@ -306,16 +307,16 @@ export const archiveIndexContent = (index) => `${JSON.stringify(index, null, 2)}
 export async function assertArchiveIndex(project = ".") {
   const root = await resolveProject(project);
   const index = JSON.parse(await readFile(harnessPaths(root).workIndex, "utf8"));
-  if (index.schema_version !== INDEX_VERSION) throw new Error(`work index ${index.schema_version ?? "sin versión"} no es ${INDEX_VERSION}; regenéralo con work:index:rebuild --apply`);
+  if (index.schema_version !== INDEX_VERSION) throw new Error(t`work index ${index.schema_version ?? t("sin versión")} no es ${INDEX_VERSION}; regenéralo con work:index:rebuild --apply`);
   const expected = await buildArchiveIndex(root);
-  if (canonicalJson(index) !== canonicalJson(expected)) throw new Error("work index no es lo que hay en el historial; regenéralo con work:index:rebuild --apply");
+  if (canonicalJson(index) !== canonicalJson(expected)) throw new Error(t("work index no es lo que hay en el historial; regenéralo con work:index:rebuild --apply"));
   return { ok: true, units: Object.keys(expected.units).length };
 }
 
 function treeReferences(tree) {
   const seen = new Map();
   for (const { unit } of treeUnits(tree)) {
-    if (typeof unit?.work_item_id !== "string") throw new Error("WORK-TREE-INVALID-REFERENCE: una referencia de unit no tiene work_item_id");
+    if (typeof unit?.work_item_id !== "string") throw new Error(t("WORK-TREE-INVALID-REFERENCE: una referencia de unit no tiene work_item_id"));
     if (seen.has(unit.work_item_id)) throw new Error(`WORK-TREE-DUPLICATE-UNIT: ${unit.work_item_id}`);
     seen.set(unit.work_item_id, unit);
   }
@@ -397,7 +398,7 @@ async function readableQueueUnits(root) {
   for (const file of await unitFiles(root)) {
     try {
       const item = JSON.parse(await readFile(file.path, "utf8"));
-      if (!UNIT_REF.test(item?.id ?? "")) throw new Error("id ausente o inválido");
+      if (!UNIT_REF.test(item?.id ?? "")) throw new Error(t("id ausente o inválido"));
       entries.push({ ...file, item });
     } catch (error) { diagnostics.push(`WORK-QUEUE-INVALID-JSON: ${file.path}: ${error.message}`); }
   }
@@ -408,7 +409,7 @@ async function readableQueueUnits(root) {
 
 /** El comando que ubica una unit huérfana: lo que `work:reconcile` le pide al planner. */
 function orphanPlacement(id, directory, hasTree) {
-  return `WORK-UNIT-ORPHAN: ${id} vive en queue/${directory} y no está en ningún bloque de un árbol; ubícala con `
+  return t`WORK-UNIT-ORPHAN: ${id} vive en queue/${directory} y no está en ningún bloque de un árbol; ubícala con `
     + placeCommand(id, { initiative: hasTree ? directory : "SLUG", phase: "P-000", block: "B-000" });
 }
 
@@ -437,7 +438,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
     if (!(await exists(path))) { trees.set(id, null); continue; }
     try {
       const tree = JSON.parse(await readFile(path, "utf8"));
-      if (tree.id !== id) throw new Error(`identidad ${tree.id ?? "ausente"} contradice directorio ${id}`);
+      if (tree.id !== id) throw new Error(t`identidad ${tree.id ?? t("ausente")} contradice directorio ${id}`);
       treeReferences(tree); trees.set(id, tree);
     } catch (error) { diagnostics.push(`WORK-TREE-AMBIGUOUS: ${id}: ${error.message}`); }
   }
@@ -627,7 +628,7 @@ export async function archiveRemovedUnit(root, { location, item, tree, left, act
   if (await exists(destination)) throw new Error(`WORK-ARCHIVE-COLLISION: ${item.id} (${destination})`);
   const archivePath = join(archiveRoot, "initiative.json");
   const existing = (await exists(archivePath)) ? JSON.parse(await readFile(archivePath, "utf8")) : null;
-  const numbered = tree ?? { id: initiativeId, title: `Iniciativa ${initiativeId}` };
+  const numbered = tree ?? { id: initiativeId, title: t`Iniciativa ${initiativeId}` };
   await mkdir(join(archiveRoot, "units"), { recursive: true });
   await writeTree(root, archivePath, mergeArchivedTree(existing, { ...numbered, sequences: mergedSequences(numbered), phases: [] }), { event, actor });
   await writeUnit(root, destination, item, { event, actor });
@@ -656,7 +657,7 @@ async function resolveInitiativeEntry(paths, entry) {
   if (typeof entry !== "string") return entry;
   assertString(entry, "work-plan.initiatives[]", { pattern: INITIATIVE_ID });
   const path = join(paths.work, "queue", entry, "initiative.json");
-  if (!(await exists(path))) throw new Error(`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path})`);
+  if (!(await exists(path))) throw new Error(t`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path})`);
   return assertObject(JSON.parse(await readFile(path, "utf8")), `initiative-plan.${entry}`);
 }
 
@@ -667,8 +668,8 @@ async function resolveInitiativeEntry(paths, entry) {
  */
 async function loadManifestPlan(paths, items, trees = null) {
   const manifest = assertObject(JSON.parse(await readFile(paths.workPlan, "utf8")), "work-plan");
-  if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error("work-plan debe ser schema 2.0.0 o schema 3.0.0 en .Nilo/work/work-plan.json");
-  if (!Array.isArray(manifest.initiatives)) throw usageError("work-plan.initiatives debe ser una lista");
+  if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error(t("work-plan debe ser schema 2.0.0 o schema 3.0.0 en .Nilo/work/work-plan.json"));
+  if (!Array.isArray(manifest.initiatives)) throw usageError(t("work-plan.initiatives debe ser una lista"));
   const initiatives = await Promise.all(manifest.initiatives.map((entry) => (typeof entry === "string" && trees?.has(entry) ? trees.get(entry) : resolveInitiativeEntry(paths, entry))));
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }
@@ -759,8 +760,8 @@ export async function phaseGate(project = ".", items = null) {
 
 /** El rechazo de abrir una unit retenida por `phaseGate`: qué fase está abierta y qué le falta. */
 export function phaseNotOpenError(id, gate) {
-  return new Error(`WORK-PHASE-NOT-OPEN: ${id} es de la fase ${gate.phase} de ${gate.initiative} y la fase ${gate.open} sigue abierta `
-    + `(${gate.pending.join(", ")} sin DONE); las fases se trabajan en orden y ${gate.phase} se abre cuando ${gate.open} se cierre`);
+  return new Error(t(p`WORK-PHASE-NOT-OPEN: ${id} es de la fase ${gate.phase} de ${gate.initiative} y la fase ${gate.open} sigue abierta `,
+    p`(${gate.pending.join(", ")} sin DONE); las fases se trabajan en orden y ${gate.phase} se abre cuando ${gate.open} se cierre`));
 }
 
 /**
@@ -783,7 +784,7 @@ export async function restructurePending(project = ".") {
 
 export async function readWorkPlan(project = ".") {
   const root = await resolveProject(project); const paths = harnessPaths(root); const items = await listWorkItems(root);
-  if (!(await exists(paths.workPlan))) throw new Error("Workspace de iniciativas inexistente; ejecuta work:migrate");
+  if (!(await exists(paths.workPlan))) throw new Error(t("Workspace de iniciativas inexistente; ejecuta work:migrate"));
   return loadManifestPlan(paths, items);
 }
 
@@ -801,17 +802,17 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
       assertObject(initiative, "work-plan.initiative");
       // Escribir el árbol es reestructurarlo: el que se escribe ya cumple el estándar.
       if (isMarkedForRestructure(initiative)) {
-        throw new Error(`WORK-PLAN-RESTRUCTURE-MARK: ${initiative.id} se escribe reestructurado; quita ${RESTRUCTURE_MARK} y declara el tipo de cada fase`);
+        throw new Error(t`WORK-PLAN-RESTRUCTURE-MARK: ${initiative.id} se escribe reestructurado; quita ${RESTRUCTURE_MARK} y declara el tipo de cada fase`);
       }
       const current = await readFile(join(paths.work, "queue", String(initiative.id), "initiative.json"), "utf8").then(JSON.parse).catch(() => null);
       const archived = await readArchivedTree(root, initiative.id);
       const declaration = initiative.placement?.stream;
       const { placement: _placement, stream: _stream, ...rest } = initiative;
       const inherited = current?.stream ?? archived?.stream;
-      if (_stream !== undefined && _stream !== inherited) throw new Error(`STREAM-ASSIGN-REQUIRED: el frente de ${initiative.id} se cambia con nilo stream:assign`);
+      if (_stream !== undefined && _stream !== inherited) throw new Error(t`STREAM-ASSIGN-REQUIRED: el frente de ${initiative.id} se cambia con nilo stream:assign`);
       let stream = inherited;
       if (inherited && declaration !== undefined && (typeof declaration === "string" ? declaration : declaration?.id) !== inherited) {
-        throw new Error(`STREAM-ASSIGN-REQUIRED: ${initiative.id} conserva su frente; usa nilo stream:assign`);
+        throw new Error(t`STREAM-ASSIGN-REQUIRED: ${initiative.id} conserva su frente; usa nilo stream:assign`);
       }
       if (!current && !archived) {
         const prepared = await prepareStream(root, declaration, { summary: initiative.purpose, sessionId, registry });
@@ -833,7 +834,7 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
   const locations = await unitLocations(root);
   for (const row of rows(normalized)) {
     if (locations.get(row.unit.work_item_id)?.initiative_id !== row.initiative.id) {
-      throw new Error(`work-plan.unit fuera de su iniciativa: ${row.unit.work_item_id}`);
+      throw new Error(t`work-plan.unit fuera de su iniciativa: ${row.unit.work_item_id}`);
     }
   }
   // Nunca conviertas un directorio ocupado en otra iniciativa. Una edición del
@@ -842,7 +843,7 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
     const path = join(paths.work, "queue", initiative.id, "initiative.json");
     if (await exists(path)) {
       const current = await readFile(path, "utf8").then(JSON.parse).catch(() => null);
-      if (!current || current.id !== initiative.id) throw new Error(`initiative.json en colisión o inválido: ${initiative.id}`);
+      if (!current || current.id !== initiative.id) throw new Error(t`initiative.json en colisión o inválido: ${initiative.id}`);
     } else await assertInitiativeAvailable(root, initiative.id);
   }
   await assertStoreIntegrity(root, { initiatives: normalized.initiatives.map((initiative) => initiative.id) });
@@ -907,21 +908,21 @@ export async function searchWork({ project = ".", query }) {
  * orchestrator cree que debe cambiar, se lo pregunta en el Human-Gate.
  */
 export async function setInitiativePriority({ project = ".", initiativeId, priority, env = process.env } = {}) {
-  assertAttended(env, "fijar la prioridad de una initiative");
+  assertAttended(env, t("fijar la prioridad de una initiative"));
   const root = await resolveProject(project); const paths = harnessPaths(root);
   assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
   const value = String(priority ?? "").trim() === "none" ? null : Number(priority);
   if (value !== null && !isPriority(value)) {
-    throw new Error(`INITIATIVE-PRIORITY-INVALID: --priority es un entero de ${PRIORITY_RANGE.min} (lo primero) a ${PRIORITY_RANGE.max}, o none para quitarla; no ${JSON.stringify(priority ?? null)}`);
+    throw new Error(t`INITIATIVE-PRIORITY-INVALID: --priority es un entero de ${PRIORITY_RANGE.min} (lo primero) a ${PRIORITY_RANGE.max}, o none para quitarla; no ${JSON.stringify(priority ?? null)}`);
   }
   const path = join(paths.queue, initiativeId, "initiative.json");
-  if (!(await exists(path))) throw new Error(`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId} en .Nilo/work/queue`);
+  if (!(await exists(path))) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId} en .Nilo/work/queue`);
   const { $schema: _schema, schema_version: _version, priority: previous = null, ...tree } = JSON.parse(await readFile(path, "utf8"));
   await writeTree(root, path, value === null ? tree : { ...tree, priority: value }, { event: "initiative-priority", actor: "owner" });
   await generateWorkIndex(root);
   return { initiative_id: initiativeId, priority: value, previous,
     order: (await activeTrees(paths)).map((entry) => ({ initiative_id: entry.id, priority: entry.priority ?? null })),
-    why: "next trabaja las initiatives en este orden y wake elige entre proyectos con la misma regla" };
+    why: t("next trabaja las initiatives en este orden y wake elige entre proyectos con la misma regla") };
 }
 
 /** La prioridad de una initiative activa, o null (sin prioridad o sin árbol). */

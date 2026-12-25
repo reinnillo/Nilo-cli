@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { harnessPaths } from "#core/paths";
 import { occupiedTokens, safeSessionName, sessionContextPath } from "#agents/session-context";
+import { t, toOwner } from "#core/texts";
 import { liveSubagents } from "#runtime/live-subagents";
 import { updateSessionUsage } from "#runtime/transcript-usage";
 import { subagentSessionTokens } from "#runtime/subagent-metrics";
@@ -127,12 +128,12 @@ export function renderStatusline(state = {}, { columns = Infinity, color = true 
   const fields = [];
   if (state.context && Number.isFinite(state.context.pct)) {
     const bar = barFor(state.context.pct);
-    fields.push(`ctx ${paint(bar.color, bar.text)} ${state.context.pct}% de ${compactTokens(state.context.window)}`);
-  } else fields.push("ctx sin medir");
+    fields.push(t`ctx ${paint(bar.color, bar.text)} ${state.context.pct}% de ${compactTokens(state.context.window)}`);
+  } else fields.push(t("ctx sin medir"));
   if (Number.isFinite(state.session_tokens)) {
-    fields.push(`sesión ${compactTokens(state.session_tokens)} tok${Number.isFinite(state.subagent_tokens) && state.subagent_tokens > 0 ? ` (sub ${compactTokens(state.subagent_tokens)})` : ""}`);
+    fields.push(t`sesión ${compactTokens(state.session_tokens)} tok${Number.isFinite(state.subagent_tokens) && state.subagent_tokens > 0 ? ` (sub ${compactTokens(state.subagent_tokens)})` : ""}`);
   }
-  if (Number.isFinite(state.cache_pct)) fields.push(`caché ${state.cache_pct}%`);
+  if (Number.isFinite(state.cache_pct)) fields.push(t`caché ${state.cache_pct}%`);
   for (const [label, value] of [["5h", state.five_hour_pct], ["7d", state.seven_day_pct]]) {
     if (Number.isFinite(value)) fields.push(`${label} ${value >= 80 ? paint("red", `${value}%`) : `${value}%`}`);
   }
@@ -175,7 +176,8 @@ async function readJsonFile(path) {
  * que dejaron el hook de contexto y el registro de subagentes, porque la
  * statusline se pinta muy a menudo y no puede recalcular `next`.
  */
-export async function paintStatusline({ root, input = {}, env = {}, now = new Date() } = {}) {
+export const paintStatusline = (options) => toOwner(() => painted(options));
+async function painted({ root, input = {}, env = {}, now = new Date() } = {}) {
   const safe = safeSessionName(input.session_id);
   const measured = statuslineRecord(input, now);
   if (safe && measured) {
@@ -191,11 +193,11 @@ export async function paintStatusline({ root, input = {}, env = {}, now = new Da
   const hook = safe ? await readJsonFile(barPath(root, input.session_id)) : null;
   const registry = safe ? await liveSubagents(root, input.session_id) : { agents: [], pending_review: [] };
   // Con un registro antiguo sin revisar, la lista puede estar incompleta: se dice, no se pinta vacía (C3, 21.0.0).
-  const live = [...registry.agents, ...registry.pending_review.map(() => ({ role: "registro por revisar" }))];
+  const live = [...registry.agents, ...registry.pending_review.map(() => ({ role: t("registro por revisar") }))];
   const usage = safe ? await updateSessionUsage(root, input.session_id, input.transcript_path) : null;
   const sub = safe ? await subagentSessionTokens(root, input.session_id) : null;
   const state = {
-    roles: live.length ? live.map((agent) => agent.role ?? agent.agent_type ?? "subagente") : hook?.actor_role ? [hook.actor_role] : [],
+    roles: live.length ? live.map((agent) => agent.role ?? agent.agent_type ?? t("subagente")) : hook?.actor_role ? [hook.actor_role] : [],
     placement: hook?.placement ?? null, unit: hook?.unit ?? null, step: hook?.step ?? null, purpose: hook?.purpose ?? null,
     context: measured ? { pct: measured.pct, window: measured.window } : null,
     session_tokens: usage?.total ?? null, subagent_tokens: sub?.subagents ? sub.total : null,

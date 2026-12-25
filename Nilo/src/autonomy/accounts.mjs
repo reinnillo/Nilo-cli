@@ -11,6 +11,7 @@ import { observeSession, runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
+import { either, p, t } from "#core/texts";
 import { readAccountLimits } from "#runtime/account-limits";
 import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
   assertTokenDate, canonicalAccount, environmentWith, findAccount, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, sharedAccounts, tokenExpiry, writeMachine } from "#autonomy/machine";
@@ -29,7 +30,7 @@ const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`
 /** Conectar, cambiar y quitar cuentas es del propietario: ni una sesión desatendida ni el run de un rol lo hacen. */
 function assertOwner(env, action) {
   const run = env[UNATTENDED_ENV] ?? env.NILO_EXTERNAL_RUN;
-  if (run) throw failure("ACCOUNT-OWNER-ONLY", `${action} es del propietario y esto es un trabajo que lanzó Nilo (${run}); lo hace él`);
+  if (run) throw failure("ACCOUNT-OWNER-ONLY", t`${action} es del propietario y esto es un trabajo que lanzó Nilo (${run}); lo hace él`);
 }
 
 /** El registro con un cambio aplicado; sin registro, uno que sólo guarda cuentas. */
@@ -51,11 +52,11 @@ function principalOf(registry, provider) {
 
 /** Lo que manda sobre la cuenta elegida y puede hacer que se trabaje con otra: se dice, no se toca. */
 export async function overridingCredentials(root = null, env = process.env) {
-  const found = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].filter((key) => env[key]).map((key) => `${key} está en tu terminal`);
+  const found = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].filter((key) => env[key]).map((key) => t`${key} está en tu terminal`);
   const home = env.CLAUDE_CONFIG_DIR ?? join(env.USERPROFILE ?? env.HOME ?? homedir(), ".claude");
   const files = [join(home, "settings.json"), ...(root ? [join(root, ".claude", "settings.json"), join(root, ".claude", "settings.local.json")] : [])];
-  for (const path of files) if ((await readJson(path).catch(() => null))?.apiKeyHelper) found.push(`apiKeyHelper está en ${path}`);
-  return found.map((what) => `${what} y manda sobre la cuenta que elijas: Claude Code entrará con esa clave mientras siga ahí`);
+  for (const path of files) if ((await readJson(path).catch(() => null))?.apiKeyHelper) found.push(t`apiKeyHelper está en ${path}`);
+  return found.map((what) => t`${what} y manda sobre la cuenta que elijas: Claude Code entrará con esa clave mientras siga ahí`);
 }
 
 /** `nilo account:list`: cada cuenta, cuál es la principal, quién la usa y cuándo caduca. */
@@ -79,7 +80,7 @@ export async function listAccounts({ env = process.env, now = new Date() } = {})
         projects: projects.filter((project) => project.account === key).map((project) => project.root),
         limits: null, ...limits.get(key), ...(expiry ? { expires_at: expiry.expires_at, days_left: expiry.days_left } : {}),
         ...(expiry?.warn ? { warning: { message: expiry.why, command: expiry.command } } : {}),
-        ...(credential === null ? { warning: { message: `${key} no está conectada: quien la usa trabaja con la sesión de su CLI`, command: `nilo account:connect ${name}${provider === "claude" ? "" : ` --provider ${provider}`}` } } : {}) });
+        ...(credential === null ? { warning: { message: t`${key} no está conectada: quien la usa trabaja con la sesión de su CLI`, command: `nilo account:connect ${name}${provider === "claude" ? "" : ` --provider ${provider}`}` } } : {}) });
     }
   }
   return { accounts };
@@ -96,7 +97,7 @@ export function shellFiles(registry, env = process.env) {
     const { tokens, folder } = ACCOUNT_CREDENTIALS[provider];
     return { name, mark: ACCOUNT_MARKS[provider], keys: [...tokens, folder], path: name === DEFAULT_ACCOUNT ? null : accountEnvironmentPath(`${provider}:${name}`, env) };
   });
-  const header = ["# Carga la cuenta principal de Nilo en esta terminal. No contiene secretos.", "# Lo escribe nilo account:use: no lo edites."];
+  const header = [t("# Carga la cuenta principal de Nilo en esta terminal. No contiene secretos."), t("# Lo escribe nilo account:use: no lo edites.")];
   const sh = [...header, 'if [ -z "${CLAUDECODE:-}${NILO_UNATTENDED:-}${NILO_EXTERNAL_RUN:-}" ]; then',
     "  nilo_account_load() {", "    nilo_cr=$(printf '\\r')", '    while IFS= read -r nilo_line || [ -n "$nilo_line" ]; do',
     '      nilo_line=${nilo_line%"$nilo_cr"}', '      nilo_line=${nilo_line#export }', '      case $nilo_line in *=*) ;; *) continue ;; esac',
@@ -117,8 +118,8 @@ export function shellFiles(registry, env = process.env) {
         : [`  if ($env:${mark} -and $env:${mark} -ne '${DEFAULT_ACCOUNT}') { ${clear} }`, `  $env:${mark} = '${DEFAULT_ACCOUNT}'`];
     }), "  Remove-Variable niloKey, niloValue, niloLine -ErrorAction SilentlyContinue", "}", ""].join("\r\n");
   // La marca de orden de bytes: sin ella Windows PowerShell 5.1 lee mal una ruta con acentos.
-  return [{ shell: "sh", path: join(home, "account.sh"), content: sh, line: `. ${quoteShell(join(home, "account.sh"))}`, where: "~/.bashrc o ~/.zshrc" },
-    { shell: "powershell", path: join(home, "account.ps1"), content: `\uFEFF${ps1}`, line: `. ${quotePowerShell(join(home, "account.ps1"))}`, where: "en PowerShell se abre con notepad $PROFILE" }];
+  return [{ shell: "sh", path: join(home, "account.sh"), content: sh, line: `. ${quoteShell(join(home, "account.sh"))}`, where: t("~/.bashrc o ~/.zshrc") },
+    { shell: "powershell", path: join(home, "account.ps1"), content: `\uFEFF${ps1}`, line: `. ${quotePowerShell(join(home, "account.ps1"))}`, where: t("en PowerShell se abre con notepad $PROFILE") }];
 }
 
 /**
@@ -127,10 +128,10 @@ export function shellFiles(registry, env = process.env) {
  * abierto termina con su cuenta.
  */
 export async function useAccount({ name, provider = null, project, dryRun = false, env = process.env, platform = process.platform } = {}) {
-  assertOwner(env, "cambiar de cuenta");
+  assertOwner(env, t("cambiar de cuenta"));
   const target = await findAccount(name, { provider, env });
   const root = project === undefined ? null : await containingProject(project);
-  if (project !== undefined && !root) throw failure("NILO-NOT-INSTALLED", `${project} no está en ningún proyecto de Nilo`);
+  if (project !== undefined && !root) throw failure("NILO-NOT-INSTALLED", t`${project} no está en ningún proyecto de Nilo`);
   const before = (await readRegistry(env)) ?? { projects: [] };
   const previous = `${target.provider}:${principalOf(before, target.provider)}`;
   const mine = accountProjects(before).filter((entry) => entry.provider === target.provider);
@@ -158,13 +159,13 @@ export async function useAccount({ name, provider = null, project, dryRun = fals
   const overriding = target.provider === "claude" ? await overridingCredentials(root, env) : [];
   return { account: target.key, ...(root ? { project: root } : { principal: true, previous }), applied: !dryRun, changed, ...(kept.length ? { kept } : {}),
     ...(shell ? { terminal: { loads, line: shell.line, where: shell.where, files: files.map((file) => file.path) } } : {}),
-    note: root ? "Lo que Nilo lance en ese proyecto irá con ella. Tus terminales siguen con la principal." : "Lo que ya está abierto termina con la cuenta con que se abrió. Cierra y vuelve a abrir tus terminales y sesiones para trabajar con la nueva"
-      + (platform === "win32" ? "; un programa abierto desde el menú de Windows no lee el perfil de la terminal: ábrelo desde ella." : "; en un servidor, reinicia también el de VS Code."),
+    note: root ? t("Lo que Nilo lance en ese proyecto irá con ella. Tus terminales siguen con la principal.") : t("Lo que ya está abierto termina con la cuenta con que se abrió. Cierra y vuelve a abrir tus terminales y sesiones para trabajar con la nueva")
+      + (platform === "win32" ? t("; un programa abierto desde el menú de Windows no lee el perfil de la terminal: ábrelo desde ella.") : t("; en un servidor, reinicia también el de VS Code.")),
     ...(overriding.length ? { warnings: overriding } : {}) };
 }
 
 const TOKEN_KEY = "CLAUDE_CODE_OAUTH_TOKEN";
-const PASTE_NOTE = Object.freeze(["# Pega el token detras del signo = , en la misma linea, y guarda el fichero.", "# Nilo lo comprueba y no lo ensena. No lo compartas con nadie."]);
+const PASTE_NOTE = Object.freeze([t("# Pega el token detras del signo = , en la misma linea, y guarda el fichero."), t("# Nilo lo comprueba y no lo ensena. No lo compartas con nadie.")]);
 
 /** El token que se pegó, o por qué no lo parece. El motivo nunca lo enseña. */
 export function pastedToken(text) {
@@ -172,11 +173,11 @@ export function pastedToken(text) {
     // Otra variable de la cuenta (`CLAVE=valor`) no es un trozo del token.
     .filter((line) => !/^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/.test(line) || line.replace(/^export\s+/, "").startsWith(TOKEN_KEY))
     .map((line) => line.replace(/^(?:export\s+)?CLAUDE_CODE_OAUTH_TOKEN\s*=\s*/, "").replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
-  if (!lines.length) return { problem: "el fichero está vacío: no hay ningún token guardado" };
-  if (lines.length > 1 || /\s/.test(lines[0])) return { problem: "el token está partido: tiene que ir entero en una sola línea, sin espacios" };
-  if (lines[0].startsWith("sk-ant-api")) return { problem: "eso es una clave de la API, no el token de claude setup-token" };
-  if (!lines[0].startsWith("sk-ant-oat")) return { problem: "eso no es el token de claude setup-token, que empieza por sk-ant-oat" };
-  if (!/^[\w-]{60,}$/.test(lines[0])) return { problem: "el token está cortado: cópialo entero" };
+  if (!lines.length) return { problem: t("el fichero está vacío: no hay ningún token guardado") };
+  if (lines.length > 1 || /\s/.test(lines[0])) return { problem: t("el token está partido: tiene que ir entero en una sola línea, sin espacios") };
+  if (lines[0].startsWith("sk-ant-api")) return { problem: t("eso es una clave de la API, no el token de claude setup-token") };
+  if (!lines[0].startsWith("sk-ant-oat")) return { problem: t("eso no es el token de claude setup-token, que empieza por sk-ant-oat") };
+  if (!/^[\w-]{60,}$/.test(lines[0])) return { problem: t("el token está cortado: cópialo entero") };
   return { token: lines[0] };
 }
 
@@ -185,7 +186,7 @@ async function probeToken(values, name, env) {
   const agent = EXTERNAL_AGENTS.claude;
   const { home } = machinePaths(env);
   const result = await runCli(agent.command, ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--model", "haiku"],
-    { cwd: home, env: environmentWith("claude", name, values, env), input: "Responde sólo: ok", timeoutMs: 90_000 });
+    { cwd: home, env: environmentWith("claude", name, values, env), input: t("Responde sólo: ok"), timeoutMs: 90_000 });
   const ending = classifyEnding({ access: "read", result, structured: parseStructured("claude-json", result.stdout), patterns: agent.endings.patterns });
   // Sin cupo también ha entrado: el límite es de la cuenta, y para saberlo la reconoció.
   if (["COMPLETED", "EXHAUSTED"].includes(ending.status)) return { state: "works", exhausted: ending.status === "EXHAUSTED" };
@@ -259,39 +260,39 @@ async function connectToken({ name, identity, env, ui, now, interactive, editor 
   const waiting = (await exists(pending)) && Boolean(pastedToken(await readFile(pending, "utf8")).token);
   let keep = false;
   try {
-    if (waiting) ui.say([`Queda por comprobar el token que guardaste la vez anterior para ${name}.`]);
+    if (waiting) ui.say([t`Queda por comprobar el token que guardaste la vez anterior para ${name}.`]);
     else {
-      ui.say([{ title: `${renewing ? "Renovar" : "Conectar"} la cuenta ${name} de Claude` },
-        { list: [`Abre tu navegador y comprueba que ha entrado en claude.ai con ${identity ?? `la cuenta ${name}`}. Si está en otra, cambia ahora: un token no dice de quién es.`,
-          "Claude te dará un token que dura un año. Cópialo entero.",
-          "Nilo te abrirá un fichero para que lo pegues y lo guardes."] },
-        { text: "Con este token no funcionan Remote Control ni los conectores de claude.ai; si los necesitas, usa --folder.", color: "dim" }]);
-      await ui.ask("Pulsa Enter para empezar, o Ctrl+C para dejarlo. ");
+      ui.say([{ title: t`${either(renewing, "Renovar", "Conectar")} la cuenta ${name} de Claude` },
+        { list: [t`Abre tu navegador y comprueba que ha entrado en claude.ai con ${identity ?? t`la cuenta ${name}`}. Si está en otra, cambia ahora: un token no dice de quién es.`,
+          t("Claude te dará un token que dura un año. Cópialo entero."),
+          t("Nilo te abrirá un fichero para que lo pegues y lo guardes.")] },
+        { text: t("Con este token no funcionan Remote Control ni los conectores de claude.ai; si los necesitas, usa --folder."), color: "dim" }]);
+      await ui.ask(t("Pulsa Enter para empezar, o Ctrl+C para dejarlo. "));
       const code = await interactive(agent.command, ["setup-token"], { env: environmentWith("claude", DEFAULT_ACCOUNT, {}, { ...env, [ACCOUNT_MARKS.claude]: name }) });
-      if (code !== 0) throw failure("ACCOUNT-CANCELLED", "Claude no terminó de crear el token; no se ha cambiado nada");
+      if (code !== 0) throw failure("ACCOUNT-CANCELLED", t("Claude no terminó de crear el token; no se ha cambiado nada"));
       await writeAccountFile(pending, { ...others, [TOKEN_KEY]: "" }, PASTE_NOTE);
     }
     for (let open = !waiting; ; open = true) {
       if (open) {
-        ui.say([{ text: `Pega el token en este fichero y guárdalo: ${pending}` }]);
+        ui.say([{ text: t`Pega el token en este fichero y guárdalo: ${pending}` }]);
         await editor(pending, env);
-        await ui.ask("Cuando lo hayas guardado, pulsa Enter. ");
+        await ui.ask(t("Cuando lo hayas guardado, pulsa Enter. "));
       }
       const { token, problem } = pastedToken(await readFile(pending, "utf8"));
-      if (problem) { ui.say([{ status: "fail", text: `No sirve: ${problem}.` }]); await ui.ask("Pulsa Enter para abrir el fichero otra vez, o Ctrl+C para dejarlo. "); continue; }
-      ui.say(["Comprobando que funciona…"]);
+      if (problem) { ui.say([{ status: "fail", text: t`No sirve: ${problem}.` }]); await ui.ask(t("Pulsa Enter para abrir el fichero otra vez, o Ctrl+C para dejarlo. ")); continue; }
+      ui.say([t("Comprobando que funciona…")]);
       const probe = await probeToken({ ...others, [TOKEN_KEY]: token }, name, env);
-      if (probe.state === "rejected") { ui.say([{ status: "fail", text: "Anthropic no acepta ese token. Comprueba que lo copiaste entero." }]); await ui.ask("Pulsa Enter para abrir el fichero otra vez, o Ctrl+C para dejarlo. "); continue; }
+      if (probe.state === "rejected") { ui.say([{ status: "fail", text: t("Anthropic no acepta ese token. Comprueba que lo copiaste entero.") }]); await ui.ask(t("Pulsa Enter para abrir el fichero otra vez, o Ctrl+C para dejarlo. ")); continue; }
       if (probe.state === "unknown" && renewing) {
         keep = true;
-        throw failure("ACCOUNT-UNCHECKED", `no se pudo comprobar el token nuevo (sin conexión, o Anthropic no responde): ${name} sigue con el anterior. Repite nilo account:connect ${name} y sólo se comprobará`);
+        throw failure("ACCOUNT-UNCHECKED", t`no se pudo comprobar el token nuevo (sin conexión, o Anthropic no responde): ${name} sigue con el anterior. Repite nilo account:connect ${name} y sólo se comprobará`);
       }
       await writeAccountFile(pending, { ...others, [TOKEN_KEY]: token });
       await rename(pending, path);
       const created = today(now);
       await recordConnected(key, { token_created_at: created, ...(probe.state === "works" ? { checked_at: now.toISOString() } : {}) }, { env, lift: probe.state === "works" && !probe.exhausted });
       return { account: key, status: renewing ? "renewed" : "connected", credential: "token", checked: probe.state === "works", expires_at: tokenExpiry(await readRegistry(env), key, now).expires_at,
-        ...(probe.state === "unknown" ? { warnings: ["sin comprobar: no hubo conexión o Anthropic no respondió. El primer trabajo con la cuenta lo dirá"] } : probe.exhausted ? { note: "Funciona, pero ahora mismo no le queda cupo." } : {}) };
+        ...(probe.state === "unknown" ? { warnings: [t("sin comprobar: no hubo conexión o Anthropic no respondió. El primer trabajo con la cuenta lo dirá")] } : probe.exhausted ? { note: t("Funciona, pero ahora mismo no le queda cupo.") } : {}) };
     }
   } finally {
     if (!keep) await rm(pending, { force: true });
@@ -316,11 +317,11 @@ async function connectFolder({ provider, name, env, ui, now, interactive }) {
   const own = { ...await otherValues(provider, name, env), [variable]: folder };
   const session = environmentWith(provider, name, own, env);
   try {
-    ui.say([{ title: `Conectar la cuenta ${name} de ${agent.name} con su propia carpeta` },
-      { list: [`Comprueba que tu navegador ha entrado con la cuenta ${name}; si está en otra, cambia ahora.`, `Inicia sesión cuando se abra. Sus ajustes y conversaciones irán en ${folder}, aparte de los que ya tienes.`] }]);
-    await ui.ask("Pulsa Enter para empezar, o Ctrl+C para dejarlo. ");
+    ui.say([{ title: t`Conectar la cuenta ${name} de ${agent.name} con su propia carpeta` },
+      { list: [t`Comprueba que tu navegador ha entrado con la cuenta ${name}; si está en otra, cambia ahora.`, t`Inicia sesión cuando se abra. Sus ajustes y conversaciones irán en ${folder}, aparte de los que ya tienes.`] }]);
+    await ui.ask(t("Pulsa Enter para empezar, o Ctrl+C para dejarlo. "));
     const code = await interactive(agent.command, agent.auth.login.split(" ").slice(1), { env: session });
-    if (code !== 0 || (await observeSession(provider, { env: session })) !== true) throw failure("ACCOUNT-CANCELLED", `${agent.name} no terminó de iniciar la sesión; la cuenta ${name} ${path && values[variable] ? "queda como estaba" : "no se ha conectado"}`);
+    if (code !== 0 || (await observeSession(provider, { env: session })) !== true) throw failure("ACCOUNT-CANCELLED", t`${agent.name} no terminó de iniciar la sesión; la cuenta ${name} ${either(path && values[variable], "queda como estaba", "no se ha conectado")}`);
   } catch (error) {
     // Sólo se quita la carpeta que se acaba de crear para esto.
     if (created) await rm(folder, { recursive: true, force: true, maxRetries: 5 });
@@ -337,9 +338,9 @@ async function connectFolder({ provider, name, env, ui, now, interactive }) {
   await writeAccountFile(path, own);
   await recordConnected(key, { checked_at: now.toISOString() }, { env, lift: true });
   return { account: key, status: "connected", credential: "folder", checked: true, folder,
-    ...(same.length ? { warnings: [`${key} ha entrado en la misma organización que ${same.join(", ")}: si no es lo que querías, cambia de cuenta en el navegador y repite`] } : {}),
-    note: provider === "codex" ? "Codex confía en los proyectos por carpeta: la primera vez que lo abras con esta cuenta, confía en el proyecto y aprueba los hooks de Nilo en /hooks."
-      : "Claude Code empieza en esta carpeta sin tus ajustes ni tus conversaciones anteriores." };
+    ...(same.length ? { warnings: [t`${key} ha entrado en la misma organización que ${same.join(", ")}: si no es lo que querías, cambia de cuenta en el navegador y repite`] } : {}),
+    note: provider === "codex" ? t("Codex confía en los proyectos por carpeta: la primera vez que lo abras con esta cuenta, confía en el proyecto y aprueba los hooks de Nilo en /hooks.")
+      : t("Claude Code empieza en esta carpeta sin tus ajustes ni tus conversaciones anteriores.") };
 }
 
 /**
@@ -350,21 +351,21 @@ async function connectFolder({ provider, name, env, ui, now, interactive }) {
  * está en su fichero.
  */
 export async function connectAccount({ name, provider = "claude", folder = false, tokenCreated, identity = null, env = process.env, now = new Date(), ui = null, interactive = openInteractive, editor = openEditor } = {}) {
-  assertOwner(env, "conectar una cuenta");
-  if (!name) throw failure("ACCOUNT-NAME-REQUIRED", "ponle a la cuenta un nombre corto, el que quieras: nilo account:connect NOMBRE");
+  assertOwner(env, t("conectar una cuenta"));
+  if (!name) throw failure("ACCOUNT-NAME-REQUIRED", t("ponle a la cuenta un nombre corto, el que quieras: nilo account:connect NOMBRE"));
   const given = String(name).includes(":") ? parseAccount(name) : parseAccount(`${provider}:${name}`);
-  if (given.name === DEFAULT_ACCOUNT) throw failure("ACCOUNT-NAME-RESERVED", `${DEFAULT_ACCOUNT} es la sesión que tu CLI ya tiene iniciada: ponle otro nombre a ésta`);
+  if (given.name === DEFAULT_ACCOUNT) throw failure("ACCOUNT-NAME-RESERVED", t`${DEFAULT_ACCOUNT} es la sesión que tu CLI ya tiene iniciada: ponle otro nombre a ésta`);
   if (tokenCreated !== undefined) {
-    if ((await accountFile(given.provider, given.name, env)).credential !== "token") throw failure("ACCOUNT-UNKNOWN", `${given.key} no tiene un token guardado al que ponerle fecha: conéctala con nilo account:connect ${given.name}`);
+    if ((await accountFile(given.provider, given.name, env)).credential !== "token") throw failure("ACCOUNT-UNKNOWN", t`${given.key} no tiene un token guardado al que ponerle fecha: conéctala con nilo account:connect ${given.name}`);
     const date = assertTokenDate(tokenCreated);
     await recordConnected(given.key, { token_created_at: date }, { env, lift: false });
     return { account: given.key, status: "dated", credential: "token", expires_at: tokenExpiry(await readRegistry(env), given.key, now).expires_at };
   }
   const agent = EXTERNAL_AGENTS[given.provider];
-  try { await resolveExecutable(agent.command, env); } catch { throw failure("ACCOUNT-CLI-MISSING", `${agent.name} no está instalado, o esta terminal no encuentra ${agent.command}`); }
+  try { await resolveExecutable(agent.command, env); } catch { throw failure("ACCOUNT-CLI-MISSING", t`${agent.name} no está instalado, o esta terminal no encuentra ${agent.command}`); }
   if (!ui) {
-    throw failure("ACCOUNT-TERMINAL", "conectar una cuenta abre el navegador y necesita que lo hagas tú en una terminal, no un agente: "
-      + `nilo account:connect ${given.name}${given.provider === "claude" ? "" : ` --provider ${given.provider}`}${folder ? " --folder" : ""}`);
+    throw failure("ACCOUNT-TERMINAL", t("conectar una cuenta abre el navegador y necesita que lo hagas tú en una terminal, no un agente: ",
+      p`nilo account:connect ${given.name}${given.provider === "claude" ? "" : ` --provider ${given.provider}`}${either(folder, " --folder", "")}`));
   }
   const overriding = given.provider === "claude" ? await overridingCredentials(null, env) : [];
   if (overriding.length) ui.say(overriding.map((text) => ({ status: "warn", text })));
@@ -376,7 +377,7 @@ export async function connectAccount({ name, provider = "claude", folder = false
 
 /** Anota que `key` es la misma cuenta que la sesión de su CLI, y ninguna otra de ese proveedor (CU6, 1.7.4). */
 export async function linkCliSession(key, env = process.env) {
-  assertOwner(env, "decir de quién es la sesión iniciada");
+  assertOwner(env, t("decir de quién es la sesión iniciada"));
   const { provider } = parseAccount(key);
   await changeRegistry(env, (registry) => ({ ...registry, accounts: Object.fromEntries(Object.entries({ ...(registry.accounts ?? {}), [key]: registry.accounts?.[key] ?? {} })
     .map(([other, { cli_session: linked, ...entry }]) => [other, other === key || (linked && parseAccount(other).provider !== provider) ? { ...entry, cli_session: true } : entry])) }));
@@ -398,13 +399,13 @@ export async function workingAccounts(env = process.env) {
  * se mueven: los nombra, con la orden que los suelta. Con `dryRun`, lo que quedaría y sus avisos, sin guardarlo.
  */
 export async function shareAccounts({ names = [], all = false, off = false, project = null, dryRun = false, env = process.env } = {}) {
-  if ([names.length > 0, all, off].filter(Boolean).length > 1) throw failure("ACCOUNT-SHARE-OPTIONS", "di los nombres de las cuentas, --all o --off, sólo uno de los tres");
+  if ([names.length > 0, all, off].filter(Boolean).length > 1) throw failure("ACCOUNT-SHARE-OPTIONS", t("di los nombres de las cuentas, --all o --off, sólo uno de los tres"));
   const changes = names.length > 0 || all || off;
-  if (changes) assertOwner(env, "repartir los agentes entre tus cuentas");
+  if (changes) assertOwner(env, t("repartir los agentes entre tus cuentas"));
   let registry = await readRegistry(env);
   if (changes) {
     const chosen = off ? [] : all ? await workingAccounts(env) : (await Promise.all(names.map((name) => (PROVIDER_IDS.includes(name) ? { key: `${name}:${principalOf(registry, name)}` } : findAccount(name, { env }))))).map((account) => account.key);
-    if (!off && !chosen.length) throw failure("ACCOUNT-SHARE-EMPTY", "no hay ninguna cuenta con la que trabajar en esta máquina: conecta una con nilo account:connect");
+    if (!off && !chosen.length) throw failure("ACCOUNT-SHARE-EMPTY", t("no hay ninguna cuenta con la que trabajar en esta máquina: conecta una con nilo account:connect"));
     const accounts = [...new Set(chosen.map((key) => canonicalAccount(registry, key)))];
     const change = ({ share: _, ...current }) => (accounts.length ? { ...current, share: { accounts } } : current);
     registry = dryRun ? change(registry ?? { projects: [] }) : await changeRegistry(env, change);
@@ -415,21 +416,21 @@ export async function shareAccounts({ names = [], all = false, off = false, proj
   const several = (provider) => accounts.filter((key) => parseAccount(key).provider === provider).length > 1;
   // La sesión de la CLI y una cuenta conectada pueden ser la misma, y un token no dice de quién es: lo sabe el propietario.
   const doubtful = accounts.find((key) => parseAccount(key).name === DEFAULT_ACCOUNT && several(parseAccount(key).provider));
-  const warnings = [...(several("claude") ? [`Si una de tus cuentas de Claude se agota, Nilo sigue en las demás. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo account:share --off`] : []),
-    ...(several("codex") ? ["Si una de tus cuentas de Codex se agota, Nilo no sigue en otra de Codex, porque las condiciones de OpenAI prohíben eludir sus límites: espera, o sigue en Claude si está en el reparto"] : []),
-    ...(doubtful ? [`${doubtful} es la sesión que tu CLI tiene iniciada. Si es la misma cuenta que otra de la lista, repite la orden nombrando sólo las demás: contaría dos veces`] : [])];
+  const warnings = [...(several("claude") ? [t`Si una de tus cuentas de Claude se agota, Nilo sigue en las demás. ${CLAUDE_LIMITS_NOTICE} Se quita con nilo account:share --off`] : []),
+    ...(several("codex") ? [t("Si una de tus cuentas de Codex se agota, Nilo no sigue en otra de Codex, porque las condiciones de OpenAI prohíben eludir sus límites: espera, o sigue en Claude si está en el reparto")] : []),
+    ...(doubtful ? [t`${doubtful} es la sesión que tu CLI tiene iniciada. Si es la misma cuenta que otra de la lista, repite la orden nombrando sólo las demás: contaría dos veces`] : [])];
   return { status: accounts.length ? "shared" : "off", accounts, ...(changes ? { changed: !dryRun } : {}), ...(root ? { project: root } : {}), ...(fixed.length ? { fixed } : {}), ...(changes && warnings.length ? { warnings } : {}) };
 }
 
 /** `nilo account:remove NOMBRE [--dry-run]`: olvida una cuenta que nadie usa. Su carpeta, con sus conversaciones, no se borra. */
 export async function removeAccount({ name, provider = null, dryRun = false, env = process.env } = {}) {
-  assertOwner(env, "quitar una cuenta");
+  assertOwner(env, t("quitar una cuenta"));
   const target = await findAccount(name, { provider, env });
-  if (target.name === DEFAULT_ACCOUNT) throw failure("ACCOUNT-NAME-RESERVED", `${target.key} es la sesión de la propia CLI: se cierra en ella`);
+  if (target.name === DEFAULT_ACCOUNT) throw failure("ACCOUNT-NAME-RESERVED", t`${target.key} es la sesión de la propia CLI: se cierra en ella`);
   const registry = await readRegistry(env);
   const users = accountProjects(registry).filter((entry) => entry.account === target.key).map((entry) => entry.root);
   if (principalAccount(registry, target.provider) === target.name || users.length) {
-    throw failure("ACCOUNT-IN-USE", `${target.key} ${users.length ? `la usan ${users.join(", ")}` : "es la principal"}: cambia antes a otra cuenta, y entonces quítala`);
+    throw failure("ACCOUNT-IN-USE", t`${target.key} ${users.length ? t`la usan ${users.join(", ")}` : t("es la principal")}: cambia antes a otra cuenta, y entonces quítala`);
   }
   const { path, values } = await accountFile(target.provider, target.name, env);
   const folder = values[ACCOUNT_CREDENTIALS[target.provider].folder] ?? null;
@@ -440,6 +441,6 @@ export async function removeAccount({ name, provider = null, dryRun = false, env
       return { ...current, accounts: Object.fromEntries(Object.entries(current.accounts ?? {}).filter(([key]) => key !== target.key)), ...(left.length ? { share: { accounts: left } } : {}) };
     });
   }
-  return { account: target.key, removed: !dryRun, file: path, ...(folder ? { folder, note: "Su carpeta se queda: tiene su inicio de sesión y sus conversaciones. Bórrala tú si ya no la quieres." }
-    : { note: `Nilo olvida el token, pero no lo anula: sigue valiendo hasta que cumpla sus ${TOKEN_LIFETIME_DAYS} días o lo revoques en tu cuenta de Claude.` }) };
+  return { account: target.key, removed: !dryRun, file: path, ...(folder ? { folder, note: t("Su carpeta se queda: tiene su inicio de sesión y sus conversaciones. Bórrala tú si ya no la quieres.") }
+    : { note: t`Nilo olvida el token, pero no lo anula: sigue valiendo hasta que cumpla sus ${TOKEN_LIFETIME_DAYS} días o lo revoques en tu cuenta de Claude.` }) };
 }

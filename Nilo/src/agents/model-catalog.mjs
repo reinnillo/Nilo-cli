@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { codexHome } from "#agents/codex-rollout";
 import { join } from "node:path";
 import { scopedRead } from "#core/read-scope";
+import { either, t } from "#core/texts";
 
 /**
  * Las gamas de modelos de cada proveedor y qué modelo es hoy cada una (MD1,
@@ -85,18 +86,18 @@ const isRecord = (value) => Boolean(value) && typeof value === "object" && !Arra
 /** Los problemas de `agent_runtime.models`, sin mirar el catálogo: la config vale lo mismo en cualquier máquina. */
 export function assignedModelProblems(models) {
   if (models === undefined) return [];
-  if (!isRecord(models)) return ["models es un objeto { <proveedor>: { <gama>: <modelo> } }"];
+  if (!isRecord(models)) return [t("models es un objeto { <proveedor>: { <gama>: <modelo> } }")];
   const providers = Object.keys(MODEL_FAMILIES);
   return Object.entries(models).flatMap(([provider, families]) => {
-    if (!providers.includes(provider)) return [`models.${provider}: no es un proveedor (${providers.join(", ")})`];
-    if (!isRecord(families)) return [`models.${provider} es { <gama>: <modelo> }`];
+    if (!providers.includes(provider)) return [t`models.${provider}: no es un proveedor (${providers.join(", ")})`];
+    if (!isRecord(families)) return [t`models.${provider} es { <gama>: <modelo> }`];
     return Object.entries(families).flatMap(([family, model]) => {
       const owner = providers.find((other) => other !== provider && Object.hasOwn(MODEL_FAMILIES[other], family));
-      if (owner) return [`models.${provider}.${family}: es una gama de ${owner}`];
-      if (modelFamily(family) !== family) return [`models.${provider}.${family}: el nombre de una gama es una sola palabra, como ${providerFamilies(provider)[0]}`];
+      if (owner) return [t`models.${provider}.${family}: es una gama de ${owner}`];
+      if (modelFamily(family) !== family) return [t`models.${provider}.${family}: el nombre de una gama es una sola palabra, como ${providerFamilies(provider)[0]}`];
       const pinnable = PINNABLE_PROVIDERS.includes(provider);
       if (typeof model === "string" && (modelFamily(model) === model || (pinnable && /^[a-z0-9][\w.:-]*$/i.test(model)))) return [];
-      return [`models.${provider}.${family}: ${JSON.stringify(model)} no es ${pinnable ? "una gama ni un modelo" : "un alias de Claude (una sola palabra, como opus)"}`];
+      return [t`models.${provider}.${family}: ${JSON.stringify(model)} no es ${either(pinnable, "una gama ni un modelo", "un alias de Claude (una sola palabra, como opus)")}`];
     });
   });
 }

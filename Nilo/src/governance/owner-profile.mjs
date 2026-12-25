@@ -6,6 +6,7 @@ import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, ownerHome, resolveProject } from "#core/paths";
 import { scopedText } from "#core/read-scope";
+import { p, t, toOwner } from "#core/texts";
 
 /**
  * Perfil del propietario: quién es y qué cuentas Git usa (M5, 17.0.0: sólo eso;
@@ -61,37 +62,37 @@ const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const ACCOUNT_FIELDS = new Set(["login", "name", "email", "signing_key", "sign_commits", "transport", "ssh_key", "host"]);
 
 export function validateGitAccounts(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("OWNER-GIT-ACCOUNT-INVALID: accounts es un objeto alias → cuenta");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(t("OWNER-GIT-ACCOUNT-INVALID: accounts es un objeto alias → cuenta"));
   for (const [alias, account] of Object.entries(value)) {
     const at = `accounts.${alias}`;
-    if (!ACCOUNT_ALIAS.test(alias)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: el alias ${alias} debe ser 2-32 caracteres en minúsculas`);
-    if (!account || typeof account !== "object" || Array.isArray(account)) throw usageError(`OWNER-GIT-ACCOUNT-INVALID: ${at} debe ser un objeto`);
-    for (const key of Object.keys(account)) if (!ACCOUNT_FIELDS.has(key)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.${key} no existe`);
-    if (typeof account.login !== "string" || !GITHUB_LOGIN.test(account.login)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.login debe ser un login de GitHub`);
-    if (typeof account.name !== "string" || !account.name.trim()) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.name es el autor de los commits`);
-    if (typeof account.email !== "string" || !EMAIL.test(account.email)) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.email es el correo de los commits`);
-    if (!["https", "ssh"].includes(account.transport ?? "https")) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.transport es https o ssh`);
+    if (!ACCOUNT_ALIAS.test(alias)) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: el alias ${alias} debe ser 2-32 caracteres en minúsculas`);
+    if (!account || typeof account !== "object" || Array.isArray(account)) throw usageError(t`OWNER-GIT-ACCOUNT-INVALID: ${at} debe ser un objeto`);
+    for (const key of Object.keys(account)) if (!ACCOUNT_FIELDS.has(key)) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.${key} no existe`);
+    if (typeof account.login !== "string" || !GITHUB_LOGIN.test(account.login)) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.login debe ser un login de GitHub`);
+    if (typeof account.name !== "string" || !account.name.trim()) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.name es el autor de los commits`);
+    if (typeof account.email !== "string" || !EMAIL.test(account.email)) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.email es el correo de los commits`);
+    if (!["https", "ssh"].includes(account.transport ?? "https")) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.transport es https o ssh`);
     if (account.transport === "ssh" && (typeof account.ssh_key !== "string" || !account.ssh_key.trim())) {
-      throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.ssh_key es la ruta a la clave SSH de esa cuenta`);
+      throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.ssh_key es la ruta a la clave SSH de esa cuenta`);
     }
-    if (account.sign_commits !== undefined && typeof account.sign_commits !== "boolean") throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits es true o false`);
-    if (account.sign_commits === true && !account.signing_key) throw new Error(`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits exige signing_key`);
+    if (account.sign_commits !== undefined && typeof account.sign_commits !== "boolean") throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits es true o false`);
+    if (account.sign_commits === true && !account.signing_key) throw new Error(t`OWNER-GIT-ACCOUNT-INVALID: ${at}.sign_commits exige signing_key`);
   }
   return value;
 }
 
 export function validateGitRules(value, frontmatter = {}) {
-  if (!Array.isArray(value)) throw new Error("OWNER-GIT-RULE-INVALID: rules es una lista ordenada; gana la primera que coincide");
+  if (!Array.isArray(value)) throw new Error(t("OWNER-GIT-RULE-INVALID: rules es una lista ordenada; gana la primera que coincide"));
   value.forEach((rule, index) => {
     const at = `rules[${index}]`;
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw usageError(`OWNER-GIT-RULE-INVALID: ${at} debe ser un objeto`);
-    for (const key of Object.keys(rule)) if (!["account", "remote", "path", "default"].includes(key)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.${key} no existe`);
-    if (!Object.hasOwn(frontmatter.accounts ?? {}, rule.account)) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.account ${JSON.stringify(rule.account)} no está en accounts`);
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) throw usageError(t`OWNER-GIT-RULE-INVALID: ${at} debe ser un objeto`);
+    for (const key of Object.keys(rule)) if (!["account", "remote", "path", "default"].includes(key)) throw new Error(t`OWNER-GIT-RULE-INVALID: ${at}.${key} no existe`);
+    if (!Object.hasOwn(frontmatter.accounts ?? {}, rule.account)) throw new Error(t`OWNER-GIT-RULE-INVALID: ${at}.account ${JSON.stringify(rule.account)} no está en accounts`);
     const selectors = ["remote", "path", "default"].filter((key) => rule[key] !== undefined);
-    if (selectors.length !== 1) throw new Error(`OWNER-GIT-RULE-INVALID: ${at} declara exactamente uno de remote, path o default`);
-    if (rule.default !== undefined && rule.default !== true) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.default sólo puede ser true`);
+    if (selectors.length !== 1) throw new Error(t`OWNER-GIT-RULE-INVALID: ${at} declara exactamente uno de remote, path o default`);
+    if (rule.default !== undefined && rule.default !== true) throw new Error(t`OWNER-GIT-RULE-INVALID: ${at}.default sólo puede ser true`);
     for (const key of ["remote", "path"]) {
-      if (rule[key] !== undefined && (typeof rule[key] !== "string" || !rule[key].trim())) throw new Error(`OWNER-GIT-RULE-INVALID: ${at}.${key} es un patrón`);
+      if (rule[key] !== undefined && (typeof rule[key] !== "string" || !rule[key].trim())) throw new Error(t`OWNER-GIT-RULE-INVALID: ${at}.${key} es un patrón`);
     }
   });
   return value;
@@ -140,14 +141,14 @@ export function parseOwnerProfile(text) {
   const lines = String(text ?? "").replace(/^﻿/, "").split(/\r?\n/);
   if (lines[0]?.trim() !== FENCE) return { frontmatter: {}, prose: lines.join("\n"), valid: true };
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === FENCE);
-  if (end === -1) return { frontmatter: {}, prose: "", valid: false, error: "frontmatter sin cierre ---" };
+  if (end === -1) return { frontmatter: {}, prose: "", valid: false, error: t("frontmatter sin cierre ---") };
   const raw = lines.slice(1, end).join("\n").trim();
   let frontmatter;
   try { frontmatter = raw ? JSON.parse(raw) : {}; } catch (error) {
-    return { frontmatter: {}, prose: lines.slice(end + 1).join("\n"), valid: false, error: `frontmatter no es JSON: ${error.message}` };
+    return { frontmatter: {}, prose: lines.slice(end + 1).join("\n"), valid: false, error: t`frontmatter no es JSON: ${error.message}` };
   }
   if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) {
-    return { frontmatter: {}, prose: lines.slice(end + 1).join("\n"), valid: false, error: "frontmatter debe ser un objeto" };
+    return { frontmatter: {}, prose: lines.slice(end + 1).join("\n"), valid: false, error: t("frontmatter debe ser un objeto") };
   }
   return { frontmatter, prose: lines.slice(end + 1).join("\n"), valid: true };
 }
@@ -207,8 +208,8 @@ function withoutSecrets(value) {
 
 function driftDetail(level) {
   return level.error
-    ? `${level.path} no se puede leer (${level.error})`
-    : `${level.path} cambió por fuera de owner:set`;
+    ? t`${level.path} no se puede leer (${level.error})`
+    : t`${level.path} cambió por fuera de owner:set`;
 }
 
 /**
@@ -231,7 +232,7 @@ export async function loadOwnerProfile(project = ".") {
   const aliases = [userData.id, ...(Array.isArray(userData.aliases) ? userData.aliases : [])].filter(Boolean);
   const warnings = [];
   if (projectData.owner && aliases.length && !aliases.includes(projectData.owner)) {
-    warnings.push(`OWNER-PROFILE-ALIAS-UNKNOWN: el proyecto referencia a ${projectData.owner}, que no es el id ni un alias del perfil de usuario`);
+    warnings.push(t`OWNER-PROFILE-ALIAS-UNKNOWN: el proyecto referencia a ${projectData.owner}, que no es el id ni un alias del perfil de usuario`);
   }
   const id = userData.id ?? projectData.owner ?? null;
   return {
@@ -264,7 +265,7 @@ export async function showOwnerProfile({ project = "." } = {}) {
 }
 
 function parseValue(raw) {
-  if (raw === undefined) throw new Error("OWNER-SET-VALUE-REQUIRED: owner:set --field exige --value");
+  if (raw === undefined) throw new Error(t("OWNER-SET-VALUE-REQUIRED: owner:set --field exige --value"));
   try { return JSON.parse(raw); } catch { return raw; }
 }
 
@@ -272,7 +273,7 @@ function assertNoSecrets(value, path) {
   if (Array.isArray(value)) { value.forEach((entry, index) => assertNoSecrets(entry, `${path}[${index}]`)); return; }
   if (!value || typeof value !== "object") return;
   for (const [key, entry] of Object.entries(value)) {
-    if (SECRET_KEY.test(key)) throw new Error(`OWNER-PROFILE-SECRET-FORBIDDEN: ${path}.${key}: Nilo no guarda tokens ni secretos; siguen en el llavero de gh o de SSH`);
+    if (SECRET_KEY.test(key)) throw new Error(t`OWNER-PROFILE-SECRET-FORBIDDEN: ${path}.${key}: Nilo no guarda tokens ni secretos; siguen en el llavero de gh o de SSH`);
     assertNoSecrets(entry, `${path}.${key}`);
   }
 }
@@ -283,12 +284,12 @@ function assertProfilePrivate(root) {
   const repository = run(["rev-parse", "--is-inside-work-tree"]);
   if (repository.status !== 0) {
     if (repository.status === 128 && /not a git repository/i.test(repository.stderr ?? "")) return;
-    throw new Error(`OWNER-PROFILE-PRIVACY-UNKNOWN: no se pudo comprobar Git: ${repository.error?.message ?? repository.stderr}`);
+    throw new Error(t`OWNER-PROFILE-PRIVACY-UNKNOWN: no se pudo comprobar Git: ${repository.error?.message ?? repository.stderr}`);
   }
   const tracked = run(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path]);
   const ignored = run(["check-ignore", "-q", "--", path]);
-  if (![0, 1].includes(tracked.status) || ![0, 1].includes(ignored.status)) throw new Error("OWNER-PROFILE-PRIVACY-UNKNOWN: Git no pudo comprobar el perfil");
-  if (tracked.status === 0 || ignored.status !== 0) throw new Error("OWNER-PROFILE-NOT-PRIVATE: .Nilo/OWNER.md está rastreado o no está ignorado; retíralo del índice y ejecuta nilo upgrade");
+  if (![0, 1].includes(tracked.status) || ![0, 1].includes(ignored.status)) throw new Error(t("OWNER-PROFILE-PRIVACY-UNKNOWN: Git no pudo comprobar el perfil"));
+  if (tracked.status === 0 || ignored.status !== 0) throw new Error(t("OWNER-PROFILE-NOT-PRIVATE: .Nilo/OWNER.md está rastreado o no está ignorado; retíralo del índice y ejecuta nilo upgrade"));
 }
 
 function hasProjectIdentity(frontmatter) {
@@ -300,24 +301,24 @@ function hasProjectIdentity(frontmatter) {
 export function validateProfileFrontmatter(scope, frontmatter) {
   for (const key of Object.keys(frontmatter)) {
     if (!FIELDS[scope].has(key)) {
-      throw new Error(`OWNER-PROFILE-FIELD-UNKNOWN: ${scope} no admite ${key} (admite: ${[...FIELDS[scope]].filter((field) => !RESERVED_FIELDS.has(field)).join(", ")})`);
+      throw new Error(t`OWNER-PROFILE-FIELD-UNKNOWN: ${scope} no admite ${key} (admite: ${[...FIELDS[scope]].filter((field) => !RESERVED_FIELDS.has(field)).join(", ")})`);
     }
   }
   assertNoSecrets(frontmatter, scope);
   if (scope === "project") {
-    if (frontmatter.identity_prompted != null && typeof frontmatter.identity_prompted !== "boolean") throw new Error("OWNER-PROFILE-FIELD-INVALID: identity_prompted debe ser booleano");
-    if (frontmatter.name != null && !isOwnerName(frontmatter.name)) throw new Error("OWNER-PROFILE-FIELD-INVALID: name debe ser un nombre sin datos de contacto");
+    if (frontmatter.identity_prompted != null && typeof frontmatter.identity_prompted !== "boolean") throw new Error(t("OWNER-PROFILE-FIELD-INVALID: identity_prompted debe ser booleano"));
+    if (frontmatter.name != null && !isOwnerName(frontmatter.name)) throw new Error(t("OWNER-PROFILE-FIELD-INVALID: name debe ser un nombre sin datos de contacto"));
     for (const key of ["name", "email", "phone", "organization", "role", "location", "timezone"]) {
       const value = frontmatter[key];
-      if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw usageError(`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
+      if (value != null && (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))) throw usageError(t`OWNER-PROFILE-FIELD-INVALID: ${key} debe ser texto no vacío`);
     }
-    if (frontmatter.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(frontmatter.email)) throw new Error("OWNER-PROFILE-EMAIL-INVALID: correo inválido");
-    if (frontmatter.phone != null && !/^\+?[0-9 ()-]{7,25}$/.test(frontmatter.phone)) throw new Error("OWNER-PROFILE-PHONE-INVALID: teléfono inválido");
+    if (frontmatter.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(frontmatter.email)) throw new Error(t("OWNER-PROFILE-EMAIL-INVALID: correo inválido"));
+    if (frontmatter.phone != null && !/^\+?[0-9 ()-]{7,25}$/.test(frontmatter.phone)) throw new Error(t("OWNER-PROFILE-PHONE-INVALID: teléfono inválido"));
     if (frontmatter.timezone != null) {
-      try { new Intl.DateTimeFormat("en", { timeZone: frontmatter.timezone }); } catch { throw new Error("OWNER-PROFILE-TIMEZONE-INVALID: zona horaria IANA inválida"); }
+      try { new Intl.DateTimeFormat("en", { timeZone: frontmatter.timezone }); } catch { throw new Error(t("OWNER-PROFILE-TIMEZONE-INVALID: zona horaria IANA inválida")); }
     }
     if (frontmatter.links != null) {
-      if (typeof frontmatter.links !== "object" || Array.isArray(frontmatter.links)) throw usageError("OWNER-PROFILE-LINKS-INVALID: links debe ser un objeto");
+      if (typeof frontmatter.links !== "object" || Array.isArray(frontmatter.links)) throw usageError(t("OWNER-PROFILE-LINKS-INVALID: links debe ser un objeto"));
       for (const [network, value] of Object.entries(frontmatter.links)) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(network) || typeof value !== "string" || !value.trim() || /\s/.test(value) || (!/^https:\/\/[^\s]+$/.test(value) && !/^@?[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value))) throw new Error(`OWNER-PROFILE-LINKS-INVALID: ${network}`);
       }
@@ -327,13 +328,13 @@ export function validateProfileFrontmatter(scope, frontmatter) {
     FIELD_VALIDATORS.get(`${scope}:${key}`)?.(value, frontmatter);
   }
   if (frontmatter.id !== undefined && !isOwnerAlias(frontmatter.id)) {
-    throw new Error("OWNER-PROFILE-ID-INVALID: id debe ser 2-64 caracteres de letras, dígitos, punto, guion o guion bajo");
+    throw new Error(t("OWNER-PROFILE-ID-INVALID: id debe ser 2-64 caracteres de letras, dígitos, punto, guion o guion bajo"));
   }
   if (frontmatter.git_account !== undefined && frontmatter.git_account !== null && (typeof frontmatter.git_account !== "string" || !ACCOUNT_ALIAS.test(frontmatter.git_account))) {
-    throw new Error("OWNER-PROFILE-GIT-ACCOUNT-INVALID: git_account es el alias de una cuenta del perfil de usuario");
+    throw new Error(t("OWNER-PROFILE-GIT-ACCOUNT-INVALID: git_account es el alias de una cuenta del perfil de usuario"));
   }
   if (frontmatter.owner !== undefined && frontmatter.owner !== null && (typeof frontmatter.owner !== "string" || !frontmatter.owner.trim() || EMAIL.test(frontmatter.owner))) {
-    throw new Error("OWNER-PROFILE-OWNER-INVALID: owner es el alias del propietario en el perfil de usuario");
+    throw new Error(t("OWNER-PROFILE-OWNER-INVALID: owner es el alias del propietario en el perfil de usuario"));
   }
   return frontmatter;
 }
@@ -374,16 +375,16 @@ async function recordLock(scope, root, hash) {
  * después de revisarla.
  */
 export async function setOwnerProfile({ project = ".", scope, field, value, fields, apply = false, internal = false } = {}) {
-  if (!["user", "project"].includes(scope)) throw new Error("OWNER-SET-SCOPE-REQUIRED: owner:set exige --scope user|project");
-  if (fields !== undefined && (field !== undefined || !fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length)) throw new Error("OWNER-SET-FIELDS-INVALID: --from exige un objeto no vacío y no se combina con --field");
+  if (!["user", "project"].includes(scope)) throw new Error(t("OWNER-SET-SCOPE-REQUIRED: owner:set exige --scope user|project"));
+  if (fields !== undefined && (field !== undefined || !fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length)) throw new Error(t("OWNER-SET-FIELDS-INVALID: --from exige un objeto no vacío y no se combina con --field"));
   const root = await resolveProject(project);
   const current = await readProfileLevel(scope, root);
-  if (current.error) throw new Error(`OWNER-PROFILE-UNREADABLE: ${current.error}; corrige el archivo a mano y reconfirma con owner:set`);
+  if (current.error) throw new Error(t`OWNER-PROFILE-UNREADABLE: ${current.error}; corrige el archivo a mano y reconfirma con owner:set`);
   // Escribir un campo sobre un nivel en deriva reconfirmaría a la vez lo que
   // cambió a mano sin que nadie lo revisara. Primero se revisa y reconfirma.
   if ((field !== undefined || fields !== undefined) && current.state === "drift") {
-    throw new Error(`OWNER-PROFILE-DRIFT: ${current.path} cambió por fuera de owner:set; revísalo y reconfírmalo con `
-      + `nilo owner:set --scope ${scope} --apply antes de cambiar ${field}`);
+    throw new Error(t(p`OWNER-PROFILE-DRIFT: ${current.path} cambió por fuera de owner:set; revísalo y reconfírmalo con `,
+      p`nilo owner:set --scope ${scope} --apply antes de cambiar ${field}`));
   }
   const frontmatter = structuredClone(current.frontmatter);
   frontmatter.schema_version ??= OWNER_PROFILE_SCHEMA_VERSION;
@@ -391,9 +392,9 @@ export async function setOwnerProfile({ project = ".", scope, field, value, fiel
   for (const [path, entry] of updates) {
     const topLevel = path.split(".")[0];
     if (RESERVED_FIELDS.has(topLevel) && !internal) {
-      const why = { signing_public_key: ": Nilo ya no usa clave del propietario", standing_approvals: ": las aprobaciones de ejecución ya no existen; los comandos de la unit corren por su carril sin aprobación",
-        defaults: ": el perfil es identidad y cuentas Git; una preferencia de trabajo va en la memoria del proyecto con nilo memory:add --type feedback" }[topLevel] ?? "";
-      throw new Error(`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
+      const why = { signing_public_key: t(": Nilo ya no usa clave del propietario"), standing_approvals: t(": las aprobaciones de ejecución ya no existen; los comandos de la unit corren por su carril sin aprobación"),
+        defaults: t(": el perfil es identidad y cuentas Git; una preferencia de trabajo va en la memoria del proyecto con nilo memory:add --type feedback") }[topLevel] ?? "";
+      throw new Error(t`OWNER-SET-FIELD-RESERVED: ${topLevel} no se escribe con owner:set${why}`);
     }
     setPath(frontmatter, path, entry);
   }
@@ -410,31 +411,31 @@ export async function setOwnerProfile({ project = ".", scope, field, value, fiel
   return { ...result, status: updates.length === 0 ? "reconfirmed" : (changed ? "updated" : "unchanged") };
 }
 
-export function defaultProse(scope) {
+export function defaultProse(scope) { return toOwner(() => {
   return scope === "user"
     ? [
-      "# Perfil del propietario (usuario)",
+      t("# Perfil del propietario (usuario)"),
       "",
-      "Identidad y cuentas Git; las preferencias de trabajo van en la memoria del proyecto.",
-      "Sólo `nilo owner:set --scope user` lo modifica: una edición a mano lo deja en deriva y Nilo deja de",
-      "usarlo hasta que lo reconfirmes con `nilo owner:set --scope user --apply`. Nilo no guarda tokens:",
-      "siguen en el llavero de gh o de SSH.",
+      t("Identidad y cuentas Git; las preferencias de trabajo van en la memoria del proyecto."),
+      t("Sólo `nilo owner:set --scope user` lo modifica: una edición a mano lo deja en deriva y Nilo deja de"),
+      t("usarlo hasta que lo reconfirmes con `nilo owner:set --scope user --apply`. Nilo no guarda tokens:"),
+      t("siguen en el llavero de gh o de SSH."),
       "",
     ].join("\n")
     : [
-      "# Perfil del propietario (proyecto)",
+      t("# Perfil del propietario (proyecto)"),
       "",
-      "Este archivo es privado y queda fuera del repositorio. Guarda la identidad y el contacto del propietario",
-      "del proyecto, su alias (`owner`) y la cuenta Git del repo (`git_account`); no guarda claves ni tokens.",
-      "Antes de guardar datos personales, Nilo comprueba que Git lo ignore y no lo rastree.",
+      t("Este archivo es privado y queda fuera del repositorio. Guarda la identidad y el contacto del propietario"),
+      t("del proyecto, su alias (`owner`) y la cuenta Git del repo (`git_account`); no guarda claves ni tokens."),
+      t("Antes de guardar datos personales, Nilo comprueba que Git lo ignore y no lo rastree."),
       "",
-      "Sólo `nilo owner:set --scope project` lo modifica; admite `--field` o `--from` y requiere `--apply`.",
-      "Una edición a",
-      "mano desactiva la identidad del perfil hasta que `nilo owner:set --scope project --apply` la",
-      "reconfirme. Sin datos en el frontmatter, Nilo se comporta como si no hubiera perfil.",
+      t("Sólo `nilo owner:set --scope project` lo modifica; admite `--field` o `--from` y requiere `--apply`."),
+      t("Una edición a"),
+      t("mano desactiva la identidad del perfil hasta que `nilo owner:set --scope project --apply` la"),
+      t("reconfirme. Sin datos en el frontmatter, Nilo se comporta como si no hubiera perfil."),
       "",
     ].join("\n");
-}
+}); }
 
 /** Plantilla que `init` crea en `.Nilo/OWNER.md`: campos vacíos y sin datos personales. */
 export function projectProfileTemplate() {
@@ -467,7 +468,7 @@ export async function resolveApprover(_project, flag, { actor } = {}) {
 export async function requireApprover(project, flag, missingMessage, context = {}) {
   const approver = await resolveApprover(project, flag, context);
   if (approver) return approver;
-  throw new Error(`${missingMessage}: pasa el id del agente que decide`);
+  throw new Error(t`${missingMessage}: pasa el id del agente que decide`);
 }
 
 /**
@@ -478,7 +479,7 @@ export async function ownerProfileBlockers(project = ".") {
   const profile = await loadOwnerProfile(project).catch(() => null);
   if (!profile) return [];
   const blockers = profile.drift.map((entry) => ({ code: "OWNER-PROFILE-DRIFT", scope: entry.scope,
-    detail: `${entry.detail}: la identidad del perfil queda inactiva hasta reconfirmarlo`,
+    detail: t`${entry.detail}: la identidad del perfil queda inactiva hasta reconfirmarlo`,
     command: `nilo owner:set --scope ${entry.scope} --apply`, owner_decision: true }));
   if (profile.project.state === "confirmed" && hasProjectIdentity(profile.project.frontmatter)) {
     try { assertProfilePrivate(profile.root); } catch (error) {

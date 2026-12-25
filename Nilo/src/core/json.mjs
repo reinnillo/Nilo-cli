@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { usageError } from "#core/error-class";
 import { forgetScopedText } from "#core/read-scope";
+import { t } from "#core/texts";
 
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -68,7 +69,7 @@ export async function writeTextAtomic(path, text) {
 }
 
 export function assertObject(value, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw usageError(`${label} debe ser un objeto`);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw usageError(t`${label} debe ser un objeto`);
   return value;
 }
 
@@ -80,7 +81,7 @@ const FORMATS = new Map();
 
 /** La descripción legible de un patrón registrado. */
 export function describePattern(pattern) {
-  return FORMATS.get(pattern) ?? `el patrón ${pattern.source}`;
+  return FORMATS.get(pattern) ?? t`el patrón ${pattern.source}`;
 }
 
 /** Registra la descripción de un patrón y lo devuelve, para declararlo en una línea. */
@@ -96,7 +97,7 @@ export function describedPattern(pattern, description) {
  * de evidencia firmada; ninguno nuevo nace con esta forma.
  */
 export const UPPER_ID = describedPattern(/^[A-Z0-9][A-Z0-9._-]{2,79}$/,
-  "MAYÚSCULAS, 3-80 caracteres de A-Z, 0-9, punto, guion o guion bajo");
+  t("MAYÚSCULAS, 3-80 caracteres de A-Z, 0-9, punto, guion o guion bajo"));
 
 const body = (pattern) => pattern.source.replace(/^\^|\$$/g, "");
 
@@ -106,18 +107,18 @@ const body = (pattern) => pattern.source.replace(/^\^|\$$/g, "");
  * solo guion: `--` queda libre como separador de la clave de fichero de una unit.
  */
 export const INITIATIVE_SLUG = describedPattern(/^(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*$/,
-  "slug de 3-80 caracteres que empieza en minúscula, con letras y dígitos separados por un solo guion (creacion-componente-btnSubmint)");
+  t("slug de 3-80 caracteres que empieza en minúscula, con letras y dígitos separados por un solo guion (creacion-componente-btnSubmint)"));
 
 /** Id de una initiative: su slug, o el id legado en MAYÚSCULAS de una anterior a 7.0.0. */
 export const INITIATIVE_ID = describedPattern(new RegExp(`^(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})$`),
-  "slug de initiative (creacion-componente-btnSubmint) o id legado en MAYÚSCULAS");
+  t("slug de initiative (creacion-componente-btnSubmint) o id legado en MAYÚSCULAS"));
 
 /** Número de una nota del proyecto (1.4.0): lo asigna `note:add`, el siguiente al mayor. */
-export const NOTE_ID = describedPattern(/^N-(\d{3,})$/, "N- y un número de al menos tres dígitos (N-001) que asigna note:add");
+export const NOTE_ID = describedPattern(/^N-(\d{3,})$/, t("N- y un número de al menos tres dígitos (N-001) que asigna note:add"));
 
 /** Número de un nodo del árbol: el nivel y su secuencia dentro de la initiative. */
 export const NODE_SEQ_ID = describedPattern(/^[PBU]-\d{3,}$/,
-  "P-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo");
+  t("P-000, B-000 o U-000: el nivel y un número de al menos tres dígitos que asigna Nilo"));
 
 /**
  * Referencia de una unit: `<initiative>/U-000` —la initiative es su slug, o el id
@@ -125,35 +126,35 @@ export const NODE_SEQ_ID = describedPattern(/^[PBU]-\d{3,}$/,
  * MAYÚSCULAS de una unit anterior a 7.0.0.
  */
 export const UNIT_REF = describedPattern(new RegExp(`^(?:(?:${body(INITIATIVE_SLUG)}|${body(UPPER_ID)})/U-\\d{3,}|${body(UPPER_ID)})$`),
-  "referencia de unit <initiative>/U-000 (creacion-componente-btnSubmint/U-000) o id legado en MAYÚSCULAS");
+  t("referencia de unit <initiative>/U-000 (creacion-componente-btnSubmint/U-000) o id legado en MAYÚSCULAS"));
 /**
  * Id de una máquina o de un proyecto (`#autonomy/identity`, 22.0.0): un nombre
  * legible y un sufijo aleatorio. Es también el id con que un proyecto firma sus
  * contratos en el hub.
  */
 export const IDENTITY_ID = describedPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[0-9a-f]{6}$/,
-  "nombre-xxxxxx: minúsculas, dígitos y guiones, y un sufijo de 6 hexadecimales (itresolve-3fa2c1)");
+  t("nombre-xxxxxx: minúsculas, dígitos y guiones, y un sufijo de 6 hexadecimales (itresolve-3fa2c1)"));
 /** Identificador de skills y conectores. */
 export const LOWER_ID = describedPattern(/^[a-z0-9][a-z0-9._-]{2,79}$/,
-  "minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo");
+  t("minúsculas, 3-80 caracteres de a-z, 0-9, punto, guion o guion bajo"));
 
 /** Clave de fichero de una referencia de unit (`#work/unit-ref`): la barra pasa a `--`. */
 export const UNIT_KEY = describedPattern(new RegExp(UNIT_REF.source.replace("\\/", "--")),
-  "clave de unit <initiative>--U-000 o id legado en MAYÚSCULAS");
+  t("clave de unit <initiative>--U-000 o id legado en MAYÚSCULAS"));
 
 export function assertString(value, label, { min = 1, pattern, format = FORMATS.get(pattern) } = {}) {
   const length = typeof value === "string" ? value.trim().length : 0;
-  if (!length) throw usageError(`${label} debe ser texto no vacío${min > 1 ? ` (mínimo ${min} caracteres)` : ""}`);
-  if (length < min) throw usageError(`${label} necesita al menos ${min} caracteres (tiene ${length})`);
+  if (!length) throw usageError(t`${label} debe ser texto no vacío${min > 1 ? t` (mínimo ${min} caracteres)` : ""}`);
+  if (length < min) throw usageError(t`${label} necesita al menos ${min} caracteres (tiene ${length})`);
   if (pattern && !pattern.test(value)) {
-    throw usageError(`${label} tiene formato inválido: ${value} (esperado: ${format ?? `el patrón ${pattern.source}`})`);
+    throw usageError(t`${label} tiene formato inválido: ${value} (esperado: ${format ?? t`el patrón ${pattern.source}`})`);
   }
   return value;
 }
 
 export function assertStringArray(value, label) {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw usageError(`${label} debe ser una lista de textos no vacios`);
+    throw usageError(t`${label} debe ser una lista de textos no vacios`);
   }
   return value;
 }

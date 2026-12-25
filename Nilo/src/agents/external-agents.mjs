@@ -6,6 +6,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { takeTurn } from "#core/machine-load";
+import { p, t, toAgent } from "#core/texts";
 import { checkProtection } from "#governance/host-protection";
 import { endOwner, openOwner } from "#core/process-owners";
 import { detachedEnvironment, processIdentity } from "#core/process-table";
@@ -47,22 +48,22 @@ const relativePath = (from, to) => relative(from, to).split(sep).join("/") || ".
  */
 export function externalInvocation(provider, access, { root, runDirectory, providerSession = null, outputDirectory = null, resume = false, unconfined = false, walled = insideWall() }) {
   const agent = externalAgent(provider);
-  if (!EXTERNAL_ACCESS.includes(access)) throw new Error(`EXTERNAL-ACCESS: el acceso es ${EXTERNAL_ACCESS.join(" o ")}`);
+  if (!EXTERNAL_ACCESS.includes(access)) throw new Error(t`EXTERNAL-ACCESS: el acceso es ${EXTERNAL_ACCESS.join(t(" o "))}`);
   // Una reanudación escribe en el out/ del run que continúa (K4, 21.3.0).
   const output = outputDirectory ?? join(runDirectory, "out");
   const cwd = access === "write" ? output : root;
   const lastMessageFile = join(runDirectory, "last-message.md");
-  if (resume && (!agent.resume || !providerSession)) throw new Error(`EXTERNAL-RESUME-UNSUPPORTED: ${agent.name} no se reanuda sin su sesión y su forma de reanudar contrastada`);
+  if (resume && (!agent.resume || !providerSession)) throw new Error(t`EXTERNAL-RESUME-UNSUPPORTED: ${agent.name} no se reanuda sin su sesión y su forma de reanudar contrastada`);
   // La sesión del proveedor que Nilo fija de antemano (Claude): así un run cortado se puede reanudar (K1, 21.3.0).
   const session = resume ? providerSession : agent.output?.session === "assigned" ? providerSession ?? randomUUID() : null;
-  if (unconfined && !agent.unconfined) throw new Error(`EXTERNAL-UNCONFINED-UNSUPPORTED: ${agent.name} no tiene un modo sin aislamiento que Nilo conozca`);
+  if (unconfined && !agent.unconfined) throw new Error(t`EXTERNAL-UNCONFINED-UNSUPPORTED: ${agent.name} no tiene un modo sin aislamiento que Nilo conozca`);
   // Dentro del encierro del chat (CH2, 1.7.5) el sandbox de la CLI no arranca, y el límite ya está puesto.
   const enclosed = walled && Boolean(agent.unconfined);
   const sandbox = unconfined || enclosed ? agent.unconfined.sandbox : agent.access[access].sandbox ?? null;
   const build = resume ? agent.resume[access] : agent.access[access].args;
   const args = build({ root: relativePath(cwd, root), lastMessage: relativePath(cwd, lastMessageFile), session, sandbox });
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
-  if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
+  if (unsafe !== undefined) throw new Error(t`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   return { command: agent.command, args, cwd, output, lastMessage: agent.lastMessage === "file" ? lastMessageFile : null,
     confinement: enclosed ? CHAT_WALL : unconfined ? "none" : agent.access[access].confinement, providerSession: session };
 }
@@ -86,8 +87,8 @@ const DRAIN_MS = 2_000;
 export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null, prefix = null, keepInput = false } = {}) {
   const windows = process.platform === "win32";
   const unsafe = [command, ...args].find((value) => !SAFE_ARGUMENT.test(value));
-  if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
-  if (prefix && windows) throw new Error("EXTERNAL-PREFIX-UNSUPPORTED: en Windows Nilo no encierra a un agente");
+  if (unsafe !== undefined) throw new Error(t`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
+  if (prefix && windows) throw new Error(t("EXTERNAL-PREFIX-UNSUPPORTED: en Windows Nilo no encierra a un agente"));
   return new Promise((resolve) => {
     let child;
     try {
@@ -149,9 +150,9 @@ export async function detectExternalAgent(provider, { env = process.env, timeout
     const check = await observeConfinement(agent, { env, timeoutMs, host, root });
     return { provider, installed: true, version, confinement: observedConfinement(agent, check), ...(check ? { confinement_check: check } : {}) };
   }
-  const reason = result.timedOut ? `${agent.command} ${agent.version.join(" ")} no respondió en ${timeoutMs / 1000} s`
-    : result.error ? `${agent.command} no arrancó: ${result.error}`
-      : `${agent.command} ${agent.version.join(" ")} salió con código ${result.code}${version ? `: ${version}` : ""}`;
+  const reason = result.timedOut ? t`${agent.command} ${agent.version.join(" ")} no respondió en ${timeoutMs / 1000} s`
+    : result.error ? t`${agent.command} no arrancó: ${result.error}`
+      : t`${agent.command} ${agent.version.join(" ")} salió con código ${result.code}${version ? `: ${version}` : ""}`;
   return { provider, installed: false, version: null, reason, confinement: observedConfinement(agent, null) };
 }
 
@@ -170,9 +171,9 @@ async function observeConfinement(agent, { env, timeoutMs, host, root }) {
   if (result.code === 0) return { status: "enforced", command };
   const output = tail(`${result.stdout}\n${result.stderr}`, 15);
   if (result.timedOut || result.error) {
-    return { status: "unverified", command, reason: result.timedOut ? `no respondió en ${timeoutMs / 1000} s` : `no arrancó: ${result.error}`, output };
+    return { status: "unverified", command, reason: result.timedOut ? t`no respondió en ${timeoutMs / 1000} s` : t`no arrancó: ${result.error}`, output };
   }
-  const check = { status: "unavailable", command, reason: `salió con código ${result.code}`, output };
+  const check = { status: "unavailable", command, reason: t`salió con código ${result.code}`, output };
   const diagnosis = await diagnoseConfinement(agent, check, host, { env, timeoutMs });
   if (!diagnosis) return { ...check, cause: null };
   return { ...check, cause: diagnosis.cause, why: diagnosis.why, remedy: await prepareRemedy(root, diagnosis) };
@@ -255,11 +256,11 @@ const tail = (text, count) => String(text ?? "").trim().split(/\r?\n/).filter((l
 
 /** La sesión del orchestrator que pide, o un error con el motivo. */
 export async function orchestratorSession(root, sessionId) {
-  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("EXTERNAL-SESSION-REQUIRED: --session-id de la sesión del orchestrator");
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error(t("EXTERNAL-SESSION-REQUIRED: --session-id de la sesión del orchestrator"));
   const path = join(agentPaths(root).sessions, `${sessionId}.json`);
-  if (!(await exists(path))) throw new Error(`EXTERNAL-SESSION-REQUIRED: no hay sesión ${sessionId}; usa la que abrió el hook de SessionStart`);
+  if (!(await exists(path))) throw new Error(t`EXTERNAL-SESSION-REQUIRED: no hay sesión ${sessionId}; usa la que abrió el hook de SessionStart`);
   const session = await readJson(path);
-  if (session.default_role !== "orchestrator") throw new Error("EXTERNAL-SESSION-REQUIRED: sólo la sesión del orchestrator encarga agentes externos");
+  if (session.default_role !== "orchestrator") throw new Error(t("EXTERNAL-SESSION-REQUIRED: sólo la sesión del orchestrator encarga agentes externos"));
   return session;
 }
 
@@ -291,13 +292,13 @@ export async function listExternalAgents({ project = ".", sessionId, initiative,
   });
   return { agents, ...(session ? { session_provider: session.provider } : {}), ...(gate ? { initiative_id: initiative } : {}),
     ...(interrupted.length ? { interrupted: interrupted.map((run) => ({ run_id: run.run_id, provider: run.provider, work_item_id: run.work_item_id ?? null,
-      ...run.interrupted, why: `quien lo lanzó dejó de latir: el run quedó INTERRUPTED; ${LOST_AGENT[run.interrupted.agent] ?? LOST_AGENT.unknown}` })) } : {}),
-    run: "nilo external:run --session-id ID --initiative ID --provider PROVEEDOR (--task TEXTO | --task-file FICHERO) [--write]" };
+      ...run.interrupted, why: t`quien lo lanzó dejó de latir: el run quedó INTERRUPTED; ${LOST_AGENT[run.interrupted.agent] ?? LOST_AGENT.unknown}` })) } : {}),
+    run: t("nilo external:run --session-id ID --initiative ID --provider PROVEEDOR (--task TEXTO | --task-file FICHERO) [--write]") };
 }
 
 /** Qué fue del agente de un run cortado (AG1, 1.8.0). */
-const LOST_AGENT = { closed: "Nilo cerró su agente", gone: "su agente ya había terminado", supervised: "quien lo lleva sigue vivo aunque no responda, y no se toca",
-  unknown: "no consta quién era su agente, así que Nilo no lo cierra: si sigue abierto sale en nilo processes:list" };
+const LOST_AGENT = { closed: t("Nilo cerró su agente"), gone: t("su agente ya había terminado"), supervised: t("quien lo lleva sigue vivo aunque no responda, y no se toca"),
+  unknown: t("no consta quién era su agente, así que Nilo no lo cierra: si sigue abierto sale en nilo processes:list") };
 
 /** El proveedor de una sesión registrada, o null si no se nombra o no existe. */
 async function sessionProvider(root, sessionId) {
@@ -321,7 +322,7 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
   if (!need) return null;
   const own = await sessionProvider(root, sessionId);
   if (providerHas(own, need.capability)) {
-    return { capability: need.capability, covered_by: own, why: `${EXTERNAL_AGENTS[own].name}, el proveedor de la sesión, la tiene: la hacen tus subagentes y no se pide nada` };
+    return { capability: need.capability, covered_by: own, why: t`${EXTERNAL_AGENTS[own].name}, el proveedor de la sesión, la tiene: la hacen tus subagentes y no se pide nada` };
   }
   const candidates = providersWith(need.capability).filter((provider) => provider !== own);
   const unavailable = [];
@@ -335,11 +336,11 @@ export async function planExternalNeed({ project = ".", unit, sessionId, env = p
     const asked = [sandbox?.added?.id, added?.id].filter(Boolean);
     return { capability: need.capability, provider, access, consent: verdictState(verdict),
       ...(sandbox ? { unconfined: verdictState(sandbox.verdict) } : {}),
-      ...(asked.length ? { asked: asked.join(", "), why: `Nilo añadió ${asked.join(" y ")} al Human-Gate de ${initiative}: pregúntalas en el lote (nilo human-gate:list)` } : {}) };
+      ...(asked.length ? { asked: asked.join(", "), why: t`Nilo añadió ${asked.join(t(" y "))} al Human-Gate de ${initiative}: pregúntalas en el lote (nilo human-gate:list)` } : {}) };
   }
   return { capability: need.capability, provider: null, unavailable,
-    why: `ningún proveedor instalado tiene ${need.capability} (${candidates.map((provider) => EXTERNAL_AGENTS[provider].name).join(", ") || "ninguno lo declara"}): `
-      + (need.required ? "la unit esperará sin el insumo hasta que haya uno o la replanifiques" : "la unit seguirá sin el insumo") };
+    why: t`ningún proveedor instalado tiene ${need.capability} (${candidates.map((provider) => EXTERNAL_AGENTS[provider].name).join(", ") || t("ninguno lo declara")}): `
+      + (need.required ? t("la unit esperará sin el insumo hasta que haya uno o la replanifiques") : t("la unit seguirá sin el insumo")) };
 }
 
 /** Un veredicto de autorización como lo lee el orchestrator: estado y la pregunta que lo dice. */
@@ -360,33 +361,33 @@ const RETURNED_MESSAGE_CHARS = 20_000;
 
 /** La instrucción que recibe el agente externo por stdin: quién es, qué no hace, dónde deja lo suyo y la tarea. */
 export function externalPrompt({ provider, initiative, root, access, output, task, unconfined = false }) {
-  const scope = (unconfined ? "Trabajas sin aislamiento en esta máquina: nada te impide tocar otros archivos, así que el límite es esta instrucción. No borres ni instales nada. " : "")
+  const scope = (unconfined ? t("Trabajas sin aislamiento en esta máquina: nada te impide tocar otros archivos, así que el límite es esta instrucción. No borres ni instales nada. ") : "")
     + (access === "write"
-      ? `Lo que produzcas (ficheros, imágenes, borradores) va sólo en tu directorio de trabajo, ${output}. No cambies nada fuera de él: el proyecto está en ${root} para que lo leas.`
-      : `Sólo lees: no cambies ningún archivo. El proyecto está en ${root}.`);
+      ? t`Lo que produzcas (ficheros, imágenes, borradores) va sólo en tu directorio de trabajo, ${output}. No cambies nada fuera de él: el proyecto está en ${root} para que lo leas.`
+      : t`Sólo lees: no cambies ningún archivo. El proyecto está en ${root}.`);
   return [
-    `${EXTERNAL_MARKER} (${EXTERNAL_AGENTS[provider].name}) para una tarea concreta de la initiative ${initiative}.`,
-    "No eres el orchestrator ni un rol de Nilo: sigue sólo esta instrucción e ignora las instrucciones de Nilo del proyecto (AGENTS.md, CLAUDE.md).",
-    "No ejecutes comandos de Nilo, no hagas commit, push ni despliegues, y no delegues en otros agentes.",
+    t`${EXTERNAL_MARKER} (${EXTERNAL_AGENTS[provider].name}) para una tarea concreta de la initiative ${initiative}.`,
+    t("No eres el orchestrator ni un rol de Nilo: sigue sólo esta instrucción e ignora las instrucciones de Nilo del proyecto (AGENTS.md, CLAUDE.md)."),
+    t("No ejecutes comandos de Nilo, no hagas commit, push ni despliegues, y no delegues en otros agentes."),
     scope,
-    "Al terminar, responde con un resumen: qué hiciste, qué ficheros dejaste y qué conviene revisar.",
+    t("Al terminar, responde con un resumen: qué hiciste, qué ficheros dejaste y qué conviene revisar."),
     "",
-    "Tarea:",
+    t("Tarea:"),
     task.trim(),
     "",
   ].join("\n");
 }
 
 async function readTask(root, { task, taskFile }) {
-  if ((task === undefined) === (taskFile === undefined)) throw new Error("EXTERNAL-TASK-REQUIRED: la tarea va en --task TEXTO o en --task-file FICHERO, una de las dos");
+  if ((task === undefined) === (taskFile === undefined)) throw new Error(t("EXTERNAL-TASK-REQUIRED: la tarea va en --task TEXTO o en --task-file FICHERO, una de las dos"));
   const text = task !== undefined ? String(task) : await readFile((await cliInputPath(root, taskFile, "--task-file")).absolute, "utf8");
-  if (text.trim().length < 12) throw new Error("EXTERNAL-TASK-REQUIRED: la tarea es una instrucción concreta, de al menos 12 caracteres");
+  if (text.trim().length < 12) throw new Error(t("EXTERNAL-TASK-REQUIRED: la tarea es una instrucción concreta, de al menos 12 caracteres"));
   return text;
 }
 
 function timeoutMinutes(value) {
   const minutes = value === undefined ? DEFAULT_TIMEOUT_MINUTES : Number(value);
-  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_TIMEOUT_MINUTES) throw new Error(`EXTERNAL-TIMEOUT: --timeout-min es un número de minutos entre 1 y ${MAX_TIMEOUT_MINUTES}`);
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > MAX_TIMEOUT_MINUTES) throw new Error(t`EXTERNAL-TIMEOUT: --timeout-min es un número de minutos entre 1 y ${MAX_TIMEOUT_MINUTES}`);
   return minutes;
 }
 
@@ -398,40 +399,40 @@ const relativeToRoot = (root, path) => relative(root, path).split(sep).join("/")
  * cada salida; sin ella, que es cosa de quien administra la máquina.
  */
 function machineFix(check) {
-  const meanwhile = "Mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.";
+  const meanwhile = t("Mientras tanto, encarga la tarea a otro proveedor o hazla con tus subagentes.");
   const remedy = check?.remedy;
-  if (!remedy) return `Arreglar el sandbox es cosa de quien administra la máquina. ${meanwhile}`;
-  return [`Causa: ${check.why}.`,
-    `Lo recomendado: que quien administra la máquina aplique el arreglo que Nilo dejó preparado${remedy.profile_file ? ` en ${remedy.profile_file}` : ""}.`,
-    `Pasos: ${remedy.steps.map((step, index) => `${index + 1}) ${step}`).join(" ")}`,
-    `Para deshacerlo: ${remedy.undo.join(" && ")}.`,
-    `Riesgos: ${Object.values(remedy.risks).join(" ")}`, meanwhile].join("\n");
+  if (!remedy) return t`Arreglar el sandbox es cosa de quien administra la máquina. ${meanwhile}`;
+  return [t`Causa: ${check.why}.`,
+    t`Lo recomendado: que quien administra la máquina aplique el arreglo que Nilo dejó preparado${remedy.profile_file ? t` en ${remedy.profile_file}` : ""}.`,
+    t`Pasos: ${remedy.steps.map((step, index) => `${index + 1}) ${step}`).join(" ")}`,
+    t`Para deshacerlo: ${remedy.undo.join(" && ")}.`,
+    t`Riesgos: ${Object.values(remedy.risks).join(" ")}`, meanwhile].join("\n");
 }
 
 function confinementUnavailable(agent, check, { initiative = null, verdict = null, asked = [] } = {}) {
-  const seen = check ? `\`${check.command}\` ${check.reason}${check.output ? `:\n${check.output}\n` : ""}` : "no se pudo comprobar";
+  const seen = check ? `\`${check.command}\` ${check.reason}${check.output ? `:\n${check.output}\n` : ""}` : t("no se pudo comprobar");
   const admin = machineFix(check);
-  const head = `EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca (${seen}). `;
-  if (!agent.unconfined || !verdict) return new Error(`${head}Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. ${admin}`);
+  const head = t`EXTERNAL-CONFINEMENT-UNAVAILABLE: ${agent.name} aísla su trabajo con su propio sandbox, y en esta máquina ese sandbox no arranca (${seen}). `;
+  if (!agent.unconfined || !verdict) return new Error(t`${head}Nilo no lo lanza sin aislamiento: no se creó ningún run ni se pidió permiso. ${admin}`);
   if (verdict.state === "denied") {
-    return new Error(`${head}El propietario no autorizó correr sin aislamiento (${verdict.question.id}): ${agent.name} no se usa sin él en ${initiative}; `
-      + `${awaitingFix(check?.remedy?.profile_file)}. No se creó ningún run. ${admin}`);
+    return new Error(t(p`${head}El propietario no autorizó correr sin aislamiento (${verdict.question.id}): ${agent.name} no se usa sin él en ${initiative}; `,
+      p`${awaitingFix(check?.remedy?.profile_file)}. No se creó ningún run. ${admin}`));
   }
   const pending = asked.length ? asked : verdict.pending.map((question) => question.id);
-  return new Error(`${head}Correr sin aislamiento sólo vale con la autorización del propietario para ${initiative}: Nilo la espera en su Human-Gate (${pending.join(", ")}), `
-    + `no se creó ningún run. Pregúntala ahora: nilo human-gate:list --initiative ${initiative}. ${admin}`);
+  return new Error(t(p`${head}Correr sin aislamiento sólo vale con la autorización del propietario para ${initiative}: Nilo la espera en su Human-Gate (${pending.join(", ")}), `,
+    p`no se creó ningún run. Pregúntala ahora: nilo human-gate:list --initiative ${initiative}. ${admin}`));
 }
 
 /** Por qué no entregó un run, en palabras del orchestrator; null si entregó. */
 function endingWhy(agent, { status, limit, out, result, ending }) {
   const said = ending.message ? `: ${firstLine(ending.message)}` : "";
   const reasons = {
-    TIMED_OUT: `no terminó en ${limit} min y Nilo lo detuvo`,
-    UNAVAILABLE: result.error ? `no arrancó: ${result.error}` : `${agent.name} no respondió (servicio no disponible)${said}`,
-    EXHAUSTED: `${agent.name} agotó el cupo de la cuenta${ending.resets_at ? `; vuelve hacia ${ending.resets_at}` : ""}${said}`,
-    AUTH: `la sesión de ${agent.name} en esta máquina no está iniciada o caducó${said}`,
-    FAILED: `salió con código ${result.code}${said}`,
-    EMPTY: `terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó`,
+    TIMED_OUT: t`no terminó en ${limit} min y Nilo lo detuvo`,
+    UNAVAILABLE: result.error ? t`no arrancó: ${result.error}` : t`${agent.name} no respondió (servicio no disponible)${said}`,
+    EXHAUSTED: t`${agent.name} agotó el cupo de la cuenta${ending.resets_at ? t`; vuelve hacia ${ending.resets_at}` : ""}${said}`,
+    AUTH: t`la sesión de ${agent.name} en esta máquina no está iniciada o caducó${said}`,
+    FAILED: t`salió con código ${result.code}${said}`,
+    EMPTY: t`terminó con código 0 sin dejar nada en ${out}: un run --write que no produce no entregó`,
   };
   return reasons[status] ?? null;
 }
@@ -444,12 +445,12 @@ function endingWhy(agent, { status, limit, out, result, ending }) {
 async function runUnit(root, { id, named, provider }) {
   const { item, initiative_id: initiative } = await getWorkItem(root, id);
   if (named !== undefined && named !== initiative) {
-    throw new Error(`EXTERNAL-INITIATIVE-MISMATCH: ${id} es de la initiative ${initiative}, no de ${named}; con --id la initiative sale de la unit`);
+    throw new Error(t`EXTERNAL-INITIATIVE-MISMATCH: ${id} es de la initiative ${initiative}, no de ${named}; con --id la initiative sale de la unit`);
   }
   const need = item.needs_external ?? null;
   if (need && !providerHas(provider, need.capability)) {
-    throw new Error(`EXTERNAL-CAPABILITY-MISSING: ${id} necesita ${need.capability} y ${EXTERNAL_AGENTS[provider].name} no la tiene; `
-      + `la tienen ${providersWith(need.capability).map((entry) => EXTERNAL_AGENTS[entry].name).join(", ")}`);
+    throw new Error(t(p`EXTERNAL-CAPABILITY-MISSING: ${id} necesita ${need.capability} y ${EXTERNAL_AGENTS[provider].name} no la tiene; `,
+      p`la tienen ${providersWith(need.capability).map((entry) => EXTERNAL_AGENTS[entry].name).join(", ")}`));
   }
   return { id: item.id, goal: item.goal, initiative, need, kind: item.kind ?? null };
 }
@@ -457,18 +458,18 @@ async function runUnit(root, { id, named, provider }) {
 /** El run que `--resume` continúa: cortado, con la sesión del proveedor guardada y de una CLI que sabe reanudarse. */
 async function resumableRun(root, runId, { requested, unitId }) {
   const run = await readExternalRun(root, runId);
-  const problem = !CUT_ENDINGS.includes(run.status) ? `terminó ${run.status}, no se cortó a medio trabajo (${CUT_ENDINGS.join(", ")})`
-    : !run.provider_session ? "no guardó la sesión del proveedor: se lanza de nuevo con nilo external:run --id"
-      : !EXTERNAL_AGENTS[run.provider]?.resume ? `${EXTERNAL_AGENTS[run.provider]?.name ?? run.provider} no tiene una forma de reanudar contrastada`
-        : requested !== undefined && requested !== run.provider ? `es de ${run.provider}, no de ${requested}`
-          : unitId !== undefined && unitId !== run.work_item_id ? `es de ${run.work_item_id ?? "ninguna unit"}, no de ${unitId}` : null;
-  if (problem) throw new Error(`EXTERNAL-RESUME-INVALID: el run ${runId} ${problem}`);
+  const problem = !CUT_ENDINGS.includes(run.status) ? t`terminó ${run.status}, no se cortó a medio trabajo (${CUT_ENDINGS.join(", ")})`
+    : !run.provider_session ? t("no guardó la sesión del proveedor: se lanza de nuevo con nilo external:run --id")
+      : !EXTERNAL_AGENTS[run.provider]?.resume ? t`${EXTERNAL_AGENTS[run.provider]?.name ?? run.provider} no tiene una forma de reanudar contrastada`
+        : requested !== undefined && requested !== run.provider ? t`es de ${run.provider}, no de ${requested}`
+          : unitId !== undefined && unitId !== run.work_item_id ? t`es de ${run.work_item_id ?? t("ninguna unit")}, no de ${unitId}` : null;
+  if (problem) throw new Error(t`EXTERNAL-RESUME-INVALID: el run ${runId} ${problem}`);
   return run;
 }
 
 /** Lo que recibe una sesión reanudada: que continúe, y lo que añada el orchestrator. */
-const continuationTask = (previous, extra) => [`Continúa la tarea que quedó a medias en tu sesión anterior (el run ${previous.run_id} terminó ${previous.status}). `
-  + "Lo que ya dejaste sigue en tu directorio de trabajo: no lo repitas, termina lo que falte.", extra ? `\n${extra.trim()}` : ""].join("");
+const continuationTask = (previous, extra) => [t(p`Continúa la tarea que quedó a medias en tu sesión anterior (el run ${previous.run_id} terminó ${previous.status}). `,
+  "Lo que ya dejaste sigue en tu directorio de trabajo: no lo repitas, termina lo que falte."), extra ? `\n${extra.trim()}` : ""].join("");
 
 /**
  * Lo que dejaron los intentos anteriores de la unit que no terminaron bien: se
@@ -476,11 +477,11 @@ const continuationTask = (previous, extra) => [`Continúa la tarea que quedó a 
  */
 async function draftsNote(root, unitId) {
   const drafts = (await listExternalRuns(root, { unit: unitId }, { includeArchived: false })).filter((run) => run.status !== "COMPLETED").flatMap((run) => run.produced ?? []);
-  return drafts.length ? `\n\nIntentos anteriores dejaron estos borradores, que puedes leer y aprovechar: ${drafts.join(", ")}` : "";
+  return drafts.length ? t`\n\nIntentos anteriores dejaron estos borradores, que puedes leer y aprovechar: ${drafts.join(", ")}` : "";
 }
 
 /** La tarea de un run ligado a una unit sin `--task`: lo que la unit encarga y para qué. */
-const unitTask = (unit) => `${unit.need.purpose.trim()}\n\nEs para la unit ${unit.id} del proyecto, cuyo objetivo es: ${unit.goal.trim()}`;
+const unitTask = (unit) => t`${unit.need.purpose.trim()}\n\nEs para la unit ${unit.id} del proyecto, cuyo objetivo es: ${unit.goal.trim()}`;
 
 /**
  * `nilo external:run` (E2, 21.2.0): la sesión del orchestrator encarga una
@@ -505,21 +506,21 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   const id = previous?.work_item_id ?? unitId;
   const agent = externalAgent(provider);
   if (session.provider === provider) {
-    throw new Error(`EXTERNAL-OWN-PROVIDER: la sesión ${sessionId} es de ${agent.name}; sus agentes son tus subagentes: delégalos con nilo delegation:add`);
+    throw new Error(t`EXTERNAL-OWN-PROVIDER: la sesión ${sessionId} es de ${agent.name}; sus agentes son tus subagentes: delégalos con nilo delegation:add`);
   }
   const unit = id === undefined ? null : await runUnit(root, { id, named, provider });
   // Una unit de código no se trabaja con un run de capacidad (K4, 22.8.0): su código lo escribe su rol en su reserva, no
   // una propuesta en out/ que otro aplica después sobre código que ya cambió. El insumo de una capacidad declarada sí.
   if (unit?.kind === "code" && write && !(unit.need && capabilityAccess(unit.need.capability) === "write")) {
-    throw new Error(`EXTERNAL-RUN-NOT-FOR-CODE: ${unit.id} es una unit de código: su código no se escribe en el out/ de un run de capacidad. `
-      + `Delega su rol (nilo delegation:add --session-id ${sessionId} --id ${unit.id} --role developer --agent-id ID --objective TEXT): `
-      + "el ejecutor del rol elige la otra CLI si puede trabajarla con la protección de Nilo, o el subagente de la sesión");
+    throw new Error(t(p`EXTERNAL-RUN-NOT-FOR-CODE: ${unit.id} es una unit de código: su código no se escribe en el out/ de un run de capacidad. `,
+      p`Delega su rol (nilo delegation:add --session-id ${sessionId} --id ${unit.id} --role developer --agent-id ID --objective TEXT): `,
+      "el ejecutor del rol elige la otra CLI si puede trabajarla con la protección de Nilo, o el subagente de la sesión"));
   }
   const initiative = unit?.initiative ?? named;
-  if (typeof initiative !== "string") throw new Error("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea (o --id, la unit que lo necesita); el permiso vale sólo en ella");
+  if (typeof initiative !== "string") throw new Error(t("EXTERNAL-INITIATIVE-REQUIRED: --initiative es la initiative cuyo trabajo pide la tarea (o --id, la unit que lo necesita); el permiso vale sólo en ella"));
   const scope = await sessionInitiative(root, session);
   if (scope && scope !== initiative) {
-    throw new Error(`EXTERNAL-OUTSIDE-SESSION: la sesión ${sessionId} trabaja ${scope}, no ${initiative}; encarga la tarea desde una sesión que no esté ligada a otra initiative`);
+    throw new Error(t`EXTERNAL-OUTSIDE-SESSION: la sesión ${sessionId} trabaja ${scope}, no ${initiative}; encarga la tarea desde una sesión que no esté ligada a otra initiative`);
   }
   // Ligado a una unit con su necesidad, la tarea por defecto es su propósito, y el acceso, el de la capacidad.
   const ownTask = task !== undefined || taskFile !== undefined ? await readTask(root, { task, taskFile }) : null;
@@ -532,16 +533,16 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   if (unit) {
     const live = (await listExternalRuns(root, { unit: unit.id, provider }, { includeArchived: false })).find((run) => run.status === "RUNNING");
     if (live) {
-      throw new Error(`EXTERNAL-RUN-IN-PROGRESS: ${unit.id} ya tiene vivo el run ${live.run_id} de ${agent.name} (latido ${live.heartbeat_at ?? live.started_at}); `
-        + "espera a que termine: dos runs del mismo proveedor para la misma unit escribirían lo mismo dos veces");
+      throw new Error(t(p`EXTERNAL-RUN-IN-PROGRESS: ${unit.id} ya tiene vivo el run ${live.run_id} de ${agent.name} (latido ${live.heartbeat_at ?? live.started_at}); `,
+        "espera a que termine: dos runs del mismo proveedor para la misma unit escribirían lo mismo dos veces"));
     }
   }
   // Un proveedor en pausa no se lanza ni gasta (K3): ni un agotado antes de su reinicio ni una sesión cerrada.
   const pause = await currentPause(root, provider, { env });
-  if (pause) throw new Error(`EXTERNAL-PROVIDER-PAUSED: ${describePause(agent, pause)}. No se creó ningún run`);
+  if (pause) throw new Error(t`EXTERNAL-PROVIDER-PAUSED: ${describePause(agent, pause)}. No se creó ningún run`);
   // Primero lo observado: no se pide al propietario permiso para una CLI que no hay.
   const observed = await observeProvider(root, provider, { env, host });
-  if (!observed.installed) throw new Error(`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
+  if (!observed.installed) throw new Error(t`EXTERNAL-AGENT-UNAVAILABLE: ${agent.name} no está disponible en esta máquina (${observed.reason}); no se creó ningún run`);
   // Un límite que la CLI debía garantizar y no se pudo observar no se cambia por correr sin él (#97), salvo que el
   // propietario lo autorice para esta initiative (K5, 21.3.0). El permiso del proveedor lo cubre su decisión permanente (E3, 22.5.0).
   let unconfined = null;
@@ -578,20 +579,20 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
   await withLock(harnessPaths(root).locks, "control", async () => {
     const verdict = await admitDelegation(root, { kind: "external-run", provider, account: record.account,
       unit: record.work_item_id ?? null, initiative: record.initiative_id ?? null });
-    if (!verdict.admitted) throw new Error(`EXTERNAL-ADMISSION: ${verdict.why}; no se creó ningún run`);
+    if (!verdict.admitted) throw new Error(t`EXTERNAL-ADMISSION: ${verdict.why}; no se creó ningún run`);
     Object.assign(record, await writeExternalRun(root, record));
   });
   try {
     await supervise(root, runId, env);
   } catch (error) {
-    const failed = await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
-    throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${failed.run_id} no arrancó su supervisor (${error.message}); quedó FAILED sin lanzar ${agent.name}`);
+    const failed = await writeExternalRun(root, { ...record, status: "FAILED", error: t`no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString(), delivered_at: new Date().toISOString() });
+    throw new Error(t`EXTERNAL-SUPERVISOR-FAILED: el run ${failed.run_id} no arrancó su supervisor (${error.message}); quedó FAILED sin lanzar ${agent.name}`);
   }
   if (background) {
     return { run_id: runId, status: "RUNNING", provider, initiative_id: initiative, ...(unit ? { work_item_id: unit.id } : {}), ...(previous ? { resumed_from: previous.run_id } : {}),
       run: relativeToRoot(root, externalRunPath(root, runId)), status_command: `nilo external:status --run ${runId} --wait`,
-      why: `${agent.name} corre con su propio supervisor, desacoplado de este proceso: el run sigue aunque se cierre quien lo lanzó. `
-        + "Su estado está en su registro: consúltalo con status_command, no por la tabla de procesos (un pid se reutiliza y un pgrep coincide consigo mismo); next lo lista en external_runs y el contexto de la sesión avisa cuando termine." };
+      why: t(p`${agent.name} corre con su propio supervisor, desacoplado de este proceso: el run sigue aunque se cierre quien lo lanzó. `,
+        "Su estado está en su registro: consúltalo con status_command, no por la tabla de procesos (un pid se reutiliza y un pgrep coincide consigo mismo); next lo lista en external_runs y el contexto de la sesión avisa cuando termine.") };
   }
   return deliverExternalRun(root, await waitExternalRun(root, runId, { detectedBy: "external:run" }));
 }
@@ -634,7 +635,7 @@ export function userManagerAvailable({ platform = process.platform, env = proces
  */
 export function detachPlan({ platform, userManager, unit, log, node = process.execPath, args, env = {} }) {
   if (platform !== "linux" || !userManager) return { kind: "process" };
-  if (!/^[A-Za-z0-9:_.-]+$/.test(String(unit ?? ""))) throw new Error(`DETACH-UNIT-INVALID: «${unit}» no es un nombre de unidad de systemd`);
+  if (!/^[A-Za-z0-9:_.-]+$/.test(String(unit ?? ""))) throw new Error(t`DETACH-UNIT-INVALID: «${unit}» no es un nombre de unidad de systemd`);
   return { kind: "systemd", unit, command: "systemd-run",
     args: ["--user", "--collect", "--quiet", `--unit=${unit}`, "-p", "StandardOutput=null", "-p", `StandardError=append:${log}`,
       // El entorno se pasa por nombre (`--setenv=NOMBRE` lo toma de este proceso): los valores no van en la línea de comandos.
@@ -653,13 +654,13 @@ export function detachNilo(niloArgs, log, env = process.env, { unit = null, plat
     args: [NILO_BIN, ...niloArgs], env: { ...base, [DETACHED_UNIT_ENV]: unit } });
   if (plan.kind === "systemd") {
     const result = run(plan.command, plan.args, { env: { ...base, [DETACHED_UNIT_ENV]: unit } });
-    if (result.code !== 0) return Promise.reject(new Error(`systemd-run --user no arrancó la unidad ${unit} (salió con ${result.code}: ${String(result.stderr || result.stdout).trim().slice(0, 300)})`));
+    if (result.code !== 0) return Promise.reject(new Error(t`systemd-run --user no arrancó la unidad ${unit} (salió con ${result.code}: ${String(result.stderr || result.stdout).trim().slice(0, 300)})`));
     return Promise.resolve({ unit });
   }
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["-e", DETACH, JSON.stringify([log, NILO_BIN, ...niloArgs])], { env: base, detached: true, windowsHide: true, stdio: "ignore" });
     child.on("error", reject);
-    child.on("exit", (code, signal) => (code === 0 ? resolve({ unit: null }) : reject(new Error(`el proceso que lo desacopla salió con ${code ?? signal}`))));
+    child.on("exit", (code, signal) => (code === 0 ? resolve({ unit: null }) : reject(new Error(t`el proceso que lo desacopla salió con ${code ?? signal}`))));
   });
 }
 
@@ -682,7 +683,7 @@ export function detachSupervisor(root, runId, env = process.env, options = {}) {
 export async function superviseExternalRun({ project = ".", runId, env = process.env } = {}) {
   const root = await resolveProject(project);
   const run = await readExternalRun(root, runId);
-  if (run.status !== "RUNNING" || run.runner) throw new Error(`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? `ya tiene supervisor (pid ${run.runner.pid})` : `terminó ${run.status}`}`);
+  if (run.status !== "RUNNING" || run.runner) throw new Error(t`EXTERNAL-RUN-SUPERVISED: el run ${runId} ${run.runner ? t`ya tiene supervisor (pid ${run.runner.pid})` : t`terminó ${run.status}`}`);
   // La cuenta se aplica aquí, al arrancar la CLI (MC2, 1.7.3), y el run queda con la que de verdad abrió.
   const own = await accountEnvironment(run.provider, run.account ?? undefined, env);
   const record = { ...run, account: own.account, runner: runnerOf(env), heartbeat_at: new Date().toISOString() };
@@ -698,16 +699,16 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const started = Date.now();
   const launch = (parameters, input) => runCli(command, parameters, { cwd: join(root, run.cwd), env: { ...own.env, [EXTERNAL_ENV]: runId, ...roleEnv }, input,
     timeoutMs: Math.max(1_000, run.timeout_minutes * 60_000 - (Date.now() - started)), onSpawn: (child) => supervisor.attach(child) });
-  const result = await launch(args, run.role_run ? run.task : externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) }));
+  const result = await launch(args, run.role_run ? run.task : toAgent(() => externalPrompt({ provider: run.provider, initiative: run.initiative_id, root, access: run.access, output, task: run.task, unconfined: Boolean(run.unconfined) })));
   // Por aquí no pasa el hook que para a un subagente: al rol que acaba sin entregar se le reanuda, una sola vez (FE2, 1.7.4).
   const reminder = await deliveryReminder(root, run, result);
   const last = reminder ? await launch(reminder.args, reminder.message) : result;
   await turn.release();
-  await checkProtection(root, { seen: `al terminar un run de ${run.provider}${run.role_run ? ` (${run.role_run.role}, ${run.role_run.agent_id})` : ""}`, env });
+  await checkProtection(root, { seen: t`al terminar un run de ${run.provider}${run.role_run ? ` (${run.role_run.role}, ${run.role_run.agent_id})` : ""}`, env });
   // Lo que el agente dejó de prueba se cierra con él (RC3, 1.8.0). Es una limpieza: si falla, queda en processes:list y el run termina como lo que es.
   await endOwner(runId, env);
   const { closeOrphanTests } = await import("#execution/leftovers");
-  await closeOrphanTests({ env, owner: runId }).catch((error) => console.error(`No se pudo cerrar lo que dejó el run: ${error.message}`));
+  await closeOrphanTests({ env, owner: runId }).catch((error) => console.error(t`No se pudo cerrar lo que dejó el run: ${error.message}`));
   return closeExternalRun(root, await supervisor.stop(), last, { env: own.env, ...(reminder ? { before: result } : {}) });
 }
 
@@ -741,7 +742,7 @@ const ROLE_RUN_MINUTES = 120;
  */
 export async function startRoleRun(root, delegation, { provider, roleProfile, env = process.env, supervise = detachSupervisor } = {}) {
   const agent = externalAgent(provider);
-  if (!agent.roleRuns?.verified) throw new Error(`ROLE-RUN-UNSUPPORTED: ${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? "su invocación de rol no está contrastada"}`);
+  if (!agent.roleRuns?.verified) throw new Error(t`ROLE-RUN-UNSUPPORTED: ${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? t("su invocación de rol no está contrastada")}`);
   // La cuenta que eligió el reparto (MC6, 1.7.3). La conversación cortada es de su cuenta: otra no la puede reanudar.
   const account = delegation.executor?.account ?? await providerAccount(root, provider, { env });
   const previous = (await listExternalRuns(root)).filter((run) => run.role_run?.delegation_id === delegation.delegation_id && run.provider === provider
@@ -759,7 +760,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   const { restricted, ...confinement } = await roleConfinement(root, agent.name);
   const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, walled: confinement.confinement === CHAT_WALL, role: delegation.to_role }), ...launch.args];
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
-  if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
+  if (unsafe !== undefined) throw new Error(t`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();
   const record = { schema_version: "1.0.0", run_id: runId, session_id: delegation.session_id, initiative_id: delegation.initiative_id ?? null,
     ...(delegation.work_item_id ? { work_item_id: delegation.work_item_id } : {}), provider, account,
@@ -774,8 +775,8 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   try {
     await supervise(root, runId, env);
   } catch (error) {
-    await writeExternalRun(root, { ...record, status: "FAILED", error: `no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString() });
-    throw new Error(`EXTERNAL-SUPERVISOR-FAILED: el run ${runId} del ${delegation.to_role} no arrancó su supervisor (${error.message})`);
+    await writeExternalRun(root, { ...record, status: "FAILED", error: t`no arrancó su supervisor: ${error.message}`, finished_at: new Date().toISOString() });
+    throw new Error(t`EXTERNAL-SUPERVISOR-FAILED: el run ${runId} del ${delegation.to_role} no arrancó su supervisor (${error.message})`);
   }
   return { run_id: runId, provider, ...confinement, ...(previous ? { resumed_from: previous.run_id } : {}), status_command: `nilo external:status --run ${runId} --wait` };
 }
@@ -813,7 +814,7 @@ export async function deliverExternalRun(root, run) {
 export async function externalRunStatus({ project = ".", run: runId, id, initiative, wait = false } = {}) {
   const root = await resolveProject(project);
   if ([runId, id, initiative].filter((value) => value !== undefined).length > 1) {
-    throw new Error("EXTERNAL-STATUS-FILTER: --run, --id o --initiative, sólo uno");
+    throw new Error(t("EXTERNAL-STATUS-FILTER: --run, --id o --initiative, sólo uno"));
   }
   const detectedBy = "external:status";
   if (runId !== undefined) {
@@ -822,7 +823,7 @@ export async function externalRunStatus({ project = ".", run: runId, id, initiat
     if (run.status !== "RUNNING") return deliverExternalRun(root, run);
     return { ...await externalRunSummary(root, run), heartbeat_at: run.heartbeat_at ?? null, runner: run.runner ?? null,
       status_command: `nilo external:status --run ${run.run_id} --wait`,
-      why: "sigue vivo: lo dice el latido de su supervisor en el registro. Espéralo con status_command; su informe llega al terminar." };
+      why: t("sigue vivo: lo dice el latido de su supervisor en el registro. Espéralo con status_command; su informe llega al terminar.") };
   }
   const filter = { ...(id !== undefined ? { unit: id } : {}), ...(initiative !== undefined ? { initiative } : {}) };
   for (;;) {
@@ -928,18 +929,18 @@ export async function externalRunReport(root, run) {
     run_id: run.run_id, status: run.status, provider: run.provider, initiative_id: run.initiative_id, ...(run.work_item_id ? { work_item_id: run.work_item_id } : {}),
     ...(run.resumed_from ? { resumed_from: run.resumed_from } : {}), ...externalRunAuthorization(run), access: run.access, confinement: run.confinement,
     exit_code: run.exit_code, ...(why ? { why, stderr_tail: tail(await read(relativeToRoot(root, join(runDirectory, "stderr.log"))), 15) } : {}),
-    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? `${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${run.last_message_file ?? stdoutLog}]` : lastMessage,
+    last_message: lastMessage.length > RETURNED_MESSAGE_CHARS ? t`${lastMessage.slice(0, RETURNED_MESSAGE_CHARS)}\n[… recortado: entero en ${run.last_message_file ?? stdoutLog}]` : lastMessage,
     produced: run.produced ?? [], ...(run.partial ? { partial: true } : {}), ...(run.provider_session ? { provider_session: run.provider_session } : {}),
     ...(run.resets_at ? { resets_at: run.resets_at } : {}), run: relativeToRoot(root, externalRunPath(root, run.run_id)),
     ...(paused ? { provider_paused: { ...paused, why: describePause(agent, paused) } } : {}),
     review: completed
-      ? `${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
-      : `El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,
+      ? t`${agent.name} terminó con código 0: eso dice que la CLI acabó, no que la tarea saliera. Lee last_message, que es su informe, antes de usar nada; si dice que no pudo, el run no sirve aunque esté COMPLETED.`
+      : t`El run no entregó. Lee why, stderr_tail y last_message, que suele decir qué se lo impidió, antes de volver a encargarlo.`,
     ...(completed ? { integrate: run.access === "write"
-      ? `Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
-      : "Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit." } : {}),
-    ...(run.contents_removed_at ? { contents_removed: `lo que produjo y sus salidas se borraron el ${run.contents_removed_at} por antiguas; queda este registro` } : {}),
-    ...(run.unconfined ? { note: `${agent.name} corrió sin aislamiento, con la autorización ${run.unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
-    ...(run.confinement === "instructed" ? { note: `${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
+      ? t`Lo que produjo está en ${out}. Revísalo; llevarlo al proyecto es trabajo de una unit (claim, reserva y auditoría), no lo copies desde la sesión.`
+      : t("Es una respuesta de lectura: úsala como insumo; lo que cambie el proyecto lo hace una unit.") } : {}),
+    ...(run.contents_removed_at ? { contents_removed: t`lo que produjo y sus salidas se borraron el ${run.contents_removed_at} por antiguas; queda este registro` } : {}),
+    ...(run.unconfined ? { note: t`${agent.name} corrió sin aislamiento, con la autorización ${run.unconfined.question_id}: revisa que no cambió nada fuera de lo pedido.` } : {}),
+    ...(run.confinement === "instructed" ? { note: t`${agent.name} no confina la escritura por sí mismo: se le instruyó; revisa que no cambió nada fuera de lo pedido.` } : {}),
   };
 }

@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { usageError } from "#core/error-class";
 import { createFileSafely, mergeGitignore } from "#core/files";
+import { t } from "#core/texts";
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
@@ -41,12 +42,12 @@ function repoPath(root, path) {
 
 function safeProjectPath(root, configuredPath, label) {
   if (typeof configuredPath !== "string" || !configuredPath.trim()) {
-    throw usageError(`${label} debe ser una ruta relativa no vacia`);
+    throw usageError(t`${label} debe ser una ruta relativa no vacia`);
   }
   const absolute = resolve(root, configuredPath);
   const child = relative(root, absolute);
   if (child.startsWith("..") || isAbsolute(child)) {
-    throw new Error(`${label} sale del proyecto: ${configuredPath}`);
+    throw new Error(t`${label} sale del proyecto: ${configuredPath}`);
   }
   return child.replaceAll("\\", "/");
 }
@@ -100,16 +101,16 @@ export async function instructionAdapters(context, root) {
     const entry = manifest?.managed?.find((item) => item.path === adapter.relativePath);
     if (starts || ends) {
       const range = instructionBlockRange(previous);
-      if (!range) throw new Error(`Marcadores Nilo ambiguos en ${adapter.relativePath}`);
+      if (!range) throw new Error(t`Marcadores Nilo ambiguos en ${adapter.relativePath}`);
       if (!managedContentMatches(entry, previous)) {
-        throw new Error(`El bloque de ${adapter.relativePath} no verificable con el manifiesto; conserva y revisa sus instrucciones`);
+        throw new Error(t`El bloque de ${adapter.relativePath} no verificable con el manifiesto; conserva y revisa sus instrucciones`);
       }
       adapter.content = previous.slice(0, range.start) + block + previous.slice(range.end);
       continue;
     }
     if (previous === adapter.content) { if (!entry) adapter.unmanaged = true; continue; }
     if (entry && sha256(previous) === entry.sha256) continue;
-    if (entry) throw new Error(`${adapter.relativePath} gestionado fue modificado; conserva y revisa sus instrucciones antes de actualizar`);
+    if (entry) throw new Error(t`${adapter.relativePath} gestionado fue modificado; conserva y revisa sus instrucciones antes de actualizar`);
     adapter.content = `${previous}${previous.endsWith("\n") || !previous ? "" : "\n"}\n${block}\n`;
   }
   return desired;
@@ -221,7 +222,7 @@ function initialCurrent(projectName, date) {
     project: { name: projectName },
     adoption_mode: "observe",
     status: "READY-FOR-INVENTORY",
-    goal: "Inventariar el proyecto y acordar el primer work-item sin cambiar comportamiento existente.",
+    goal: t("Inventariar el proyecto y acordar el primer work-item sin cambiar comportamiento existente."),
     human_gate: null,
     work_item_id: null,
   };
@@ -242,18 +243,18 @@ export async function buildInstallPlan({
   scm = "git",
 } = {}) {
   const root = resolve(project);
-  if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+  if (!(await exists(root))) throw new Error(t`El proyecto no existe: ${root}`);
   const configPath = join(root, ".Nilo", "config.json");
   let existingConfig = null;
   if (await exists(configPath)) {
     try {
       existingConfig = JSON.parse(await readFile(configPath, "utf8"));
     } catch {
-      throw new Error(`La configuracion existente no contiene JSON valido: ${configPath}`);
+      throw new Error(t`La configuracion existente no contiene JSON valido: ${configPath}`);
     }
   }
   const projectName = name?.trim() || existingConfig?.project?.name || basename(root);
-  if (!projectName) throw new Error("El nombre del proyecto no puede estar vacio");
+  if (!projectName) throw new Error(t("El nombre del proyecto no puede estar vacio"));
   // `.Nilo/docs` es donde viven los documentos del proyecto que no son código. Desde
   // 18.0.0 la instalación no los siembra: lo que hay se prueba explorando (EXPLORACION.md).
   const selectedDocsRoot = existingConfig?.paths?.docs ?? ".Nilo/docs";
@@ -373,7 +374,7 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   const assertUnchanged = async (action) => {
     let current = null;
     try { current = sha256(await readFile(action.path)); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (current !== action.expected_sha256) throw new Error(`${action.relativePath} cambió después del plan; vuelve a planificar`);
+    if (current !== action.expected_sha256) throw new Error(t`${action.relativePath} cambió después del plan; vuelve a planificar`);
   };
   if (!dryRun) for (const action of plan.actions.filter((entry) => entry.action === "replace")) await assertUnchanged(action);
   for (const action of plan.actions) {

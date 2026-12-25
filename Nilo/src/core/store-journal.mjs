@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths } from "#core/paths";
+import { either, p, t } from "#core/texts";
 
 /**
  * El diario de un almacén que sólo cambia por sus comandos (I1 y R2 de 10.0.0–10.1.0;
@@ -187,19 +188,19 @@ function restorable(root, store, drift) {
 /** El remedio de una diferencia: restaurar lo que escribió un comando, o quitar lo que no escribió ninguno. */
 export function driftRemedy(entry, { store } = {}) {
   const path = shown(store, entry.path);
-  if (entry.problem === "unreadable") return `${path} tiene la línea ${entry.line} ilegible; restáuralo (${entry.restore})`;
-  if (entry.problem === "unverified") return `${path} no se pudo comprobar: otro comando de Nilo está escribiendo; repite la orden`;
+  if (entry.problem === "unreadable") return t`${path} tiene la línea ${entry.line} ilegible; restáuralo (${entry.restore})`;
+  if (entry.problem === "unverified") return t`${path} no se pudo comprobar: otro comando de Nilo está escribiendo; repite la orden`;
   if (entry.problem === "unjournaled") {
-    return `${path} no tiene diario (el almacén es de antes de él, o el diario se borró): nilo upgrade --apply adopta ${store.label} `
-      + "tal como está; si no reconoces lo que hay, restáuralo antes";
+    return t(p`${path} no tiene diario (el almacén es de antes de él, o el diario se borró): nilo upgrade --apply adopta ${store.label} `,
+      "tal como está; si no reconoces lo que hay, restáuralo antes");
   }
-  if (entry.problem === "missing") return `${path} falta y su última escritura fue ${entry.event}; restáuralo (${entry.restore})`;
+  if (entry.problem === "missing") return t`${path} falta y su última escritura fue ${entry.event}; restáuralo (${entry.restore})`;
   if (entry.problem === "changed") {
-    return `${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}): lo cambió algo que no es Nilo, o un comando suyo se cortó a medias; `
-      + `mira la diferencia, restáuralo (${entry.restore}) y repite el cambio con el comando que lo hace (${store.commands})`;
+    return t(p`${path} no es lo que escribió ${entry.event} (diario ${short(entry.recorded)}, en disco ${short(entry.actual)}): lo cambió algo que no es Nilo, o un comando suyo se cortó a medias; `,
+      p`mira la diferencia, restáuralo (${entry.restore}) y repite el cambio con el comando que lo hace (${store.commands})`);
   }
-  return `${path} no lo escribió ningún comando de Nilo (${entry.problem === "removed" ? "el diario lo da por quitado" : "sin entrada en el diario"}); `
-    + `quítalo o restáuralo (${entry.restore}), y ${store.create}`;
+  return t(p`${path} no lo escribió ningún comando de Nilo (${either(entry.problem === "removed", "el diario lo da por quitado", "sin entrada en el diario")}); `,
+    p`quítalo o restáuralo (${entry.restore}), y ${store.create}`);
 }
 
 /** El error de un almacén cambiado por fuera, con cada fichero y su remedio. */
@@ -207,7 +208,7 @@ export function outOfBandError(drift, { store } = {}) {
   if (drift.every((entry) => entry.problem === "unverified")) {
     return Object.assign(new Error(drift.map((entry) => driftRemedy(entry, { store })).join("; ")), { code: "LOCK-BUSY" });
   }
-  const error = new Error(`${store.errorCode}: ${store.label} cambió fuera de sus comandos: ${drift.map((entry) => driftRemedy(entry, { store })).join("; ")}`);
+  const error = new Error(t`${store.errorCode}: ${store.label} cambió fuera de sus comandos: ${drift.map((entry) => driftRemedy(entry, { store })).join("; ")}`);
   error.out_of_band = drift;
   return error;
 }
@@ -235,8 +236,8 @@ async function assertUnchanged(root, relativePath, store) {
 
 /** La constancia de una escritura: qué comando la hace y por qué agente. Se comprueba antes de escribir nada. */
 export function journalRecord(relativePath, { event, actor = null } = {}, store) {
-  if (typeof event !== "string" || !event) throw new Error(`${store.eventCode}: la escritura de ${relativePath} no dice qué comando la hace`);
-  if (actor !== null && typeof actor !== "string") throw new Error(`${store.eventCode}: el actor de la escritura de ${relativePath} es un agent_id o null`);
+  if (typeof event !== "string" || !event) throw new Error(t`${store.eventCode}: la escritura de ${relativePath} no dice qué comando la hace`);
+  if (actor !== null && typeof actor !== "string") throw new Error(t`${store.eventCode}: el actor de la escritura de ${relativePath} es un agent_id o null`);
   return { event, actor };
 }
 

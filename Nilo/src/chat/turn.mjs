@@ -23,6 +23,7 @@ import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
 import { heldInTerminal, matchCodexSession } from "#chat/terminal";
 import { openWall, wallEnvironment } from "#chat/wall";
+import { either, locale, t, toAgent } from "#core/texts";
 import { PROJECT_DOCKER_NOTE } from "#execution/docker-access";
 import { useProjectDocker } from "#execution/project-docker";
 import { workInWsl } from "#chat/wsl";
@@ -90,7 +91,7 @@ export async function turnAlive(conversation, { env = process.env, now = Date.no
 /** La cuenta escrita como la dice el propietario: `omar`, o `Claude` si es la de la CLI. */
 export function accountLabel(account) {
   const { provider, name } = parseAccount(account);
-  return name === "default" ? `${EXTERNAL_AGENTS[provider].name} (la de la CLI)` : name;
+  return name === "default" ? t`${EXTERNAL_AGENTS[provider].name} (la de la CLI)` : name;
 }
 
 /** La carpeta donde una cuenta guarda sus conversaciones: dos que comparten la suya pueden seguir la misma. */
@@ -102,10 +103,10 @@ async function sessionsFolder(account, env) {
 /** Abre una conversación en un proyecto: con la cuenta dada, o la que ese proyecto usa de `provider`. `session` sigue una que ya existe: `{ id, copy }`. */
 export async function openConversation({ project, provider = "claude", account = null, channel = null, session = null, env = process.env, now = new Date() }) {
   const root = await resolveProject(project);
-  if (account === null && !CHAT_PROVIDERS.includes(provider)) throw new Error(`CHAT-PROVIDER: el chat habla con ${CHAT_PROVIDERS.join(" o ")}, no con ${provider}`);
+  if (account === null && !CHAT_PROVIDERS.includes(provider)) throw new Error(t`CHAT-PROVIDER: el chat habla con ${CHAT_PROVIDERS.join(t(" o "))}, no con ${provider}`);
   const chosen = account === null ? `${provider}:${await providerAccount(root, provider, { env })}` : (await findAccount(account, { env })).key;
   const own = parseAccount(chosen).provider;
-  if (session && !await matchCodexSession({ project: root, provider: own, account: chosen, session: session.id }, env)) throw new Error("CHAT-SESSION-GONE: Codex ya no guarda esa sesión en este equipo");
+  if (session && !await matchCodexSession({ project: root, provider: own, account: chosen, session: session.id }, env)) throw new Error(t("CHAT-SESSION-GONE: Codex ya no guarda esa sesión en este equipo"));
   return createConversation({ project: root, provider: own, account: chosen, channel, session, env, now });
 }
 
@@ -116,21 +117,21 @@ export async function changeAccount(id, name, { env = process.env } = {}) {
     // Existe, pero es del otro proveedor: decir que no hay ninguna sería falso.
     const other = await findAccount(name, { env }).catch(() => null);
     if (!other) throw error;
-    throw new Error(`CHAT-ACCOUNT-PROVIDER: una conversación no pasa de ${EXTERNAL_AGENTS[conversation.provider].name} a ${EXTERNAL_AGENTS[other.provider].name}: abre otra`);
+    throw new Error(t`CHAT-ACCOUNT-PROVIDER: una conversación no pasa de ${EXTERNAL_AGENTS[conversation.provider].name} a ${EXTERNAL_AGENTS[other.provider].name}: abre otra`);
   });
   if (conversation.session_started && await sessionsFolder(conversation.account, env) !== await sessionsFolder(key, env)) {
-    throw new Error(`CHAT-ACCOUNT-FOLDER: ${accountLabel(key)} guarda sus conversaciones aparte y no puede seguir ésta: abre otra con ella`);
+    throw new Error(t`CHAT-ACCOUNT-FOLDER: ${accountLabel(key)} guarda sus conversaciones aparte y no puede seguir ésta: abre otra con ella`);
   }
   return updateConversation(id, async (current) => {
-    if (await turnAlive(current, { env })) throw new Error("CHAT-TURN-RUNNING: está trabajando; espera a que termine o páralo antes de cambiar de cuenta");
+    if (await turnAlive(current, { env })) throw new Error(t("CHAT-TURN-RUNNING: está trabajando; espera a que termine o páralo antes de cambiar de cuenta"));
     current.account = key;
-    appendMessage(current, { role: "notice", kind: "account", text: `Ahora con la cuenta ${accountLabel(key)} de ${EXTERNAL_AGENTS[provider].name}.` });
+    appendMessage(current, { role: "notice", kind: "account", text: t`Ahora con la cuenta ${accountLabel(key)} de ${EXTERNAL_AGENTS[provider].name}.` });
   }, env);
 }
 
 /** Lo que se dice de un turno cuyo proceso murió sin poder contarlo: nada sigue solo, y lo hablado no se pierde. */
 function closeLostTurn(conversation) {
-  appendMessage(conversation, { role: "notice", kind: "interrupted", text: "El trabajo se cortó: el equipo se apagó o se cerró su proceso. Escribe para continuar donde quedó." });
+  appendMessage(conversation, { role: "notice", kind: "interrupted", text: t("El trabajo se cortó: el equipo se apagó o se cerró su proceso. Escribe para continuar donde quedó.") });
   conversation.last_turn = { id: conversation.turn.id, status: "INTERRUPTED", finished_at: new Date().toISOString() };
   conversation.turn = null;
 }
@@ -160,8 +161,8 @@ export async function recoverTurns(env = process.env, { graceMs = PERSIST_MS * 1
  * Escribir otra cosa en vez de contestar un permiso lo retira.
  */
 export async function sendMessage(id, { text, key = null, images = [], ...extra }, options = {}) {
-  const prompt = String(text ?? "").trim() || (images.length ? "Mira la imagen." : "");
-  if (!prompt) throw new Error("CHAT-MESSAGE-EMPTY: el mensaje está vacío");
+  const prompt = String(text ?? "").trim() || (images.length ? t("Mira la imagen.") : "");
+  if (!prompt) throw new Error(t("CHAT-MESSAGE-EMPTY: el mensaje está vacío"));
   return deliver(id, (conversation, now) => {
     const received = receiveMessage(conversation, { text: prompt, key, ...(images.length ? { images } : {}), ...extra }, now);
     if (!received) return { status: "duplicate" };
@@ -183,9 +184,9 @@ export function answerApproval(id, approvalId, allow, options = {}) {
     const waiting = approval.waiting && approval.waiting === conversation.turn?.id && await turnAlive(conversation, { env });
     approval.status = allow ? "allowed" : "denied";
     approval.answered_at = now.toISOString();
-    appendMessage(conversation, { role: "notice", kind: "approval", approval: approval.id, text: `${allow ? "Permitiste" : "No permitiste"}: ${approval.command}` });
+    appendMessage(conversation, { role: "notice", kind: "approval", approval: approval.id, text: `${allow ? t("Permitiste") : t("No permitiste")}: ${approval.command}` });
     if (waiting || !allow) return { status: "answered" };
-    return { received: receiveMessage(conversation, { text: `Permitido: ${approval.command}`, granted: approval.id }, now) };
+    return { received: receiveMessage(conversation, { text: t`Permitido: ${approval.command}`, granted: approval.id }, now) };
   }, options);
 }
 
@@ -206,9 +207,9 @@ async function deliver(id, accept, { env = process.env, detach = detachNilo, now
   try {
     await detach(["chat:turn", "--conversation", id], join(conversationDirectory(id, env), "turn.log"), env, { unit: `nilo-${turnId}` });
   } catch (error) {
-    await updateConversation(id, (conversation) => { finish(conversation, turnId, "FAILED", `No pude empezar a trabajar: ${error.message}`); }, env);
+    await updateConversation(id, (conversation) => { finish(conversation, turnId, "FAILED", t`No pude empezar a trabajar: ${error.message}`); }, env);
     await rm(turnPath(id, turnId, env), { force: true });
-    throw new Error(`CHAT-TURN-FAILED: el turno de ${id} no arrancó (${error.message})`);
+    throw new Error(t`CHAT-TURN-FAILED: el turno de ${id} no arrancó (${error.message})`);
   }
   return outcome;
 }
@@ -235,7 +236,7 @@ const projectLock = (root) => `project-${sha256(process.platform === "win32" ? r
 /** Qué ocupa el proyecto, dicho para el propietario. */
 async function occupant(root, id, env) {
   const other = (await listConversations(env)).find((entry) => entry.id !== id && entry.project === root && entry.turn?.status === "RUNNING");
-  return { key: other?.id ?? "chat", text: other?.title ? `Espero a que termine otra conversación de este proyecto: «${other.title}».` : "Espero a que termine otro trabajo de este proyecto." };
+  return { key: other?.id ?? "chat", text: other?.title ? t`Espero a que termine otra conversación de este proyecto: «${other.title}».` : t("Espero a que termine otro trabajo de este proyecto.") };
 }
 
 /**
@@ -247,9 +248,9 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
     if (await stopped()) return false;
     const unattended = await liveUnattended(root);
     if (await heldInTerminal(await readConversation(id, env), env)) {
-      await onWait({ key: "terminal", text: "Tienes esta conversación abierta en la terminal. Sigo desde aquí en cuanto la cierres." });
+      await onWait({ key: "terminal", text: t("Tienes esta conversación abierta en la terminal. Sigo desde aquí en cuanto la cierres.") });
     } else if (unattended) {
-      await onWait({ key: unattended.session_id, text: "Nilo está trabajando solo en este proyecto. Empiezo en cuanto termine; no abrirá otra sesión mientras tanto." });
+      await onWait({ key: unattended.session_id, text: t("Nilo está trabajando solo en este proyecto. Empiezo en cuanto termine; no abrirá otra sesión mientras tanto.") });
     } else {
       let entered = false;
       try {
@@ -266,22 +267,22 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
 }
 
 /** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat, y hasta dónde llega. */
-const chatGuide = ({ available: walled, covered = [], exposed = [], docker = null }, env) => [
-  "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
-  "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
-  "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
+const chatGuide = ({ available: walled, covered = [], exposed = [], docker = null }, env) => toAgent(() => [
+  t("[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú."),
+  t("Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela."),
+  t("Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú."),
   ...(walled ? [
-    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, su Docker y otros proyectos no se alcanzan.",
-    ...(docker ? [docker.problem ? `Este proyecto tiene su propio Docker, pero no arranca: ${docker.problem.split("\n")[0]}. Díselo.` : PROJECT_DOCKER_NOTE] : []),
-    "Si algo necesita salir de ahí (reiniciar un servicio, el Docker del equipo), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
-    "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
-    "Publicar el proyecto se pide igual, con `nilo deploy`: él ve qué versión sale y qué cambió, y lo que no esté guardado en git no sale.",
-    "Si el proyecto no está en GitHub y quiere subirlo, propónselo con `gh repo create NOMBRE --private` (o --public si lo pide él, y --description): ve la cuenta y el nombre antes de permitirlo. Después añade el remoto y sube.",
-    ...(insideHost(env) ? ["Estás en Linux sobre una carpeta de Windows. Lo que ya está instalado en el proyecto (`node_modules` y parecidos) puede ser de Windows: no lo reinstales ni lo borres, porque rompería el suyo. Si unas pruebas no corren por eso, dilo."] : []),
-    ...(covered.length ? [`Los ficheros con claves están tapados y no se pueden leer: ${covered.slice(0, 20).join(", ")}. Si unas pruebas fallan por eso, no lo rodees: dile que puede permitirlo en ese equipo, en la carpeta del proyecto, con \`nilo chat:project --secrets\`.`] : []),
-    `No leas ni enseñes ${exposed.length ? exposed.slice(0, 20).join(", ") : "los ficheros .env"}${covered.length && !exposed.length ? "" : ": los programas del proyecto sí los usan"}.]`,
-  ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
-].join("\n");
+    t("Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, su Docker y otros proyectos no se alcanzan."),
+    ...(docker ? [docker.problem ? t`Este proyecto tiene su propio Docker, pero no arranca: ${docker.problem.split("\n")[0]}. Díselo.` : PROJECT_DOCKER_NOTE] : []),
+    t("Si algo necesita salir de ahí (reiniciar un servicio, el Docker del equipo), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía."),
+    t("`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano."),
+    t("Publicar el proyecto se pide igual, con `nilo deploy`: él ve qué versión sale y qué cambió, y lo que no esté guardado en git no sale."),
+    t("Si el proyecto no está en GitHub y quiere subirlo, propónselo con `gh repo create NOMBRE --private` (o --public si lo pide él, y --description): ve la cuenta y el nombre antes de permitirlo. Después añade el remoto y sube."),
+    ...(insideHost(env) ? [t("Estás en Linux sobre una carpeta de Windows. Lo que ya está instalado en el proyecto (`node_modules` y parecidos) puede ser de Windows: no lo reinstales ni lo borres, porque rompería el suyo. Si unas pruebas no corren por eso, dilo.")] : []),
+    ...(covered.length ? [t`Los ficheros con claves están tapados y no se pueden leer: ${covered.slice(0, 20).join(", ")}. Si unas pruebas fallan por eso, no lo rodees: dile que puede permitirlo en ese equipo, en la carpeta del proyecto, con \`nilo chat:project --secrets\`.`] : []),
+    t`No leas ni enseñes ${exposed.length ? exposed.slice(0, 20).join(", ") : t("los ficheros .env")}${either(covered.length && !exposed.length, "", ": los programas del proyecto sí los usan")}.]`,
+  ] : [t("En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]")]),
+].join("\n"));
 
 const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
 
@@ -293,7 +294,7 @@ const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
 export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, unreadMs = UNREAD_MS, enclose = openWall, beyond = process.platform === "win32" ? workInWsl : null } = {}) {
   const opened = await readConversation(id, env);
   const queued = opened.turn ? await readTurn(id, opened.turn.id, env) : null;
-  if (!queued || queued.runner) throw new Error(`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
+  if (!queued || queued.runner) throw new Error(t`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
   const root = opened.project;
   const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, unreadMs, enclose, beyond };
   await persistTurn(turn, turn.record, { force: true });
@@ -310,7 +311,7 @@ export async function runTurn({ conversationId: id, env = process.env, beatMs = 
     } }, () => enclosed(turn));
     if (!ran) await updateConversation(id, (conversation) => stopConversation(conversation, turn.turnId), env);
   } catch (error) {
-    await updateConversation(id, (conversation) => { finish(conversation, turn.turnId, "FAILED", `No pude terminar este turno: ${error.message.slice(0, ERROR_CHARS)}`); }, env);
+    await updateConversation(id, (conversation) => { finish(conversation, turn.turnId, "FAILED", t`No pude terminar este turno: ${error.message.slice(0, ERROR_CHARS)}`); }, env);
     throw error;
   } finally {
     clearInterval(beating);
@@ -338,10 +339,10 @@ async function enclosed(turn) {
   try {
     const { provider, session_started: started, place = null, consults = null } = await readConversation(id, env);
     // La sesión de la CLI vive donde empezó: una que empezó fuera no se puede seguir dentro.
-    const outside = started && !place && turn.beyond ? { available: false, cause: consults ?? "started-outside", why: "esta conversación ya empezó en Windows, donde sólo puedo consultar. Abre otra con /nueva", steps: [] } : null;
+    const outside = started && !place && turn.beyond ? { available: false, cause: consults ?? "started-outside", why: t("esta conversación ya empezó en Windows, donde sólo puedo consultar. Abre otra con /nueva"), steps: [] } : null;
     const wall = outside ?? await turn.beyond?.({ id, turnId, root, env, show, secrets, provider, limitMs });
     if (wall !== null) await work(turn, { show, secrets, wall });
-  } finally { await checkProtection(root, { seen: "al terminar un turno del chat", env }); }
+  } finally { await checkProtection(root, { seen: t("al terminar un turno del chat"), env }); }
 }
 
 /** El trabajo de un turno al otro lado de `#chat/wsl`. `ready(encierro)` dice si se pudo poner; si no, aquí no se hace nada. */
@@ -367,7 +368,7 @@ async function work(turn, { show, secrets, homes, git, wall = null, ready = null
         delete conversation.place;
         if (conversation.consults === turn.wall.cause) return;
         conversation.consults = turn.wall.cause;
-        appendMessage(conversation, { role: "notice", kind: "consult", text: [`Aquí puedo mirar y contestarte, pero no cambiar código: ${turn.wall.why}.`, ...(turn.wall.steps.length ? ["Para que pueda, en ese equipo:", ...turn.wall.steps] : [])].join("\n") });
+        appendMessage(conversation, { role: "notice", kind: "consult", text: [t`Aquí puedo mirar y contestarte, pero no cambiar código: ${turn.wall.why}.`, ...(turn.wall.steps.length ? [t("Para que pueda, en ese equipo:"), ...turn.wall.steps] : [])].join("\n") });
       }, env);
     }
     while (await converse(turn)) { /* queda algo que escribió mientras trabajaba */ }
@@ -383,7 +384,7 @@ async function tellExposed({ id, env, wall: { exposed = [] } }) {
   await updateConversation(id, (conversation) => {
     if (conversation.exposed === exposed.join()) return;
     conversation.exposed = exposed.join();
-    appendMessage(conversation, { role: "notice", kind: "exposed", text: `${exposed.join(", ")} ${exposed.length === 1 ? "parece guardar claves y está" : "parecen guardar claves y están"} en git, así que aquí no ${exposed.length === 1 ? "lo puedo" : "los puedo"} tapar: el agente podría leer${exposed.length === 1 ? "lo" : "los"}.` });
+    appendMessage(conversation, { role: "notice", kind: "exposed", text: t`${exposed.join(", ")} ${either(exposed.length === 1, "parece guardar claves y está", "parecen guardar claves y están")} en git, así que aquí no ${either(exposed.length === 1, "lo puedo", "los puedo")} tapar: el agente podría leer${either(exposed.length === 1, "lo", "los")}.` });
   }, env);
 }
 
@@ -407,8 +408,8 @@ export function stopConversation(conversation, turnId) {
   const kept = waiting.filter((message) => running && !message.granted);
   const dropped = waiting.filter((message) => !kept.includes(message));
   for (const message of dropped) message.withdrawn = true;
-  finish(conversation, turnId, "STOPPED", ["Lo paraste.", ...(dropped.length ? [running ? "Lo que habías permitido y no llegó a ejecutarse ya no se ejecuta." : "Lo que habías escrito y aún esperaba no se ha enviado."] : []),
-    ...(kept.length ? [`Lo leerá con tu próximo mensaje: ${kept.map((message) => `«${message.text.length > KEPT_CHARS ? `${message.text.slice(0, KEPT_CHARS)}…` : message.text}»`).join(" ")}`] : [])].join(" "));
+  finish(conversation, turnId, "STOPPED", [t("Lo paraste."), ...(dropped.length ? [running ? t("Lo que habías permitido y no llegó a ejecutarse ya no se ejecuta.") : t("Lo que habías escrito y aún esperaba no se ha enviado.")] : []),
+    ...(kept.length ? [t`Lo leerá con tu próximo mensaje: ${kept.map((message) => t`«${message.text.length > KEPT_CHARS ? `${message.text.slice(0, KEPT_CHARS)}…` : message.text}»`).join(" ")}`] : [])].join(" "));
 }
 
 /**
@@ -435,7 +436,7 @@ async function converse(turn) {
     for (const { text, granted } of batch.parts) {
       if (stopping.signal.aborted) break;
       texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder(granted.order, { id, root: turn.root, env, wall: turn.wall, signal: stopping.signal })
-        : { code: 1, stdout: "", stderr: "Nilo no pudo ejecutarla: el encierro no arranca en este equipo." }));
+        : { code: 1, stdout: "", stderr: toAgent(() => t("Nilo no pudo ejecutarla: el encierro no arranca en este equipo.")) }));
     }
   } finally { stopping.end(); }
   if (stopping.signal.aborted) {
@@ -453,7 +454,7 @@ async function converse(turn) {
   if (run.record.status !== "INTERRUPTED" && run.result.code !== 0) {
     // La CLI dice si la sesión existe: una que no guardó se abre de nuevo y una que quedó creada se retoma.
     if (batch.started && lines.missing?.test(said)) {
-      if (batch.spoken) await updateConversation(id, (conversation) => { appendMessage(conversation, { role: "notice", kind: "session", text: "La CLI ya no guarda esta conversación: sigo en una nueva, sin lo que hablamos antes." }); }, env);
+      if (batch.spoken) await updateConversation(id, (conversation) => { appendMessage(conversation, { role: "notice", kind: "session", text: t("La CLI ya no guarda esta conversación: sigo en una nueva, sin lo que hablamos antes.") }); }, env);
       run = await launch(turn, { ...batch, session: null, started: false });
     } else if (!batch.started && lines.taken?.test(said)) run = await launch(turn, { ...batch, session: run.session, started: true });
   }
@@ -572,7 +573,7 @@ async function launch(turn, batch) {
   return { session, own, record, result: { ...result, stdout }, stdout, structured: parseStructured(agent.output.format, stdout) };
 }
 
-const clock = (iso) => new Date(iso).toLocaleString("es", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const clock = (iso) => new Date(iso).toLocaleString(locale(), { weekday: "long", hour: "2-digit", minute: "2-digit" });
 
 /** Por qué no terminó, en palabras del propietario, y qué puede hacer desde el chat. */
 async function endingNotice(turn, batch, ending, run) {
@@ -580,16 +581,16 @@ async function endingNotice(turn, batch, ending, run) {
   const account = accountLabel(batch.account);
   const free = (await freeAccounts(turn.root, { env: turn.env })).filter((key) => key !== batch.account && parseAccount(key).provider === batch.provider).map(accountLabel).join(", ");
   if (ending.status === "EXHAUSTED") {
-    return `La cuenta ${account} se quedó sin cupo${ending.resets_at ? `; vuelve el ${clock(ending.resets_at)}` : ""}. ${free ? `Con cupo: ${free}. Se cambia con /cuenta.` : "No hay otra cuenta tuya con cupo para esta conversación."}`;
+    return t`La cuenta ${account} se quedó sin cupo${ending.resets_at ? t`; vuelve el ${clock(ending.resets_at)}` : ""}. ${free ? t`Con cupo: ${free}. Se cambia con /cuenta.` : t("No hay otra cuenta tuya con cupo para esta conversación.")}`;
   }
   if (ending.status === "AUTH") {
     const { name } = parseAccount(batch.account);
-    return `La cuenta ${account}${name === "default" ? "" : ` de ${agent.name}`} no tiene la sesión iniciada. En ese equipo${name === "default" ? placeOf(turn.env) : ""}: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}${free ? `\nO sigue con otra: ${free}. Se cambia con /cuenta.` : ""}`;
+    return t`La cuenta ${account}${name === "default" ? "" : t` de ${agent.name}`} no tiene la sesión iniciada. En ese equipo${name === "default" ? placeOf(turn.env) : ""}: ${name === "default" ? agent.auth.login : `nilo account:connect ${name}${batch.provider === "claude" ? "" : ` --provider ${batch.provider}`}`}${free ? t`\nO sigue con otra: ${free}. Se cambia con /cuenta.` : ""}`;
   }
-  if (ending.status === "TIMED_OUT") return `Llevaba ${Math.round(turn.limitMs / 60_000)} minutos y lo paré. Escribe para continuar.`;
+  if (ending.status === "TIMED_OUT") return t`Llevaba ${Math.round(turn.limitMs / 60_000)} minutos y lo paré. Escribe para continuar.`;
   const detail = String(ending.message ?? run.result.stderr ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-3).join("\n").slice(-ERROR_CHARS);
-  if (ending.status === "UNAVAILABLE") return `${agent.name} no respondió. Vuelve a escribir dentro de un rato.${detail ? `\n${detail}` : ""}`;
-  return `${agent.name} falló${detail ? `: ${detail}` : ` (salió con ${run.result.code})`}`;
+  if (ending.status === "UNAVAILABLE") return t`${agent.name} no respondió. Vuelve a escribir dentro de un rato.${detail ? `\n${detail}` : ""}`;
+  return t`${agent.name} falló${detail ? `: ${detail}` : t` (salió con ${run.result.code})`}`;
 }
 
 /** Cómo terminó: lo que le toca a la cuenta, lo que gastó y lo que lee el propietario. Devuelve si el turno puede seguir. */

@@ -3,6 +3,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { t } from "#core/texts";
 import { readProjectDocker } from "#execution/docker-access";
 import { ALREADY, AS_TODAY, SUGGESTIONS, YES, readSignals, suggestedBy, suggestionById, suggestionKey, suggestionQuestion } from "#quality/suggestion-catalog";
 import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
@@ -78,11 +79,11 @@ export async function suggestionDue(root, { quiet = true, tree } = {}) {
 
 const known = (id) => {
   const entry = suggestionById(id);
-  if (!entry) throw new Error(`SUGGESTION-UNKNOWN: ${id} no está en el catálogo (${SUGGESTIONS.map((candidate) => candidate.id).join(", ")})`);
+  if (!entry) throw new Error(t`SUGGESTION-UNKNOWN: ${id} no está en el catálogo (${SUGGESTIONS.map((candidate) => candidate.id).join(", ")})`);
   return entry;
 };
 const attended = (env) => {
-  if (env?.[UNATTENDED_ENV]) throw new Error("SUGGESTION-OWNER-REQUIRED: una sesión desatendida no pregunta ni contesta sugerencias: el propietario no está");
+  if (env?.[UNATTENDED_ENV]) throw new Error(t("SUGGESTION-OWNER-REQUIRED: una sesión desatendida no pregunta ni contesta sugerencias: el propietario no está"));
 };
 
 /** `nilo suggest:list`: cada pieza del catálogo, si conviene en este proyecto, por qué y qué dijo el propietario. */
@@ -106,8 +107,8 @@ export async function proposeSuggestion({ project = ".", sessionId, id, env = pr
     : states.some(({ state }) => state.status === "asked") ? null : states.find(({ state }) => state.status === "due");
   const asked = chosen ? await askProjectOwner(root, [suggestionQuestion(chosen.entry, chosen.because)], { sessionId: session.session_id }) : [];
   return { asked, ...(chosen ? { suggestion: chosen.entry.id, because: chosen.because?.signals ?? [] } : {}),
-    then: asked.length ? "pregúntaselo al propietario en el lote del Human-Gate (nilo human-gate:list); lo que siga lo dice next"
-      : "no hay nada nuevo que preguntar" };
+    then: asked.length ? t("pregúntaselo al propietario en el lote del Human-Gate (nilo human-gate:list); lo que siga lo dice next")
+      : t("no hay nada nuevo que preguntar") };
 }
 
 /**
@@ -121,20 +122,20 @@ export async function applySuggestion({ project = ".", sessionId, id, initiative
   const root = await resolveProject(project);
   attended(env);
   await requirePlanningAuthority(root, { sessionId });
-  if (id === undefined) throw new Error("SUGGESTION-INVALID: suggest:apply dice de qué pieza habla con --id (nilo suggest:list)");
+  if (id === undefined) throw new Error(t("SUGGESTION-INVALID: suggest:apply dice de qué pieza habla con --id (nilo suggest:list)"));
   const entry = known(id);
   if ([initiative !== undefined, already, decline].filter(Boolean).length !== 1) {
-    throw new Error("SUGGESTION-INVALID: suggest:apply lleva una de --initiative ID (la que la construye), --already (ya la tiene) o --decline (él dijo que no con sus palabras)");
+    throw new Error(t("SUGGESTION-INVALID: suggest:apply lleva una de --initiative ID (la que la construye), --already (ya la tiene) o --decline (él dijo que no con sus palabras)"));
   }
   if (initiative !== undefined && !(await readInitiativeTree(root, initiative))?.tree && !(await readArchivedTree(root, initiative))) {
-    throw new Error(`SUGGESTION-INVALID: la initiative ${initiative} no existe: planifícala primero (nilo guide suggestions)`);
+    throw new Error(t`SUGGESTION-INVALID: la initiative ${initiative} no existe: planifícala primero (nilo guide suggestions)`);
   }
   return withLock(harnessPaths(root).locks, "suggestions", async () => {
     const records = await readRecords(root);
     const state = answered(entry, await readHumanGate(root, PROJECT_GATE), records[entry.id]);
-    if (state?.status === "asked") throw new Error(`SUGGESTION-OWNER-REQUIRED: ${entry.id} espera la respuesta del propietario (${state.question})`);
+    if (state?.status === "asked") throw new Error(t`SUGGESTION-OWNER-REQUIRED: ${entry.id} espera la respuesta del propietario (${state.question})`);
     if (decline && state?.status !== "said") {
-      throw new Error(`SUGGESTION-OWNER-REQUIRED: el propietario no ha contestado con sus palabras a ${entry.id}; pregúntaselo con nilo suggest:propose --id ${entry.id}`);
+      throw new Error(t`SUGGESTION-OWNER-REQUIRED: el propietario no ha contestado con sus palabras a ${entry.id}; pregúntaselo con nilo suggest:propose --id ${entry.id}`);
     }
     const record = { status: initiative !== undefined ? "planned" : already ? "already" : "declined", ...(initiative !== undefined ? { initiative } : {}), at: now.toISOString() };
     await writeJsonAtomic(recordPath(root), { schema_version: "1.0.0", suggestions: { ...records, [entry.id]: record } });

@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { satisfiesDependency } from "#work/unit-states";
 import { archivedUnitLocations, unitLocations } from "#work/unit-storage";
 
@@ -48,12 +49,12 @@ export async function initiativeCrossings(root) {
 }
 
 export const describeCrossing = (crossing) =>
-  `${crossing.from} (${crossing.from_initiative}) depende de ${crossing.to} (${crossing.to_initiative}), que está ${crossing.status ?? "sin estado"}`;
+  t`${crossing.from} (${crossing.from_initiative}) depende de ${crossing.to} (${crossing.to_initiative}), que está ${crossing.status ?? t("sin estado")}`;
 
 /** El remedio de una dependencia cruzada: una sola redacción para el rechazo y el aviso. */
-export const CROSS_INITIATIVE_REMEDY = "una initiative no espera a otra: se publica sola. Si las dos partes no se publican por separado, "
-  + "van en la misma initiative; si se publican por separado, quita la dependencia y que la unit funcione sin la otra "
-  + "(degradación elegante) y la aproveche cuando llegue. Depender de una unit ya DONE se admite";
+export const CROSS_INITIATIVE_REMEDY = t("una initiative no espera a otra: se publica sola. Si las dos partes no se publican por separado, ",
+  "van en la misma initiative; si se publican por separado, quita la dependencia y que la unit funcione sin la otra ",
+  "(degradación elegante) y la aproveche cuando llegue. Depender de una unit ya DONE se admite");
 
 /**
  * El único control de las escrituras (N2, 19.0.0): `changed` son las units
@@ -71,8 +72,8 @@ export async function assertNoCrossInitiativeWait(root, changed) {
   const replaced = new Set(changed.map((entry) => entry.id));
   const introduced = waiting([...live.filter((entry) => !replaced.has(entry.id)), ...changed]).filter((crossing) => !before.has(key(crossing)));
   if (!introduced.length) return;
-  const error = new Error(`WORK-DEPENDENCY-CROSS-INITIATIVE: ${introduced.length} dependencia(s) hacia otra initiative sin terminar; no se escribió nada:\n`
-    + `${introduced.map((crossing) => `  - ${describeCrossing(crossing)}`).join("\n")}\n${CROSS_INITIATIVE_REMEDY}`);
+  const error = new Error(t(p`WORK-DEPENDENCY-CROSS-INITIATIVE: ${introduced.length} dependencia(s) hacia otra initiative sin terminar; no se escribió nada:\n`,
+    p`${introduced.map((crossing) => `  - ${describeCrossing(crossing)}`).join("\n")}\n${CROSS_INITIATIVE_REMEDY}`));
   error.code = "WORK-DEPENDENCY-CROSS-INITIATIVE";
   error.errors = introduced;
   throw error;

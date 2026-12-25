@@ -3,7 +3,7 @@
 // Escape) y un lector de pantalla oye la opción activa por `aria-activedescendant`. Al cerrar, el foco vuelve a
 // donde estaba.
 
-const PALETTE_KINDS = { view: "Vista", unit: "Unit", delegation: "Delegación", run: "Run", file: "Fichero" };
+const PALETTE_KINDS = { view: t("Vista"), unit: t("Unit"), delegation: t("Delegación"), run: t("Run"), file: t("Fichero") };
 const PALETTE_LIMIT = 60;
 
 /** Lo que se puede buscar, sacado del modelo cargado; `files` es el inventario si ya se pidió. */
@@ -14,10 +14,10 @@ function paletteEntries({ routes, view, files = [] }) {
     // Se busca por su id y por su referencia, que es la que se escribe en los comandos.
     const ref = unit.id && unit.id !== unit.ref ? `${unit.ref} · ` : "";
     entries.push({ kind: "unit", label: unit.id ?? unit.ref, hint: `${ref}${unit.title} · ${meta(UNIT_STATUS, unit.status).label}`, href: `#/trabajo?unit=${encodeURIComponent(unit.ref)}` });
-    if (unit.code_run) entries.push({ kind: "run", label: `Ciclo de código de ${unit.id ?? unit.ref}`, hint: meta(RUN_STATE, unit.code_run.state).label, href: `#/trabajo?unit=${encodeURIComponent(unit.ref)}` });
+    if (unit.code_run) entries.push({ kind: "run", label: t`Ciclo de código de ${unit.id ?? unit.ref}`, hint: meta(RUN_STATE, unit.code_run.state).label, href: `#/trabajo?unit=${encodeURIComponent(unit.ref)}` });
   }
   for (const delegation of view.agents.delegations) {
-    const target = delegation.unit ?? delegation.block ?? delegation.planning_context ?? "el proyecto";
+    const target = delegation.unit ?? delegation.block ?? delegation.planning_context ?? t("el proyecto");
     entries.push({ kind: "delegation", label: `${roleLabel(delegation.role)} · ${target}`, hint: `${delegation.id} · ${meta(DELEGATION_STATUS, delegation.status).label}${delegation.objective ? ` · ${delegation.objective}` : ""}`,
       href: delegation.unit ? `#/trabajo?unit=${encodeURIComponent(delegation.unit)}` : "#/agentes" });
   }
@@ -52,12 +52,12 @@ const palette = (() => {
     dialog.hidden = true;
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
-    dialog.setAttribute("aria-label", "Ir a");
+    dialog.setAttribute("aria-label", t("Ir a"));
     dialog.innerHTML = `<div class="palette-box">
         <input class="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
-          aria-label="Ir a una vista, unit, delegación, run o fichero" placeholder="Ir a una vista, unit, delegación, run o fichero…" autocomplete="off" spellcheck="false">
-        <ul class="palette-list" id="palette-list" role="listbox" aria-label="Resultados"></ul>
-        <p class="palette-help muted small"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Intro</kbd> ir · <kbd>Esc</kbd> cerrar</p>
+          aria-label="${t("Ir a una vista, unit, delegación, run o fichero")}" placeholder="${t("Ir a una vista, unit, delegación, run o fichero…")}" autocomplete="off" spellcheck="false">
+        <ul class="palette-list" id="palette-list" role="listbox" aria-label="${t("Resultados")}"></ul>
+        <p class="palette-help muted small"><kbd>↑</kbd><kbd>↓</kbd> ${t("elegir ·")} <kbd>${t("Intro")}</kbd> ${t("ir ·")} <kbd>${"Esc"}</kbd> ${t("cerrar")}</p>
       </div>`;
     document.body.append(dialog);
     const input = $(".palette-input", dialog);
@@ -77,7 +77,7 @@ const palette = (() => {
     const list = $(".palette-list", dialog);
     list.innerHTML = shown.length ? shown.map((entry, index) => `<li role="option" id="palette-option-${index}" data-index="${index}" aria-selected="${index === active}" class="palette-option">
         <span class="chip plain">${esc(PALETTE_KINDS[entry.kind])}</span><span class="palette-label">${esc(entry.label)}</span><span class="palette-hint muted small ellipsis">${esc(entry.hint)}</span>
-      </li>`).join("") : '<li class="palette-empty muted" role="presentation">Nada coincide</li>';
+      </li>`).join("") : t('<li class="palette-empty muted" role="presentation">Nada coincide</li>');
     if (shown.length) input.setAttribute("aria-activedescendant", `palette-option-${active}`); else input.removeAttribute("aria-activedescendant");
     $(`#palette-option-${active}`, dialog)?.scrollIntoView({ block: "nearest" });
   }

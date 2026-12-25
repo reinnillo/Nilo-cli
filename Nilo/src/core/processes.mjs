@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { newMark, track } from "#core/process-records";
 import { processIdentity } from "#core/process-table";
+import { t } from "#core/texts";
 
 /**
  * El dueño de la vida de un proceso que Nilo arranca (RC1, 1.8.0): cómo se
@@ -26,15 +27,15 @@ export async function killTree(child) {
       let stderr = "";
       const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
       killer.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-      killer.once("error", (error) => resolve(`taskkill: ${error.message}`));
-      killer.once("close", (code) => resolve(code === 0 ? null : `taskkill salió ${code}: ${stderr.trim()}`));
+      killer.once("error", (error) => resolve(t`taskkill: ${error.message}`));
+      killer.once("close", (code) => resolve(code === 0 ? null : t`taskkill salió ${code}: ${stderr.trim()}`));
     });
     if (rejected && child.kill(0)) throw new Error(`EXTERNAL-STOP-FAILED: ${rejected}`);
   } else {
     try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
       if (error.code !== "ESRCH") throw error;
       try { process.kill(child.pid, 0); } catch (probe) { if (probe.code === "ESRCH") return; throw probe; }
-      throw new Error(`EXTERNAL-STOP-FAILED: el grupo de ${child.pid} no existe y el proceso sigue vivo`);
+      throw new Error(t`EXTERNAL-STOP-FAILED: el grupo de ${child.pid} no existe y el proceso sigue vivo`);
     }
   }
   await closed;

@@ -6,6 +6,7 @@ import { containingProject, exists, harnessPaths, resolveProject } from "#core/p
 import { installedProjects } from "#autonomy/installed-projects";
 import { chatPaths } from "#chat/conversation";
 import { shownPath } from "#chat/wall";
+import { t } from "#core/texts";
 
 /**
  * Lo que el propietario decide de cada proyecto para el chat (CH2, 1.7.5), en
@@ -60,15 +61,15 @@ export async function openAllProjects({ project = ".", ui = null, yes = false, e
   const open = await openChatProjects(env);
   const found = (await installedProjects({ others: [...open, ...(here ? [here] : [])], env })).sort();
   const missing = found.filter((root) => !open.includes(root));
-  const missed = "Si falta alguno, abre una sesión en él o ponlo al día con nilo upgrade, y repite";
+  const missed = t("Si falta alguno, abre una sesión en él o ponlo al día con nilo upgrade, y repite");
   if (!missing.length) return { all: true, projects: open, opened: [], would_open: [], note: missed };
   let chosen = missing;
   if (ui && !yes) {
-    ui.say([...(open.length ? [{ title: "Ya están abiertos al chat" }, { list: open }] : []), { title: "Proyectos que puedo abrir al chat" }, ...missing.map((root, index) => `  ${index + 1}. ${root}`), { text: `${missed}.`, color: "dim" }]);
+    ui.say([...(open.length ? [{ title: t("Ya están abiertos al chat") }, { list: open }] : []), { title: t("Proyectos que puedo abrir al chat") }, ...missing.map((root, index) => `  ${index + 1}. ${root}`), { text: `${missed}.`, color: "dim" }]);
     for (;;) {
-      const answer = (await ui.ask("¿Cuáles no? Escribe sus números separados por comas, o Intro para abrirlos todos: ")).trim();
+      const answer = (await ui.ask(t("¿Cuáles no? Escribe sus números separados por comas, o Intro para abrirlos todos: "))).trim();
       const numbers = answer.split(/[\s,]+/).filter(Boolean).map(Number);
-      if (numbers.some((number) => !missing[number - 1])) { ui.say([`Son números del 1 al ${missing.length}.`]); continue; }
+      if (numbers.some((number) => !missing[number - 1])) { ui.say([t`Son números del 1 al ${missing.length}.`]); continue; }
       chosen = missing.filter((_, index) => !numbers.includes(index + 1));
       break;
     }
@@ -85,7 +86,7 @@ export async function configureChatProject({ project = ".", open = null, secrets
   const kept = await updateChatProject(root, (current) => {
     if (open !== null) current.open = open;
     if (secrets !== null) current.secrets = secrets;
-    if (hide !== null && !current.show.includes(hide)) throw new Error(`CHAT-HIDE-UNKNOWN: ${hide} no es una ruta que se enseñe; hay: ${current.show.join(", ") || "ninguna"}`);
+    if (hide !== null && !current.show.includes(hide)) throw new Error(t`CHAT-HIDE-UNKNOWN: ${hide} no es una ruta que se enseñe; hay: ${current.show.join(", ") || t("ninguna")}`);
     current.show = [...new Set([...current.show.filter((entry) => entry !== hide), ...(path ? [path] : [])])];
   }, env);
   return { project: root, open: false, secrets: false, ...kept };

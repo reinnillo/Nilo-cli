@@ -6,6 +6,7 @@ import { exists } from "#core/paths";
 import { basename } from "node:path";
 import { machinePaths, sameRoot } from "#autonomy/machine";
 import { readUnattended, sessionEnding } from "#autonomy/unattended-store";
+import { t } from "#core/texts";
 
 /**
  * Los registros de los despertares (W1, 21.6.0): uno por tick de `nilo wake`
@@ -47,7 +48,7 @@ export function wakeReason(outcome, projects) {
   const codes = Object.keys(reasons);
   if (codes.length === 1) {
     const [code] = codes;
-    return { reasons, reason: code, why: `${code}${projects.length > 1 ? ` en los ${projects.length} proyectos` : ""}: ${projects[0].why}` };
+    return { reasons, reason: code, why: `${code}${projects.length > 1 ? t` en los ${projects.length} proyectos` : ""}: ${projects[0].why}` };
   }
   return { reasons, reason: "several", why: codes.map((code) => `${code} (${reasons[code]})`).join(", ") };
 }

@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists } from "#core/paths";
 import { systemRun } from "#core/system";
+import { t } from "#core/texts";
 import { VERSION } from "#core/version";
 import { machinePaths, wakeSwitch } from "#autonomy/machine";
 import { chatTimer, ensureLinger, installTimer, timerInstalled, uninstallTimer } from "#autonomy/timer";
@@ -190,14 +191,14 @@ export async function chatStatus({ env = process.env, platform = process.platfor
   const disabled = (await wakeSwitch(env)).disabled;
   const seen = connected.map((channel) => ({ id: channel.id, name: channel.name, ...(listening ? record.channels[channel.id] ?? {} : {}), ...channel.facts }));
   const base = { connected: true, listening, ...(listening ? { since: record.started_at, version: record.version } : {}), channels: seen, projects: await openChatProjects(env), notify: await noticeSettings(env) };
-  if (disabled) return { ...base, disabled: true, why: "el administrador de este equipo apagó lo que Nilo hace solo (NILO_WAKE_DISABLED)" };
+  if (disabled) return { ...base, disabled: true, why: t("el administrador de este equipo apagó lo que Nilo hace solo (NILO_WAKE_DISABLED)") };
   if (listening) return base;
   const installed = await timerInstalled(timerOf({ env, platform, home }), { run });
-  if (!repair) return { ...base, timer: installed, why: "nadie está escuchando tus chats", next: "nilo chat:status" };
+  if (!repair) return { ...base, timer: installed, why: t("nadie está escuchando tus chats"), next: "nilo chat:status" };
   try {
     await startListening({ env, platform, home, run });
-    return { ...base, timer: true, repaired: true, why: "nadie estaba escuchando; lo volví a poner y tarda hasta un minuto en contestar" };
+    return { ...base, timer: true, repaired: true, why: t("nadie estaba escuchando; lo volví a poner y tarda hasta un minuto en contestar") };
   } catch (error) {
-    return { ...base, timer: installed, why: `nadie está escuchando tus chats, y no pude volver a ponerlo: ${error.message}` };
+    return { ...base, timer: installed, why: t`nadie está escuchando tus chats, y no pude volver a ponerlo: ${error.message}` };
   }
 }

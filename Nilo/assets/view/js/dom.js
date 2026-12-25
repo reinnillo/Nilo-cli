@@ -21,14 +21,14 @@ function setHtml(node, html) {
 function stackedBar(parts, total, { size = "", key = null } = {}) {
   const shown = parts.filter((part) => part.value > 0);
   const label = shown.map((part) => `${part.label}: ${part.value}`).join(", ");
-  return `<div class="progress ${size}" role="img" aria-label="${esc(label || "sin trabajo")}">${shown.map((part) =>
+  return `<div class="progress ${size}" role="img" aria-label="${esc(label || t("sin trabajo"))}">${shown.map((part) =>
     `<span class="${part.cls}" data-w="${total ? (part.value / total) * 100 : 0}"${key ? ` data-bar-key="${esc(`${key}:${part.label}`)}"` : ""} title="${esc(`${part.label}: ${part.value}`)}"></span>`).join("")}</div>`;
 }
 
 /** Barra de una unit: hechas sobre el total. */
 function doneBar(progress, { size = "thin", key = null } = {}) {
-  return stackedBar([{ value: progress.done, cls: "seg-done", label: "Hechas" },
-    { value: progress.closed - progress.done, cls: "seg-muted", label: "Retiradas" }], progress.total, { size, key });
+  return stackedBar([{ value: progress.done, cls: "seg-done", label: t("Hechas") },
+    { value: progress.closed - progress.done, cls: "seg-muted", label: t("Retiradas") }], progress.total, { size, key });
 }
 
 function toast(message) {
@@ -52,16 +52,16 @@ async function copyText(text, fallbackNode) {
       const selection = getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      toast("Selecciónalo y cópialo con Ctrl+C");
+      toast(t("Selecciónalo y cópialo con Ctrl+C"));
     }
   }
 }
 
 const commandBox = (command) => command
-  ? `<div class="command"><code>${esc(command)}</code><button class="button" type="button" data-copy="${esc(command)}" aria-label="Copiar el comando">${icon("copy")}Copiar</button></div>`
+  ? `<div class="command"><code>${esc(command)}</code><button class="button" type="button" data-copy="${esc(command)}" aria-label="${t("Copiar el comando")}">${t`${icon("copy")}Copiar`}</button></div>`
   : "";
 
-const sourceLink = (path, label = "ver la fuente") => (path ? `<a class="source-link" href="#/ficheros?path=${encodeURIComponent(path)}">${icon("file")}${esc(label)}</a>` : "");
+const sourceLink = (path, label = t("ver la fuente")) => (path ? `<a class="source-link" href="#/ficheros?path=${encodeURIComponent(path)}">${icon("file")}${esc(label)}</a>` : "");
 
 /** Tooltip propio, sobre cualquier elemento con `data-tip` (texto) y `data-tip-title`. */
 function bindTips(root) {

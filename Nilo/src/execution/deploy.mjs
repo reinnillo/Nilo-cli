@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { machineDockerEnvironment } from "#execution/docker-access";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ export async function runShell(command, { cwd, timeoutMs = 10 * 60_000, keep = f
   const options = { command, shell: true, cwd, timeoutMs, keep, logFile, ...(env ? { env } : {}) };
   const result = await (heavy ? runHeavy({ ...options, ...heavy, program: command.slice(0, 80) }) : runOwned(options));
   return { exit_code: result.timedOut ? -1 : result.code ?? -1, started_at: result.started_at, finished_at: result.finished_at,
-    output: result.error ?? (result.timedOut ? `${result.output}\ntimeout tras ${timeoutMs} ms` : result.output),
+    output: result.error ?? (result.timedOut ? t`${result.output}\ntimeout tras ${timeoutMs} ms` : result.output),
     ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}) };
 }
 
@@ -82,13 +83,13 @@ export const deployEnvironment = (env, root, commit) => ({ ...machineDockerEnvir
 
 const invalid = (detail) => new Error(`DEPLOY-CONFIG-INVALID: ${detail}`);
 const optionalText = (value, name) => {
-  if (value !== null && typeof value !== "string") throw invalid(`config.deploy.${name} es un comando`);
+  if (value !== null && typeof value !== "string") throw invalid(t`config.deploy.${name} es un comando`);
   return value?.trim() || null;
 };
 /** Una ruta del proyecto, relativa y sin salir de él. */
 const projectFile = (value) => {
   const path = typeof value === "string" ? value.trim().replaceAll("\\", "/").replace(/^\.\//, "") : "";
-  if (!path || /^(?:\/|[A-Za-z]:)|[\n\r`]/.test(path) || path.split("/").some((part) => ["", ".", ".."].includes(part))) throw invalid(`${JSON.stringify(value)} no es un fichero de este proyecto (config.deploy.files)`);
+  if (!path || /^(?:\/|[A-Za-z]:)|[\n\r`]/.test(path) || path.split("/").some((part) => ["", ".", ".."].includes(part))) throw invalid(t`${JSON.stringify(value)} no es un fichero de este proyecto (config.deploy.files)`);
   return path;
 };
 
@@ -96,15 +97,15 @@ const projectFile = (value) => {
 export async function deployPlan(root) {
   const { command = null, verify = null, rollback = null, files = [] } = (await readJson(harnessPaths(root).config).catch(() => null))?.deploy ?? {};
   if (command === null) return null;
-  if (typeof command !== "string" || !command.trim()) throw invalid("config.deploy.command es el comando que despliega el proyecto (nilo deploy:config --command TEXT)");
-  if (!Array.isArray(files)) throw invalid("config.deploy.files es una lista de ficheros del proyecto");
+  if (typeof command !== "string" || !command.trim()) throw invalid(t("config.deploy.command es el comando que despliega el proyecto (nilo deploy:config --command TEXT)"));
+  if (!Array.isArray(files)) throw invalid(t("config.deploy.files es una lista de ficheros del proyecto"));
   return { command: command.trim(), verify: optionalText(verify, "verify"), rollback: optionalText(rollback, "rollback"), files: files.map(projectFile) };
 }
 
 /** El plan entero, tal como se lee y se autoriza. Sin nada más que el comando es el comando: lo autorizado antes de DC1 sigue valiendo. */
 export function planText({ command, verify, rollback, files }) {
   if (!verify && !rollback && !files.length) return command;
-  return [`publicar: ${command}`, ...(verify ? [`comprobar que responde: ${verify}`] : []), ...(rollback ? [`si falla, volver atrás: ${rollback}`] : []), ...(files.length ? [`con estos ficheros: ${files.join(", ")}`] : [])].join("\n");
+  return [t`publicar: ${command}`, ...(verify ? [t`comprobar que responde: ${verify}`] : []), ...(rollback ? [t`si falla, volver atrás: ${rollback}`] : []), ...(files.length ? [t`con estos ficheros: ${files.join(", ")}`] : [])].join("\n");
 }
 
 /** El comando de despliegue del proyecto, o null si no declara ninguno. */
@@ -167,8 +168,8 @@ export async function deployAuthorization(root, plan = null) {
 
 /** Añade al gate del proyecto la pregunta del plan vigente, si no la tiene. */
 function askAuthorization(root, plan) {
-  return askCommandAuthorization(root, { scope: AUTHORIZATION.scope, command: planText(plan), header: "Publicar",
-    question: "¿Autorizas que Nilo publique cada cambio aprobado por el revisor, con la forma de publicar que tiene configurada este proyecto?" });
+  return askCommandAuthorization(root, { scope: AUTHORIZATION.scope, command: planText(plan), header: () => t("Publicar"),
+    question: () => t("¿Autorizas que Nilo publique cada cambio aprobado por el revisor, con la forma de publicar que tiene configurada este proyecto?") });
 }
 
 /**
@@ -183,8 +184,8 @@ export async function configureDeploy({ project = ".", command, verify, rollback
   if ([command, verify, rollback, files].every((value) => value === undefined)) {
     return { command: null, ...current, authorization: await deployAuthorization(root, current), state: await readDeployState(root) };
   }
-  if (command !== undefined && (typeof command !== "string" || !command.trim())) throw invalid("--command es el comando que despliega el proyecto");
-  if (command === undefined && !current) throw invalid("primero, el comando que despliega el proyecto: nilo deploy:config --command TEXT");
+  if (command !== undefined && (typeof command !== "string" || !command.trim())) throw invalid(t("--command es el comando que despliega el proyecto"));
+  if (command === undefined && !current) throw invalid(t("primero, el comando que despliega el proyecto: nilo deploy:config --command TEXT"));
   const chosen = (value, name) => (value === undefined ? current?.[name] ?? null : optionalText(value, name));
   const plan = { command: command?.trim() ?? current.command, verify: chosen(verify, "verify"), rollback: chosen(rollback, "rollback"),
     files: files === undefined ? current?.files ?? [] : [...new Set(files.filter((path) => path !== "").map(projectFile))] };
@@ -221,19 +222,19 @@ export async function deployAfterPass(root, block, commits) {
 /** El plan y lo pendiente, si se puede desplegar ahora; si no, el error que lo dice. */
 export async function deployReady(root, { env = process.env } = {}) {
   // Lo desatendido no despliega (L1, 21.6.0): espera a que entre el propietario.
-  await assertNotUnattended(root, "desplegar", { env });
+  await assertNotUnattended(root, t("desplegar"), { env });
   const plan = await deployPlan(root);
-  if (!plan) throw new Error("DEPLOY-NOT-CONFIGURED: el proyecto no declara cómo se despliega (nilo deploy:config --command TEXT)");
+  if (!plan) throw new Error(t("DEPLOY-NOT-CONFIGURED: el proyecto no declara cómo se despliega (nilo deploy:config --command TEXT)"));
   const { pending } = await readDeployState(root);
-  if (!pending.length) throw new Error("DEPLOY-NOTHING-PENDING: ningún bloque aprobado espera despliegue");
+  if (!pending.length) throw new Error(t("DEPLOY-NOTHING-PENDING: ningún bloque aprobado espera despliegue"));
   const authorization = await deployAuthorization(root, plan);
   if (authorization.status === "denied") {
-    throw new Error(`DEPLOY-DENIED: el propietario no autorizó desplegar con este comando (${authorization.question_id}); no se ejecutó nada`);
+    throw new Error(t`DEPLOY-DENIED: el propietario no autorizó desplegar con este comando (${authorization.question_id}); no se ejecutó nada`);
   }
   if (authorization.status !== "authorized") {
     const question = await askAuthorization(root, plan);
-    throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: desplegar actúa fuera de la máquina y espera la autorización del propietario `
-      + `(${question.id} del gate del proyecto); no se ejecutó nada. Pregúntala: nilo human-gate:list --initiative ${PROJECT_GATE}`);
+    throw new Error(t(p`HUMAN-GATE-AUTHORIZATION-PENDING: desplegar actúa fuera de la máquina y espera la autorización del propietario `,
+      p`(${question.id} del gate del proyecto); no se ejecutó nada. Pregúntala: nilo human-gate:list --initiative ${PROJECT_GATE}`));
   }
   return { plan, pending };
 }
@@ -260,17 +261,17 @@ export async function publish(root, { plan, pending }, { run, head, answerMs = A
     return await withLock(harnessPaths(root).locks, "deploy-run", () => { entered = true; return attemptDeploy(root, plan, pending, { run, head, answerMs, everyMs }); }, { timeoutMs: 0 });
   } catch (error) {
     if (entered || error.code !== "LOCK-BUSY") throw error;
-    throw new Error("DEPLOY-RUNNING: este proyecto ya se está desplegando; espera a que termine");
+    throw new Error(t("DEPLOY-RUNNING: este proyecto ya se está desplegando; espera a que termine"));
   }
 }
 
 async function attemptDeploy(root, { command, verify, rollback }, pending, { run, head, answerMs, everyMs }) {
-  const said = (title, { exit_code: code, output }) => `— ${title} (código ${code}):\n${String(output ?? "").trim()}`;
+  const said = (title, { exit_code: code, output }) => t`— ${title} (código ${code}):\n${String(output ?? "").trim()}`;
   let result = await run(command, { checks: false });
-  const steps = [said("publicar", result)];
+  const steps = [said(t("publicar"), result)];
   if (result.exit_code === 0 && verify) {
     result = await untilAnswers(run, verify, { answerMs, everyMs });
-    steps.push(said("comprobar que responde", result));
+    steps.push(said(t("comprobar que responde"), result));
   }
   const passed = result.exit_code === 0;
   const reason = String(result.output ?? "").trim().split("\n").slice(-3).join(" | ").slice(0, 300);
@@ -278,11 +279,11 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
   let restored = null;
   if (!passed && rollback) {
     const back = await run(rollback, { checks: false });
-    steps.push(said("volver atrás", back));
+    steps.push(said(t("volver atrás"), back));
     rolledBack = back.exit_code === 0;
     if (rolledBack && verify) {
       const again = await untilAnswers(run, verify, { answerMs, everyMs });
-      steps.push(said("comprobar lo anterior", again));
+      steps.push(said(t("comprobar lo anterior"), again));
       restored = again.exit_code === 0;
     }
   }
@@ -302,7 +303,7 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
     state.last = attempt;
   });
   return { status: passed ? "DEPLOYED" : "FAILED", ...attempt,
-    ...(passed ? {} : { next: "lo pendiente sigue pendiente: corrige la causa y vuelve a desplegar con nilo deploy" }) };
+    ...(passed ? {} : { next: t("lo pendiente sigue pendiente: corrige la causa y vuelve a desplegar con nilo deploy") }) };
 }
 
 /**
@@ -329,16 +330,16 @@ export async function deployStep(root) {
   const blocks = state.pending.map((entry) => entry.block);
   const authorization = await deployAuthorization(root);
   if (["pending", "unasked"].includes(authorization.status)) {
-    return { blocker: { code: "DEPLOY-AUTHORIZATION-PENDING", detail: `${blocks.join(", ")} aprobados esperan desplegarse y el propietario no ha `
-      + "autorizado el comando de despliegue: pregúntalo en lote con el resto del Human-Gate", command: `nilo human-gate:list --initiative ${PROJECT_GATE}` } };
+    return { blocker: { code: "DEPLOY-AUTHORIZATION-PENDING", detail: t(p`${blocks.join(", ")} aprobados esperan desplegarse y el propietario no ha `,
+      "autorizado el comando de despliegue: pregúntalo en lote con el resto del Human-Gate"), command: `nilo human-gate:list --initiative ${PROJECT_GATE}` } };
   }
   if (authorization.status !== "authorized") return null;
   const newest = Math.max(...state.pending.map((entry) => Date.parse(entry.since)));
   if (state.last && !state.last.passed && Date.parse(state.last.at) >= newest) {
-    return { blocker: { code: "DEPLOY-FAILED", detail: `el último despliegue falló (exit ${state.last.exit_code}) y ${blocks.join(", ")} siguen sin `
-      + `desplegar: ${state.last.reason ?? state.last.output.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`, command: "nilo deploy" } };
+    return { blocker: { code: "DEPLOY-FAILED", detail: t(p`el último despliegue falló (exit ${state.last.exit_code}) y ${blocks.join(", ")} siguen sin `,
+      p`desplegar: ${state.last.reason ?? state.last.output.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`), command: "nilo deploy" } };
   }
-  return { step: { do: `Desplegar lo aprobado y commiteado: ${blocks.join(", ")}`, command: "nilo deploy",
-    why: `${blocks.join(", ")} pasaron su auditoría y están commiteados; el propietario autorizó el despliegue. Lo ejecuta el orchestrator una vez `
-      + "para todo lo pendiente y el resultado queda en el registro de cada bloque; un fallo lo deja pendiente" } };
+  return { step: { do: t`Desplegar lo aprobado y commiteado: ${blocks.join(", ")}`, command: "nilo deploy",
+    why: t(p`${blocks.join(", ")} pasaron su auditoría y están commiteados; el propietario autorizó el despliegue. Lo ejecuta el orchestrator una vez `,
+      "para todo lo pendiente y el resultado queda en el registro de cada bloque; un fallo lo deja pendiente") } };
 }

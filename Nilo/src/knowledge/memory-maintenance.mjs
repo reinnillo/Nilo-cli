@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { scanChangedSources } from "#knowledge/entry-files";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
@@ -58,7 +59,7 @@ export async function memoryReviewHistory({ project = "." } = {}) {
   const reviews = [];
   for (const id of state?.history ?? []) {
     const review = await readOptional(reviewPath(root, id));
-    if (!review) throw new Error(`MEMORY-REVIEW-MISSING: falta el informe ${id}`);
+    if (!review) throw new Error(t`MEMORY-REVIEW-MISSING: falta el informe ${id}`);
     reviews.push({ id, status: review.status, started_at: review.started_at, completed_at: review.completed_at ?? null,
       merges: review.merges?.length ?? 0, doubts: review.doubts?.length ?? 0 });
   }
@@ -66,10 +67,10 @@ export async function memoryReviewHistory({ project = "." } = {}) {
 }
 
 export async function showMemoryReview({ project = ".", id } = {}) {
-  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("MEMORY-REVIEW-ID: identificador de revisión inválido");
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error(t("MEMORY-REVIEW-ID: identificador de revisión inválido"));
   const root = await resolveProject(project);
   const review = await readOptional(reviewPath(root, id));
-  if (!review) throw new Error("MEMORY-REVIEW-NOT-FOUND: no hay revisión con ese identificador");
+  if (!review) throw new Error(t("MEMORY-REVIEW-NOT-FOUND: no hay revisión con ese identificador"));
   return publicReview(review);
 }
 
@@ -78,10 +79,10 @@ export async function markMemoryReviewDispatch({ project = ".", id, now = () => 
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "memory-maintenance", async () => {
     const review = await pendingMemoryReview(root);
-    if (!review || review.id !== id) throw new Error("MEMORY-REVIEW-NOT-PENDING: la revisión cambió antes del lanzamiento");
+    if (!review || review.id !== id) throw new Error(t("MEMORY-REVIEW-NOT-PENDING: la revisión cambió antes del lanzamiento"));
     const at = now();
     const last = Date.parse(review.last_dispatched_at ?? "");
-    if (Number.isFinite(last) && at.getTime() - last < 3_600_000) throw new Error("MEMORY-REVIEW-THROTTLED: la revisión ya se lanzó durante la última hora");
+    if (Number.isFinite(last) && at.getTime() - last < 3_600_000) throw new Error(t("MEMORY-REVIEW-THROTTLED: la revisión ya se lanzó durante la última hora"));
     review.last_dispatched_at = at.toISOString();
     await writeJsonAtomic(reviewPath(root, id), review);
     return { id, last_dispatched_at: review.last_dispatched_at };
@@ -133,7 +134,7 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     const started = Date.now();
     const entries = await memoryEntries(root);
     if (new Set(entries.map((entry) => entry.name)).size !== entries.length) {
-      throw new Error("MEMORY-REVIEW-AMBIGUOUS: dos ficheros tienen el mismo nombre de memoria");
+      throw new Error(t("MEMORY-REVIEW-AMBIGUOUS: dos ficheros tienen el mismo nombre de memoria"));
     }
     const previous = await readOptional(statePath(root));
     const scan = await scanChangedSources(root, entries, { cursor: previous?.source_cursor ?? 0 });
@@ -164,7 +165,7 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
           skipReason = "sensitive"; break;
         }
         if (raw.length > 24_000 || sha256(raw) !== entry.sha256) {
-          throw new Error(`MEMORY-REVIEW-CHANGED: ${entry.file} cambió al preparar la revisión`);
+          throw new Error(t`MEMORY-REVIEW-CHANGED: ${entry.file} cambió al preparar la revisión`);
         }
         additions.push({ ...parseMemoryEntry(text, entry.file), text, sha256: sha256(raw), bytes: raw.length });
       }
@@ -201,16 +202,16 @@ const pairKey = (names) => [...names].sort().join("\0");
 function verifyOriginal(original) {
   if (!original || typeof original.file !== "string" || basename(original.file) !== original.file || /[\\/]/.test(original.file)
     || !/\.md$/i.test(original.file) || original.file.toLowerCase() === "memory.md" || typeof original.text !== "string"
-    || sha256(original.text) !== original.sha256) throw new Error("MEMORY-REVIEW-ARCHIVE-CORRUPT: el original guardado no coincide con su huella");
+    || sha256(original.text) !== original.sha256) throw new Error(t("MEMORY-REVIEW-ARCHIVE-CORRUPT: el original guardado no coincide con su huella"));
   const { text: _text, sha256: _hash, bytes: _bytes, ...parsed } = original;
   if (sha256(parseMemoryEntry(original.text, original.file)) !== sha256(parsed)) {
-    throw new Error("MEMORY-REVIEW-ARCHIVE-CORRUPT: los metadatos guardados no corresponden al original");
+    throw new Error(t("MEMORY-REVIEW-ARCHIVE-CORRUPT: los metadatos guardados no corresponden al original"));
   }
 }
 
 function validateResponse(review, response) {
   if (!response || response.review_id !== review.id || !Array.isArray(response.reviews) || response.reviews.length !== review.candidates.length) {
-    throw new Error("MEMORY-REVIEW-RESPONSE: hace falta el identificador de la revisión y un juicio para cada par de candidatos");
+    throw new Error(t("MEMORY-REVIEW-RESPONSE: hace falta el identificador de la revisión y un juicio para cada par de candidatos"));
   }
   const expected = new Set(review.candidates.map((pair) => pairKey(pair.names)));
   const seen = new Set();
@@ -219,10 +220,10 @@ function validateResponse(review, response) {
       || !["merge", "uncertain", "contradiction", "distinct"].includes(judgment.decision)
       || typeof judgment.reason !== "string" || !judgment.reason.trim() || judgment.reason.length > 2000
       || containsSensitiveMaterial(judgment.reason)) {
-      throw new Error("MEMORY-REVIEW-RESPONSE: cada juicio necesita dos nombres, decisión y motivo");
+      throw new Error(t("MEMORY-REVIEW-RESPONSE: cada juicio necesita dos nombres, decisión y motivo"));
     }
     const key = pairKey(judgment.names);
-    if (!expected.has(key) || seen.has(key)) throw new Error("MEMORY-REVIEW-RESPONSE: par desconocido o repetido");
+    if (!expected.has(key) || seen.has(key)) throw new Error(t("MEMORY-REVIEW-RESPONSE: par desconocido o repetido"));
     seen.add(key);
   }
   return response.reviews;
@@ -247,7 +248,7 @@ function mergedEntry(originals) {
   const body = originals.map((entry) => {
     const paragraphs = entry.body.split(/\n{2,}/).map((paragraph) => {
       const owner = owners.get(paragraph);
-      if (owner && owner !== entry.name) return `[Párrafo idéntico a ${owner}]`;
+      if (owner && owner !== entry.name) return t`[Párrafo idéntico a ${owner}]`;
       owners.set(paragraph, entry.name);
       return paragraph;
     });
@@ -262,7 +263,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "memory-maintenance", async () => {
     const review = await pendingMemoryReview(root);
-    if (!review) throw new Error("MEMORY-REVIEW-NOT-PENDING: no hay revisión pendiente");
+    if (!review) throw new Error(t("MEMORY-REVIEW-NOT-PENDING: no hay revisión pendiente"));
     let judgments = validateResponse(review, response);
     await recoverMemoryTransaction(root);
     const receipt = review.transaction_id ? await readOptional(join(maintenanceDir(root), "transactions", review.transaction_id, "committed.json")) : null;
@@ -273,7 +274,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
       try { current = await readFile(join(memoryPaths(root).directory, original.file), "utf8"); }
       catch (error) { if (error.code !== "ENOENT") throw error; }
       if (current === undefined || sha256(current) !== original.sha256) {
-        throw new Error(`MEMORY-REVIEW-CHANGED: ${original.file} cambió durante la revisión; no se aplicó`);
+        throw new Error(t`MEMORY-REVIEW-CHANGED: ${original.file} cambió durante la revisión; no se aplicó`);
       }
     }
     let merges = receipt ? review.planned_merges : [];
@@ -293,7 +294,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
         const text = pair.every(Boolean) ? mergedEntry(pair) : null;
         const unchecked = pair.some((entry) => !entry || entry.sources.some((source) => source.sha256 && !verifiedSources.has(JSON.stringify([entry.name, source.path]))));
         if (!text || unchecked || judgment.names.some((name) => changedNames.has(name) || used.has(name) || unsafe.has(name))) {
-          extraDoubts.push({ ...judgment, decision: "uncertain", reason: `No se aplicó: hay solapamiento, fuentes sin verificar o metadatos incompatibles. ${judgment.reason}` });
+          extraDoubts.push({ ...judgment, decision: "uncertain", reason: t`No se aplicó: hay solapamiento, fuentes sin verificar o metadatos incompatibles. ${judgment.reason}` });
           continue;
         }
         for (const entry of pair) { used.add(entry.name); inputs.push({ file: entry.file, sha256: entry.sha256 }); }
@@ -332,10 +333,10 @@ export async function cancelMemoryReview({ project = ".", id, now = () => new Da
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "memory-maintenance", async () => {
     const review = await pendingMemoryReview(root);
-    if (!review || review.id !== id) throw new Error("MEMORY-REVIEW-NOT-PENDING: el identificador no es el de la revisión pendiente");
+    if (!review || review.id !== id) throw new Error(t("MEMORY-REVIEW-NOT-PENDING: el identificador no es el de la revisión pendiente"));
     await recoverMemoryTransaction(root);
     const receipt = review.transaction_id ? await readOptional(join(maintenanceDir(root), "transactions", review.transaction_id, "committed.json")) : null;
-    if (receipt) throw new Error("MEMORY-REVIEW-COMMITTED: la fusión ya se aplicó; termina la revisión y restáurala si corresponde");
+    if (receipt) throw new Error(t("MEMORY-REVIEW-COMMITTED: la fusión ya se aplicó; termina la revisión y restáurala si corresponde"));
     const cancelled = { ...review, status: "cancelled", cancelled_at: now().toISOString() };
     await writeJsonAtomic(reviewPath(root, id), cancelled);
     const state = await readOptional(statePath(root));
@@ -346,15 +347,15 @@ export async function cancelMemoryReview({ project = ".", id, now = () => new Da
 
 /** Devuelve los originales de una revisión sin sustituir cambios posteriores. */
 export async function restoreMemoryReview({ project = ".", id, now = () => new Date() } = {}) {
-  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("MEMORY-REVIEW-ID: identificador de revisión inválido");
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error(t("MEMORY-REVIEW-ID: identificador de revisión inválido"));
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "memory-maintenance", async () => {
     const review = await readOptional(reviewPath(root, id));
-    if (!review || !["completed", "restored"].includes(review.status)) throw new Error("MEMORY-REVIEW-NOT-FOUND: no hay revisión terminada con ese identificador");
+    if (!review || !["completed", "restored"].includes(review.status)) throw new Error(t("MEMORY-REVIEW-NOT-FOUND: no hay revisión terminada con ese identificador"));
     if (review.status === "restored") return publicReview(review);
-    if (!review.merges?.length) throw new Error("MEMORY-REVIEW-NO-MERGES: la revisión no fusionó memorias");
+    if (!review.merges?.length) throw new Error(t("MEMORY-REVIEW-NO-MERGES: la revisión no fusionó memorias"));
     for (const original of review.originals) verifyOriginal(original);
-    if (await pendingMemoryReview(root)) throw new Error("MEMORY-REVIEW-PENDING: termina la revisión pendiente antes de restaurar");
+    if (await pendingMemoryReview(root)) throw new Error(t("MEMORY-REVIEW-PENDING: termina la revisión pendiente antes de restaurar"));
     await recoverMemoryTransaction(root);
     const receipt = review.restore_transaction_id ? await readOptional(join(maintenanceDir(root), "transactions", review.restore_transaction_id, "committed.json")) : null;
     if (!receipt) {
@@ -363,7 +364,7 @@ export async function restoreMemoryReview({ project = ".", id, now = () => new D
       for (const merge of review.merges) {
         for (const name of merge.names) {
           const original = originals.get(name);
-          if (!original) throw new Error("MEMORY-REVIEW-MISSING: falta un original de la revisión");
+          if (!original) throw new Error(t("MEMORY-REVIEW-MISSING: falta un original de la revisión"));
           inputs.push({ file: original.file, sha256: original.file === merge.file ? merge.sha256 : null });
           outputs.push({ file: original.file, text: original.text });
         }

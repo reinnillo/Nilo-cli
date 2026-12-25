@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
+import { either, p, t } from "#core/texts";
 import { CREDENTIAL_NAMES } from "#core/untrusted-text";
 import { assertStoreIntegrity, storeWrite } from "#core/store-journal";
 
@@ -59,12 +60,12 @@ export const SCM_STORE = Object.freeze({
   },
   journalOf: () => "scm",
   // Sin git, Nilo no guarda otra copia de su propio almacén.
-  restore: (root, path) => `sin git, Nilo no guarda otra copia de ${path}: restáuralo desde una copia de .Nilo/scm`,
+  restore: (root, path) => t`sin git, Nilo no guarda otra copia de ${path}: restáuralo desde una copia de .Nilo/scm`,
   errorCode: "SCM-STORE-OUT-OF-BAND",
   eventCode: "SCM-STORE-EVENT",
-  label: "el almacén de instantáneas (.Nilo/scm)",
-  commands: "nilo scm:commit o nilo scm:use",
-  create: "congela lo que haga falta con nilo scm:commit",
+  label: t("el almacén de instantáneas (.Nilo/scm)"),
+  commands: t("nilo scm:commit o nilo scm:use"),
+  create: t("congela lo que haga falta con nilo scm:commit"),
 });
 
 /** Falla si `HEAD` o una instantánea no es lo que escribió la CLI. Sin instantáneas ni diario no hay nada que comparar. */
@@ -72,8 +73,8 @@ export const assertSnapshotStore = (root) => assertStoreIntegrity(root, { store:
 
 /** El error de un fichero del almacén que no es lo que nombra: cambió por fuera de la CLI. */
 function tampered(path, detail) {
-  return new Error(`SCM-STORE-OUT-OF-BAND: ${path} ${detail}: cambió fuera de los comandos de Nilo (${SCM_STORE.commands}). `
-    + "Restáuralo desde una copia; sin git, Nilo no guarda otra.");
+  return new Error(t(p`SCM-STORE-OUT-OF-BAND: ${path} ${detail}: cambió fuera de los comandos de Nilo (${SCM_STORE.commands}). `,
+    "Restáuralo desde una copia; sin git, Nilo no guarda otra."));
 }
 
 export function snapshotPaths(root) {
@@ -208,7 +209,7 @@ function readSnapshot(root, id) {
   if (!found) return null;
   const { id: declared, tree, ...body } = found;
   if (declared !== id || sha256(body) !== id || sha256(body.files ?? {}) !== tree) {
-    throw tampered(`.Nilo/scm/snapshots/${id}.json`, "no es la instantánea que nombra (su id o su tree no son el sha256 de su contenido)");
+    throw tampered(`.Nilo/scm/snapshots/${id}.json`, t("no es la instantánea que nombra (su id o su tree no son el sha256 de su contenido)"));
   }
   return found;
 }
@@ -291,12 +292,11 @@ export async function commitSnapshot(root, paths, message) {
   if (excluded.length) {
     const credentials = excluded.filter(credentialPath);
     const others = excluded.filter((path) => !credentialPath(path));
-    const plural = (list) => (list.length > 1 ? "n" : "");
     throw new Error(`SCM-PATH-EXCLUDED: ${[
-      credentials.length && `${credentials.join(", ")} es${plural(credentials)} un fichero de credenciales: es entorno de la máquina, no `
-        + "contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar",
-      others.length && `${others.join(", ")} no se mide${plural(others)} en las instantáneas (directorio generado, de dependencias o de otro `
-        + "repositorio) y no se puede congelar",
+      credentials.length && t(p`${credentials.join(", ")} ${either(credentials.length > 1, "son ficheros", "es un fichero")} de credenciales: es entorno de la máquina, no `,
+        "contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar"),
+      others.length && t(p`${others.join(", ")} ${either(others.length > 1, "no se miden", "no se mide")} en las instantáneas (directorio generado, de dependencias o de otro `,
+        "repositorio) y no se puede congelar"),
     ].filter(Boolean).join("; ")}`);
   }
   const scm = snapshotPaths(root);
@@ -334,7 +334,7 @@ export function storedContent(root, path, digest) {
   const object = join(snapshotPaths(root).objects, digest);
   if (existsSync(object)) {
     const bytes = readFileSync(object);
-    if (sha256(bytes) !== digest) throw tampered(`.Nilo/scm/objects/${digest}`, `no es el contenido de ${path} que nombra`);
+    if (sha256(bytes) !== digest) throw tampered(`.Nilo/scm/objects/${digest}`, t`no es el contenido de ${path} que nombra`);
     return bytes;
   }
   const file = join(root, path);

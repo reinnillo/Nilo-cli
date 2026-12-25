@@ -5,6 +5,7 @@
  */
 
 /** Quita del texto los secretos con formato conocido. */
+import { t } from "#core/texts";
 export function redactUntrustedText(value) {
   return String(value)
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
@@ -22,10 +23,10 @@ export function redactUntrustedText(value) {
 export const MAX_UNTRUSTED_CHARS = 16 * 1024;
 
 /** El texto redactado, en NFC y sin caracteres de control; vacío o demasiado largo es un error. */
-export function normalizeUntrustedText(value, field = "contenido", { max = MAX_UNTRUSTED_CHARS } = {}) {
+export function normalizeUntrustedText(value, field = t("contenido"), { max = MAX_UNTRUSTED_CHARS } = {}) {
   const text = redactUntrustedText(value).normalize("NFC").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
-  if (!text.trim()) throw new Error(`${field} vacío`);
-  if (text.length > max) throw new Error(`${field} excede ${max} caracteres`);
+  if (!text.trim()) throw new Error(t`${field} vacío`);
+  if (text.length > max) throw new Error(t`${field} excede ${max} caracteres`);
   return text;
 }
 

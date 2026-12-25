@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { exists } from "#core/paths";
 import { EXTERNAL_ENV } from "#agents/roles";
 import { assertAttended, machinePaths } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * Los navegadores que el propietario autorizó a actuar desde la página (IW1,
@@ -55,12 +56,12 @@ async function change(env, now, update) {
 /** Autorizar es de una persona: ni una sesión desatendida ni un run lo hacen por ella. */
 export function assertPerson(env, action) {
   assertAttended(env, action);
-  if (env[EXTERNAL_ENV]) throw refused("VIEW-OWNER-ONLY", `${action} es del propietario, y lo está pidiendo un agente`);
+  if (env[EXTERNAL_ENV]) throw refused("VIEW-OWNER-ONLY", t`${action} es del propietario, y lo está pidiendo un agente`);
 }
 
 /** Un código nuevo para la página de `root`: sustituye al que hubiera sin usar. */
 export async function issueCode(root, { env = process.env, now = new Date() } = {}) {
-  assertPerson(env, "autorizar un navegador");
+  assertPerson(env, t("autorizar un navegador"));
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const salt = randomBytes(16).toString("hex");
   const expires = new Date(now.getTime() + CODE_MINUTES * 60_000).toISOString();
@@ -77,12 +78,12 @@ export async function pairBrowser(root, { code, name, port, order = "nilo view:a
   const key = randomBytes(32).toString("base64url");
   const outcome = await change(env, now, (store) => {
     const pending = store.codes.find((entry) => entry.root === root);
-    if (!pending) return { reason: `ese código ya se usó o caducó: pide otro con ${order}` };
+    if (!pending) return { reason: t`ese código ya se usó o caducó: pide otro con ${order}` };
     if (!same(slowDigest(typed, pending.salt), pending.hash)) {
       pending.attempts += 1;
-      if (pending.attempts < CODE_ATTEMPTS) return { reason: "ese no es el código que salió en tu terminal" };
+      if (pending.attempts < CODE_ATTEMPTS) return { reason: t("ese no es el código que salió en tu terminal") };
       store.codes = store.codes.filter((entry) => entry !== pending);
-      return { reason: `demasiados intentos: pide otro código con ${order}` };
+      return { reason: t`demasiados intentos: pide otro código con ${order}` };
     }
     store.codes = store.codes.filter((entry) => entry !== pending);
     const browser = { id: randomBytes(4).toString("hex"), root, name, port, cookie: digest(cookie), key: digest(key), paired_at: now.toISOString(), seen_at: now.toISOString() };
@@ -115,7 +116,7 @@ export async function revokeBrowsers(root, id = null, { env = process.env, now =
     store.browsers = store.browsers.filter((entry) => !leaving.includes(entry));
     return leaving.map((entry) => entry.id);
   });
-  if (id !== null && !gone.length) throw refused("VIEW-BROWSER-UNKNOWN", `ningún navegador autorizado de este proyecto es ${id}`);
+  if (id !== null && !gone.length) throw refused("VIEW-BROWSER-UNKNOWN", t`ningún navegador autorizado de este proyecto es ${id}`);
   return { revoked: gone };
 }
 

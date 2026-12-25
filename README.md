@@ -22,7 +22,7 @@ Then open Claude Code or Codex in that folder and ask for what you want.
 
 ![Nilo's local view, showing token usage by provider over time](Nilo/docs/img/nilo-view.png)
 
-> Nilo itself still speaks Spanish: its commands, the local view and the instructions it gives your agents.
+> Nilo speaks English and Spanish: it uses your computer's language, and `nilo language` changes it.
 
 The product lives in [`Nilo/`](Nilo). Nilo's own code is [MIT licensed](LICENSE); third-party components are listed in
 their [notices](Nilo/assets/view/vendor/LICENSES.md).

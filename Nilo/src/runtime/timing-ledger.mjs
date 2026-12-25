@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
+import { t } from "#core/texts";
 
 /** Etapas observadas por sus dueños. Una revisión sustituye a la anterior por id.
  * Los intervalos pueden solaparse: ciclo, claim y herramienta no se suman.
@@ -16,7 +17,7 @@ export async function recordStages(root, stages) {
   if (!stages.length) return [];
   const lines = stages.map((stage) => {
     if (!STAGE_KINDS.includes(stage?.kind) || typeof stage.id !== "string" || !stage.id
-      || typeof stage.source !== "string" || !stage.source) throw new Error("TIMING-STAGE-INVALID: faltan id, kind o source válidos");
+      || typeof stage.source !== "string" || !stage.source) throw new Error(t("TIMING-STAGE-INVALID: faltan id, kind o source válidos"));
     const started = stage.started_at ?? null;
     const ended = stage.ended_at ?? null;
     for (const value of [started, ended]) {
@@ -27,7 +28,7 @@ export async function recordStages(root, stages) {
     // no una regla de autorización: medir nunca convierte una recuperación válida en un rechazo.
     return { ...stage, unit: stage.unit ?? null, delegation: stage.delegation ?? null,
       started_at: started, ended_at: ended, duration_ms: duration !== null && duration >= 0 ? duration : null,
-      ...(duration !== null && duration < 0 ? { unmeasured: "el final informado precede al inicio" } : {}) };
+      ...(duration !== null && duration < 0 ? { unmeasured: t("el final informado precede al inicio") } : {}) };
   });
   await mkdir(join(harnessPaths(root).runtime, "metrics"), { recursive: true });
   await withLock(harnessPaths(root).locks, "timing-ledger", () => appendFile(timingLedgerPath(root), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, "utf8"));

@@ -1,3 +1,4 @@
+import { t } from "../src/core/texts.mjs";
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -36,12 +37,12 @@ export function agentLaunchCommand({ provider, project, ...system } = {}) {
  */
 export function accountConnectCommand({ provider, name, project, ...system } = {}) {
   const { command } = providerOfKind(provider, "cli");
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name ?? "") || name === "default") throw new Error("Escribe un nombre corto, sólo con letras sin acentos y números, como «trabajo»");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name ?? "") || name === "default") throw new Error(t("Escribe un nombre corto, sólo con letras sin acentos y números, como «trabajo»"));
   return terminalCommand({ words: ["nilo", "account:connect", name, "--provider", command], project, ...system });
 }
 
 function terminalCommand({ words, project, platform = process.platform, path = process.env.PATH ?? "", comSpec = process.env.ComSpec, exists = onPath }) {
-  if (typeof project !== "string" || !project) throw new Error("Primero prepara el proyecto");
+  if (typeof project !== "string" || !project) throw new Error(t("Primero prepara el proyecto"));
   const options = { cwd: project, detached: true, stdio: "ignore", windowsHide: false };
   if (platform === "win32") {
     // Con detached, Windows le da a cmd su propia ventana de consola; /k la deja abierta al salir del agente.

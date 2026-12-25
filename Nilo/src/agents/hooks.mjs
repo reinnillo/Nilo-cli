@@ -1,4 +1,5 @@
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { p, t } from "#core/texts";
 import { DELICATE_FILTER, SECRET_READ_RULES } from "#governance/delicate-actions";
 import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -120,13 +121,13 @@ export const hooksFor = (provider) => HOOKS.filter((entry) => entry.providers.in
  * tiene máximo conocido.
  */
 export const HOST_EVENTS = Object.freeze({
-  claude: Object.freeze({ verified: null, source: "documentación de hooks de Claude Code",
+  claude: Object.freeze({ verified: null, source: t("documentación de hooks de Claude Code"),
     events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact",
       "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd", "Notification"]) }),
-  codex: Object.freeze({ verified: "0.159.0", source: "eventos y validaciones del binario de Codex CLI 0.159.0 (Windows)",
+  codex: Object.freeze({ verified: "0.159.0", source: t("eventos y validaciones del binario de Codex CLI 0.159.0 (Windows)"),
     events: Object.freeze(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact",
       "SubagentStart", "SubagentStop", "Stop", "SessionEnd", "Interrupt"]),
-    max_timeout: Object.freeze({ verified: "0.180.0", source: "SESSION_END_MAX_TIMEOUT_SEC del código de Codex CLI 0.180.0",
+    max_timeout: Object.freeze({ verified: "0.180.0", source: t("SESSION_END_MAX_TIMEOUT_SEC del código de Codex CLI 0.180.0"),
       seconds: Object.freeze({ SessionEnd: 3, Interrupt: 3 }) }) }),
 });
 
@@ -137,16 +138,16 @@ export const HOST_EVENTS = Object.freeze({
  * (confianza, aprobación, versión). Cada garantía nombra los handlers que la dan.
  */
 const HOOK_GUARANTEES = Object.freeze({
-  session: { handlers: ["session", "codexSession"], description: "sesión del orchestrator abierta con el session_id del host" },
-  context: { handlers: ["context"], description: "reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente" },
-  autonomy: { handlers: ["autonomy", "codexAutonomy"], description: "presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión" },
-  subagent: { handlers: ["subagent"], description: "registro de subagentes vivos y sus métricas" },
-  usage: { handlers: ["usage", "codexUsage"], description: "consumo de la sesión principal en el registro de consumo, al terminar cada turno" },
-  limit: { handlers: ["failure", "codexUsage"], description: "cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve" },
-  claim: { handlers: ["claim"], description: "claim ligado al agent_id del subagente que lo toma" },
-  credentials: { handlers: ["credentials"], description: "credenciales completadas desde el claim de quien llama" },
-  write: { handlers: ["write", "codexTool"], description: "write gate de reservas (sólo deniega; permitir lo decide el host)" },
-  git: { handlers: ["git", "codexTool"], description: "identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta" },
+  session: { handlers: ["session", "codexSession"], description: t("sesión del orchestrator abierta con el session_id del host") },
+  context: { handlers: ["context"], description: t("reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente") },
+  autonomy: { handlers: ["autonomy", "codexAutonomy"], description: t("presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión") },
+  subagent: { handlers: ["subagent"], description: t("registro de subagentes vivos y sus métricas") },
+  usage: { handlers: ["usage", "codexUsage"], description: t("consumo de la sesión principal en el registro de consumo, al terminar cada turno") },
+  limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
+  claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
+  credentials: { handlers: ["credentials"], description: t("credenciales completadas desde el claim de quien llama") },
+  write: { handlers: ["write", "codexTool"], description: t("write gate de reservas (sólo deniega; permitir lo decide el host)") },
+  git: { handlers: ["git", "codexTool"], description: t("identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta") },
 });
 
 export function providerGuarantees(provider) {
@@ -160,7 +161,7 @@ export function providerGuarantees(provider) {
     unsupported: entries.filter((entry) => !entry.hooked).map(({ guarantee, description }) => ({ guarantee, description })),
     host_events: { verified: host?.verified ?? null, source: host?.source ?? null,
       used: [...used], unused: (host?.events ?? []).filter((event) => !used.has(event)) },
-    note: "un hook instalado no prueba que el host lo ejecute; sin hook la garantía no existe en este proveedor" };
+    note: t("un hook instalado no prueba que el host lo ejecute; sin hook la garantía no existe en este proveedor") };
 }
 
 /**
@@ -527,8 +528,8 @@ export async function agentIntegrationFiles(project) {
 const CODEX_HOOKS_GITIGNORE = "/.codex/hooks.json";
 
 /** Lo que Codex exige antes de cargar los hooks de un proyecto: es una frontera de seguridad del propietario. */
-export const CODEX_TRUST = "Codex sólo carga estos hooks en un proyecto de confianza y después de aprobarlos una vez en /hooks; "
-  + "hasta entonces la sesión no sigue sola sin el propietario.";
+export const CODEX_TRUST = t("Codex sólo carga estos hooks en un proyecto de confianza y después de aprobarlos una vez en /hooks; ",
+  "hasta entonces la sesión no sigue sola sin el propietario.");
 
 const readText = async (path) => ((await exists(path)) ? readFile(path, "utf8") : null);
 
@@ -583,7 +584,7 @@ export async function codexProtectionSlots(root) {
   let record;
   try { record = await readJson(paths.record); }
   catch (error) { return { status: "unknown", slots: [], why: error.message }; }
-  if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", slots: [], why: "falta el Node registrado para los hooks" };
+  if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", slots: [], why: t("falta el Node registrado para los hooks") };
   const definition = hooksFor("codex").find((entry) => entry.handler === "codexTool");
   const expected = hookEntry("codex", definition, join(paths.hooks, HANDLERS[definition.handler].file), record.runtime);
   const slots = matchingHookSlots(document, definition.event, expected);
@@ -606,19 +607,19 @@ export async function agentIntegrationStatus(project = ".") {
     record = await readOptional(paths.record);
     local = await readOptional(paths.local);
   } catch (error) {
-    return { status: "stale", detail: `la configuración de la integración no se puede leer: ${error.message}`, command: fix };
+    return { status: "stale", detail: t`la configuración de la integración no se puede leer: ${error.message}`, command: fix };
   }
   const hooked = Object.values(local?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook));
   if (!record || !hooked) {
-    return { status: "missing", detail: "la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json", command: fix };
+    return { status: "missing", detail: t("la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json"), command: fix };
   }
   // La memoria del proyecto (M1, 17.0.0): una ruta de esta máquina que deja de valer si la instalación se mueve.
   if (await duplicateMemoryDirectory(root, local.autoMemoryDirectory)) {
     const written = record.written?.claude;
     const ownedByNilo = !record.written || written?.autoMemoryDirectory === local.autoMemoryDirectory;
     return ownedByNilo
-      ? { status: "stale", detail: `la memoria automática duplica el índice ${MEMORY_DIRECTORY} que Nilo entrega`, command: fix }
-      : { status: "stale", detail: `la configuración propia autoMemoryDirectory apunta a ${MEMORY_DIRECTORY} y duplica el índice; cambia esa ruta en .claude/settings.local.json` };
+      ? { status: "stale", detail: t`la memoria automática duplica el índice ${MEMORY_DIRECTORY} que Nilo entrega`, command: fix }
+      : { status: "stale", detail: t`la configuración propia autoMemoryDirectory apunta a ${MEMORY_DIRECTORY} y duplica el índice; cambia esa ruta en .claude/settings.local.json` };
   }
   // Codex (X2, 12.0.0): sus hooks y su configuración son parte de la misma integración.
   let codexHooks;
@@ -627,29 +628,29 @@ export async function agentIntegrationStatus(project = ".") {
     codexHooks = await readOptional(paths.codexHooks);
     codexConfig = await readText(paths.codexConfig);
   } catch (error) {
-    return { status: "stale", detail: `la configuración de Codex no se puede leer: ${error.message}`, command: fix };
+    return { status: "stale", detail: t`la configuración de Codex no se puede leer: ${error.message}`, command: fix };
   }
   if (!Object.values(codexHooks?.hooks ?? {}).some((entries) => (entries ?? []).some(isNiloHook)) || !hasNiloSettings(codexConfig ?? "")) {
-    return { status: "missing", detail: "la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada", command: fix };
+    return { status: "missing", detail: t("la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada"), command: fix };
   }
   if (typeof record.runtime !== "string" || !record.runtime || !(await exists(record.runtime))) {
-    return { status: "stale", detail: "no está registrado o ya no existe el Node con el que se instalaron los hooks", command: fix };
+    return { status: "stale", detail: t("no está registrado o ya no existe el Node con el que se instalaron los hooks"), command: fix };
   }
   for (const entry of hooksFor("codex")) {
     const expected = hookEntry("codex", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
     const present = matchingHookSlots(codexHooks, entry.event, expected).length > 0;
-    if (!present) return { status: "stale", detail: `el hook ${entry.event} de Codex falta o tiene un comando o un plazo desactualizado`, command: fix };
+    if (!present) return { status: "stale", detail: t`el hook ${entry.event} de Codex falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
   // Los de Claude Code igual (1.3.0): uno escrito como línea de shell no corre en PowerShell.
   for (const entry of hooksFor("claude")) {
     const expected = hookEntry("claude", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
-    if (!matchingHookSlots(local, entry.event, expected).length) return { status: "stale", detail: `el hook ${entry.event} de Claude Code falta o tiene un comando o un plazo desactualizado`, command: fix };
+    if (!matchingHookSlots(local, entry.event, expected).length) return { status: "stale", detail: t`el hook ${entry.event} de Claude Code falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
   if (record.version !== VERSION) {
-    return { status: "stale", detail: `la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };
+    return { status: "stale", detail: t`la integración la escribió Nilo ${record.version}; el CLI es ${VERSION}`, command: fix };
   }
   if (record.cli !== cliEntry() || !(await exists(record.cli))) {
-    return { status: "stale", detail: `los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
+    return { status: "stale", detail: t`los handlers citan un CLI que ya no está ahí (${record.cli})`, command: fix };
   }
   // Los hooks instalados son los que genera esta versión (I3, 21.1.0): uno que falta
   // o difiere ya no hace lo que Nilo cree que hace (el gate, el reanclaje, la autonomía).
@@ -658,16 +659,16 @@ export async function agentIntegrationStatus(project = ".") {
     if ((await readText(entry.path)) !== entry.content) drifted.push(relative(root, entry.path).replaceAll("\\", "/"));
   }
   if (drifted.length) {
-    return { status: "stale", code: "AGENT-HOOKS-DRIFT", detail: `${drifted.join(", ")} no es lo que genera Nilo ${VERSION} (falta o cambió después de escribirse, `
-      + "por una edición o por otra versión): nilo agents:hooks:sync --apply los repone", command: "nilo agents:hooks:sync --apply" };
+    return { status: "stale", code: "AGENT-HOOKS-DRIFT", detail: t(p`${drifted.join(", ")} no es lo que genera Nilo ${VERSION} (falta o cambió después de escribirse, `,
+      "por una edición o por otra versión): nilo agents:hooks:sync --apply los repone"), command: "nilo agents:hooks:sync --apply" };
   }
   // Los perfiles nativos (M3, 14.0.0) son parte de la integración: sin ellos el lanzamiento no tiene tipo que nombrar.
   let profiles;
   try { profiles = await nativeProfilesPlan(root); } catch (error) {
-    return { status: "stale", detail: `los perfiles nativos no se pueden leer: ${error.message}`, command: fix };
+    return { status: "stale", detail: t`los perfiles nativos no se pueden leer: ${error.message}`, command: fix };
   }
   if (profiles.write.length) {
-    return { status: "stale", detail: `faltan o están desfasados los perfiles nativos ${profiles.write.map((entry) => `nilo-${entry.role}`).join(", ")} en .claude/agents`, command: fix };
+    return { status: "stale", detail: t`faltan o están desfasados los perfiles nativos ${profiles.write.map((entry) => `nilo-${entry.role}`).join(", ")} en .claude/agents`, command: fix };
   }
   return { status: "current" };
 }

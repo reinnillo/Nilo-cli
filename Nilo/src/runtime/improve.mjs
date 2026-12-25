@@ -11,6 +11,7 @@ import { cancelled, confirm } from "#core/dialog";
 import { RECEIVER, improvePaths } from "#core/improve-ledger";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
+import { t } from "#core/texts";
 import { VERSION } from "#core/version";
 import { FAILURE_CAUSES } from "#execution/failure-taxonomy";
 import { IMPROVE_ARCHITECTURES, IMPROVE_FORMAT, IMPROVE_MAX_BYTES, IMPROVE_MAX_ROWS, IMPROVE_OTHER, IMPROVE_PROVIDERS, IMPROVE_SYSTEMS, shipmentProblems } from "#runtime/improve-format";
@@ -81,7 +82,7 @@ async function currentDraft(paths, { env, now, refresh = false, keep = true }) {
   // Lo que no cabe se deja fuera por lo que menos se repite, no se corta por la mitad.
   while (Buffer.byteLength(JSON.stringify(next)) > IMPROVE_MAX_BYTES) (next.rows.length ? next.rows : next.causes).pop();
   const wrong = shipmentProblems(next);
-  if (wrong.length) throw new Error(`IMPROVE-SHIPMENT-INVALID: el envío no cumple su propio formato (${wrong.join(", ")}); no se envía nada`);
+  if (wrong.length) throw new Error(t`IMPROVE-SHIPMENT-INVALID: el envío no cumple su propio formato (${wrong.join(", ")}); no se envía nada`);
   if (!keep) return next;
   await writeJsonAtomic(paths.draft, next);
   await rm(paths.taken, { force: true });
@@ -99,30 +100,30 @@ const something = (draft) => draft.rows.length + draft.causes.length > 0;
 export async function improveStatus({ env = process.env, now = new Date(), receiver = RECEIVER } = {}) {
   return locked(env, async (paths) => {
     const choice = await stored(paths.choice); const answer = answerOf(choice);
-    if (answer === "declined") return { status: answer, receiver, at: choice.at, why: "Dijiste que no: Nilo no cuenta ni envía nada. Si cambias de idea: nilo improve --yes" };
+    if (answer === "declined") return { status: answer, receiver, at: choice.at, why: t("Dijiste que no: Nilo no cuenta ni envía nada. Si cambias de idea: nilo improve --yes") };
     const shipment = await currentDraft(paths, { env, now, refresh: answer !== "accepted", keep: Boolean(receiver) });
     const last = await stored(paths.sent);
     return { status: receiver ? answer : "not-ready", receiver, shipment, has_something: something(shipment), ...(last?.shipment ? { last_sent: { at: last.sent_at, shipment: last.shipment } } : {}),
-      why: !receiver ? "Todavía no hay quien reciba estos envíos: Nilo no cuenta tus errores, no pregunta y no envía nada. Esto es sólo la forma que tendrían."
-        : answer === "accepted" ? "Se envía como mucho una vez al día, y sólo si hay algo que contar." : "No se ha enviado nada. Esto es, exactamente, lo que saldría si aceptas." };
+      why: !receiver ? t("Todavía no hay quien reciba estos envíos: Nilo no cuenta tus errores, no pregunta y no envía nada. Esto es sólo la forma que tendrían.")
+        : answer === "accepted" ? t("Se envía como mucho una vez al día, y sólo si hay algo que contar.") : t("No se ha enviado nada. Esto es, exactamente, lo que saldría si aceptas.") };
   });
 }
 
 /** La respuesta del propietario. Un «no» borra lo pendiente y el número de esta instalación. */
 export async function answerImprove({ answer, env = process.env, now = new Date(), receiver = RECEIVER } = {}) {
-  if (!["accepted", "declined", "later"].includes(answer)) throw new Error("IMPROVE-ANSWER: --yes (sí), --decline (no, y borra lo pendiente) o --later (más tarde)");
+  if (!["accepted", "declined", "later"].includes(answer)) throw new Error(t("IMPROVE-ANSWER: --yes (sí), --decline (no, y borra lo pendiente) o --later (más tarde)"));
   // Decir que no puede cualquiera; que sí, sólo una persona que lo ha leído.
   if (answer === "accepted") {
-    if (!receiver) throw new Error("IMPROVE-NOT-READY: todavía no hay quien reciba estos envíos, así que no hay nada que aceptar. Nilo no envía nada");
-    if (nobodyToAsk(env) || env[CHAT_ENV]) throw new Error("IMPROVE-OWNER-ONLY: aceptar que Nilo envíe algo es del propietario; pregúntaselo a él");
+    if (!receiver) throw new Error(t("IMPROVE-NOT-READY: todavía no hay quien reciba estos envíos, así que no hay nada que aceptar. Nilo no envía nada"));
+    if (nobodyToAsk(env) || env[CHAT_ENV]) throw new Error(t("IMPROVE-OWNER-ONLY: aceptar que Nilo envíe algo es del propietario; pregúntaselo a él"));
   }
   return locked(env, async (paths) => {
     const before = await stored(paths.choice);
     if (answer === "declined") for (const path of [paths.counts, paths.taken, paths.draft, paths.sent]) await rm(path, { force: true });
     const install = answer === "accepted" ? before?.install ?? (await currentDraft(paths, { env, now })).install : null;
     await writeJsonAtomic(paths.choice, { schema_version: "1.0.0", answer, at: now.toISOString(), ...(install ? { install } : {}) });
-    return { status: answer, why: answer === "accepted" ? "Gracias. Se envía como mucho una vez al día. Lo ves con nilo improve, y lo paras con nilo improve --decline"
-      : answer === "declined" ? "Hecho: Nilo no envía nada, y ya borró lo que tenía contado y el número de esta instalación." : `Te lo vuelve a proponer dentro de ${IMPROVE_LATER_DAYS} días, si algo falla.` };
+    return { status: answer, why: answer === "accepted" ? t("Gracias. Se envía como mucho una vez al día. Lo ves con nilo improve, y lo paras con nilo improve --decline")
+      : answer === "declined" ? t("Hecho: Nilo no envía nada, y ya borró lo que tenía contado y el número de esta instalación.") : t`Te lo vuelve a proponer dentro de ${IMPROVE_LATER_DAYS} días, si algo falla.` };
   });
 }
 
@@ -137,9 +138,9 @@ export async function improveOffer({ env = process.env, now = new Date(), receiv
   if (["accepted", "declined"].includes(choice?.answer) || (choice?.answer === "later" && within(choice.at, IMPROVE_LATER_DAYS, now))) return null;
   const draft = await stored(paths.draft);
   if (!existsSync(paths.counts) && !existsSync(paths.taken) && !(draft && something(draft))) return null;
-  return { question: "Nilo ha dado algún error. ¿Quieres enviar a quien lo mantiene qué errores te da, para que se arreglen? Nunca nada de tu proyecto.", receiver: receiver.name,
+  return { question: t("Nilo ha dado algún error. ¿Quieres enviar a quien lo mantiene qué errores te da, para que se arreglen? Nunca nada de tu proyecto."), receiver: receiver.name,
     show: "nilo improve", commands: { yes: "nilo improve --yes", later: "nilo improve --later", no: "nilo improve --decline" }, guide: "harness-feedback",
-    why: "enséñale antes lo que da nilo improve, que es el envío exacto; pregúntaselo una vez con tu herramienta de preguntas y corre el comando de su respuesta" };
+    why: t("enséñale antes lo que da nilo improve, que es el envío exacto; pregúntaselo una vez con tu herramienta de preguntas y corre el comando de su respuesta") };
 }
 
 /**
@@ -150,15 +151,15 @@ export async function askImprove({ ui, env = process.env, now = new Date(), rece
   try {
     if (!receiver || nobodyToAsk(env) || await stored(improvePaths(env).choice)) return null;
     const { shipment } = await improveStatus({ env, now, receiver });
-    ui.say([{ title: "Ayudar a mejorar Nilo" }, `Te lo recomiendo: cuando Nilo falle, ${receiver.name} sabrá qué error fue y podrá arreglarlo sin que escribas nada. Sale como mucho una vez al día, y nunca lleva nada de tu proyecto. Esto es todo lo que se enviaría hoy:`,
-      { text: JSON.stringify(shipment), color: "dim" }, { text: `Quién lo recibe y qué hace con ello: ${receiver.notice}`, color: "dim" }]);
-    const accepted = await confirm(ui, "¿Quieres ayudar enviando esto?", false);
+    ui.say([{ title: t("Ayudar a mejorar Nilo") }, t`Te lo recomiendo: cuando Nilo falle, ${receiver.name} sabrá qué error fue y podrá arreglarlo sin que escribas nada. Sale como mucho una vez al día, y nunca lleva nada de tu proyecto. Esto es todo lo que se enviaría hoy:`,
+      { text: JSON.stringify(shipment), color: "dim" }, { text: t`Quién lo recibe y qué hace con ello: ${receiver.notice}`, color: "dim" }]);
+    const accepted = await confirm(ui, t("¿Quieres ayudar enviando esto?"), false);
     if (accepted) await answerImprove({ answer: "accepted", env, now, receiver });
     else await locked(env, (paths) => writeJsonAtomic(paths.choice, { schema_version: "1.0.0", answer: "asked", at: now.toISOString() }));
-    ui.say([accepted ? { status: "ok", text: "Gracias. Lo ves y lo paras cuando quieras con nilo improve" } : { text: "No se envía nada. Si cambias de idea: nilo improve", color: "dim" }]);
+    ui.say([accepted ? { status: "ok", text: t("Gracias. Lo ves y lo paras cuando quieras con nilo improve") } : { text: t("No se envía nada. Si cambias de idea: nilo improve"), color: "dim" }]);
     return accepted ? "accepted" : null;
   } catch (error) {
-    if (!cancelled(error)) ui.say([{ status: "warn", text: `${error.message}. No se envía nada` }]);
+    if (!cancelled(error)) ui.say([{ status: "warn", text: t`${error.message}. No se envía nada` }]);
     return null;
   }
 }
@@ -189,20 +190,20 @@ export async function launchImprove({ env = process.env, now = new Date(), recei
  */
 export async function sendImprove({ env = process.env, now = new Date(), receiver = RECEIVER, post = fetch } = {}) {
   return locked(env, async (paths) => {
-    if (!await due(paths, { now, receiver })) return { sent: false, why: "hoy no toca enviar nada" };
+    if (!await due(paths, { now, receiver })) return { sent: false, why: t("hoy no toca enviar nada") };
     const shipment = await currentDraft(paths, { env, now });
     const last = await stored(paths.sent) ?? {};
     await writeJsonAtomic(paths.sent, { ...last, tried_at: now.toISOString() });
-    if (!something(shipment)) return { sent: false, why: "no hay nada que contar" };
+    if (!something(shipment)) return { sent: false, why: t("no hay nada que contar") };
     let status;
     try {
       const response = await post(receiver.url, { method: "POST", redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify(shipment), signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
       status = response.status; await response.body?.cancel();
-    } catch { return { sent: false, why: "no hubo conexión: se intenta otro día" }; }
+    } catch { return { sent: false, why: t("no hubo conexión: se intenta otro día") }; }
     const arrived = status === 200 || status === 201;
-    if (!arrived && ![400, 413].includes(status)) return { sent: false, why: `quien recibe contestó ${status}: se intenta otro día` };
+    if (!arrived && ![400, 413].includes(status)) return { sent: false, why: t`quien recibe contestó ${status}: se intenta otro día` };
     await rm(paths.draft, { force: true });
     if (arrived) await writeJsonAtomic(paths.sent, { tried_at: now.toISOString(), sent_at: now.toISOString(), shipment });
-    return arrived ? { sent: true, shipment } : { sent: false, why: `quien recibe no lo admite (${status}): se descarta` };
+    return arrived ? { sent: true, shipment } : { sent: false, why: t`quien recibe no lo admite (${status}): se descarta` };
   });
 }

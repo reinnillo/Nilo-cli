@@ -1,4 +1,5 @@
 import { resolveProject } from "#core/paths";
+import { t, toOwner } from "#core/texts";
 import { readHistory } from "#work/history-store";
 import { requireAuthorization } from "#work/human-gate";
 
@@ -10,18 +11,18 @@ import { requireAuthorization } from "#work/human-gate";
  * Ahora el claim pregunta al Human-Gate: si no hay pregunta, Nilo la añade y la
  * unit espera; si la respuesta es no, la prueba no se hace.
  */
-export const ACTIVE_TEST_QUESTION = "¿Autorizas que Nilo haga pruebas de ataque reales para comprobar la seguridad de este trabajo?";
+export const ACTIVE_TEST_QUESTION = toOwner(() => t("¿Autorizas que Nilo haga pruebas de ataque reales para comprobar la seguridad de este trabajo?"));
 
 export function activeTestAuthorization(root, id) {
-  return requireAuthorization(root, id, { header: "Seguridad", question: ACTIVE_TEST_QUESTION });
+  return requireAuthorization(root, id, { header: () => t("Seguridad"), question: ACTIVE_TEST_QUESTION });
 }
 
 export async function verifySecurityRetestPrerequisite(project = ".", id) {
   const root = await resolveProject(project);
   const history = await readHistory(root, id);
-  if (!history) return { ok: false, errors: ["no existe historial de auditoria"] };
+  if (!history) return { ok: false, errors: [t("no existe historial de auditoria")] };
   const certified = [...(history.events ?? [])].reverse().find((event) => event.role === "auditor" && event.outcome === "PASS");
   return certified
     ? { ok: true, errors: [], auditor_event: certified }
-    : { ok: false, errors: ["mitigacion sin certificacion PASS del auditor"] };
+    : { ok: false, errors: [t("mitigacion sin certificacion PASS del auditor")] };
 }

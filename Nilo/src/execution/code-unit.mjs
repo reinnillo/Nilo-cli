@@ -1,6 +1,7 @@
 import { usageError } from "#core/error-class";
 import { UNIT_REF, UPPER_ID, describePattern } from "#core/json";
 import { safeRelativePath, scopedRelativePath } from "#core/paths";
+import { either, p, t } from "#core/texts";
 
 /**
  * Unit de código: el contrato que recibe un implementador antes de tocar nada.
@@ -65,8 +66,8 @@ function braceAlternatives(pattern) {
  */
 export const CODE_UNIT_INTENTS = Object.freeze(["change", "refactor"]);
 
-/** Lo que una reorganización declara que no hace: el comportamiento no cambia. */
-const PRESERVES_BEHAVIOR = /cambiar el comportamiento/i;
+/** Lo que una reorganización declara que no hace: el comportamiento no cambia. En el idioma en que se escriba la unit. */
+const PRESERVES_BEHAVIOR = /cambiar el comportamiento|chang(?:e|es|ing) (?:the |any |its )?(?:\w+ )?behaviou?r/i;
 
 /**
  * Una salida que declara comportamiento nuevo (una funcionalidad, una ruta, una
@@ -74,7 +75,7 @@ const PRESERVES_BEHAVIOR = /cambiar el comportamiento/i;
  * lo es: los archivos no son comportamiento. La prueba de que conserva lo que
  * hacía la da la aceptación en la base y en el candidato, no este texto.
  */
-const NEW_BEHAVIOR = /\b(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\s+nuev[oa]s?\b|\bnuev[oa]s?\s+(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\b/i;
+const NEW_BEHAVIOR = /\b(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\s+nuev[oa]s?\b|\bnuev[oa]s?\s+(?:funcionalidad|comportamiento|capacidad|endpoint|ruta|pantalla|opci[oó]n|campo|comando|flag)\b|\bnew\s+(?:\w+\s+)?(?:feature|functionality|behaviou?r|capability|endpoint|route|screen|page|option|field|command|flag)s?\b/i;
 
 const SHAPE = Object.freeze({
   "": ["id", "title", "intent", "objective", "scope", "contract", "implementation_guidance", "acceptance", "external_contract_refs"],
@@ -87,19 +88,19 @@ const SHAPE = Object.freeze({
 
 function objectAt(value, label, errors) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    errors.push(`${label || "la unit"} debe ser un objeto`);
+    errors.push(t`${label || t("la unit")} debe ser un objeto`);
     return null;
   }
   const allowed = SHAPE[label] ?? [];
   for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) errors.push(`${label ? `${label}.` : ""}${key} es una clave desconocida`);
+    if (!allowed.includes(key)) errors.push(t`${label ? `${label}.` : ""}${key} es una clave desconocida`);
   }
   return value;
 }
 
 function textAt(value, label, minimum, errors) {
   if (typeof value !== "string" || value.trim().length < minimum) {
-    errors.push(`${label} debe ser texto de al menos ${minimum} caracteres útiles`);
+    errors.push(t`${label} debe ser texto de al menos ${minimum} caracteres útiles`);
     return null;
   }
   return value.trim();
@@ -117,22 +118,22 @@ function repeated(list) {
 
 function textListAt(value, label, minimum, errors) {
   if (!Array.isArray(value)) {
-    errors.push(`${label} debe ser una lista de textos no vacíos`);
+    errors.push(t`${label} debe ser una lista de textos no vacíos`);
     return [];
   }
   const list = [];
   value.forEach((entry, index) => {
-    if (typeof entry !== "string" || !entry.trim()) errors.push(`${label}[${index}] debe ser texto no vacío`);
+    if (typeof entry !== "string" || !entry.trim()) errors.push(t`${label}[${index}] debe ser texto no vacío`);
     else list.push(entry.trim());
   });
-  if (list.length < minimum) errors.push(`${label} exige al menos ${minimum} entrada${minimum === 1 ? "" : "s"}`);
-  for (const duplicate of repeated(list)) errors.push(`${label} repite la entrada: ${duplicate}`);
+  if (list.length < minimum) errors.push(t`${label} exige al menos ${minimum} entrada${either(minimum === 1, "", "s")}`);
+  for (const duplicate of repeated(list)) errors.push(t`${label} repite la entrada: ${duplicate}`);
   return list;
 }
 
 function pathListAt(value, label, minimum, errors) {
   if (!Array.isArray(value)) {
-    errors.push(`${label} debe ser una lista de rutas relativas al proyecto`);
+    errors.push(t`${label} debe ser una lista de rutas relativas al proyecto`);
     return [];
   }
   const list = [];
@@ -141,17 +142,17 @@ function pathListAt(value, label, minimum, errors) {
       const path = scopedRelativePath(entry, `${label}[${index}]`);
       if (BRACE_SYNTAX.test(path)) {
         const alternatives = braceAlternatives(path);
-        errors.push(`${label}[${index}] usa expansión de llaves, sintaxis no soportada por el alcance: ${path}`
-          + `; declara una entrada por alternativa`
-          + (alternatives.length ? ` (${alternatives.join(" y ")})` : ""));
+        errors.push(t(p`${label}[${index}] usa expansión de llaves, sintaxis no soportada por el alcance: ${path}`,
+          `; declara una entrada por alternativa`)
+          + (alternatives.length ? ` (${alternatives.join(t(" y "))})` : ""));
       }
       list.push(path);
     } catch (error) {
       errors.push(error.message);
     }
   });
-  if (list.length < minimum) errors.push(`${label} exige al menos ${minimum} ruta${minimum === 1 ? "" : "s"}`);
-  for (const duplicate of repeated(list)) errors.push(`${label} repite la ruta: ${duplicate}`);
+  if (list.length < minimum) errors.push(t`${label} exige al menos ${minimum} ruta${either(minimum === 1, "", "s")}`);
+  for (const duplicate of repeated(list)) errors.push(t`${label} repite la ruta: ${duplicate}`);
   return list;
 }
 
@@ -375,7 +376,7 @@ function scopeTrims(writePaths, forbiddenPaths) {
   return writePaths.flatMap((write) => forbiddenPaths
     .filter((forbidden) => patternsIntersect(write, forbidden) && !forbiddenCancelsWrite(write, forbidden))
     .map((forbidden) => ({ write, forbidden,
-      note: `scope.forbidden_paths ${forbidden} recorta scope.write_paths ${write}: lo que caiga en ${forbidden} no se podrá escribir` })));
+      note: t`scope.forbidden_paths ${forbidden} recorta scope.write_paths ${write}: lo que caiga en ${forbidden} no se podrá escribir` })));
 }
 
 function reviewScope(scope, errors) {
@@ -385,15 +386,15 @@ function reviewScope(scope, errors) {
   const forbiddenPaths = pathListAt(value.forbidden_paths, "scope.forbidden_paths", 0, errors);
   const maximum = value.max_files_changed;
   if (!Number.isInteger(maximum) || maximum < 1 || maximum > MAX_DELIVERY_FILES) {
-    errors.push(`scope.max_files_changed debe ser un entero entre 1 y ${MAX_DELIVERY_FILES}`);
+    errors.push(t`scope.max_files_changed debe ser un entero entre 1 y ${MAX_DELIVERY_FILES}`);
   }
   for (const write of writePaths) {
     if (WHOLE_REPOSITORY.has(normalizeGlob(write))) {
-      errors.push(`scope.write_paths abarca todo el repositorio: ${write}`);
+      errors.push(t`scope.write_paths abarca todo el repositorio: ${write}`);
     }
     for (const forbidden of forbiddenPaths) {
       if (forbiddenCancelsWrite(write, forbidden)) {
-        errors.push(`scope.forbidden_paths ${forbidden} anula por completo scope.write_paths ${write}`);
+        errors.push(t`scope.forbidden_paths ${forbidden} anula por completo scope.write_paths ${write}`);
       }
     }
   }
@@ -408,7 +409,7 @@ function reviewGuidance(guidance, errors) {
   const references = textListAt(value.references, "implementation_guidance.references", 0, errors);
   for (const entry of required) {
     if (forbidden.includes(entry)) {
-      errors.push(`implementation_guidance exige y prohíbe lo mismo: ${entry}`);
+      errors.push(t`implementation_guidance exige y prohíbe lo mismo: ${entry}`);
     }
   }
   return { required, forbidden, references };
@@ -420,57 +421,57 @@ function reviewAcceptance(acceptance, errors) {
   const command = textAt(value.test_command, "acceptance.test_command", 1, errors);
   // El rechazo dice la forma que se acepta (E2, 20.1.0): sin ella se reintentaba a ciegas.
   if (command && SHELL_SYNTAX.test(command)) {
-    errors.push("acceptance.test_command no puede usar shell (| & ; < > $ `): corre sin shell desde la raíz del proyecto. "
-      + "Para otro directorio, el flag del runner (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); "
-      + "para varios pasos, cada uno como validación del proyecto en quality.validations con su cwd");
+    errors.push(t("acceptance.test_command no puede usar shell (| & ; < > $ `): corre sin shell desde la raíz del proyecto. ",
+      "Para otro directorio, el flag del runner (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); ",
+      "para varios pasos, cada uno como validación del proyecto en quality.validations con su cwd"));
   }
   let visual = {};
   if (value.visual_evidence !== undefined) {
     try {
       const directory = safeRelativePath(value.visual_evidence, "acceptance.visual_evidence");
-      if (!directory || /[*?{}]/.test(directory)) throw new Error("acceptance.visual_evidence debe nombrar un directorio concreto dentro del proyecto");
+      if (!directory || /[*?{}]/.test(directory)) throw new Error(t("acceptance.visual_evidence debe nombrar un directorio concreto dentro del proyecto"));
       visual = { visual_evidence: directory };
     } catch (error) { errors.push(error.message); }
   }
   if (value.runner === undefined) return { checks, test_command: command, ...visual };
   // Desde 13.0.0 todo corre en el host: `runner: host`, que pedían las units que
   // necesitaban el host con Docker, se lee y no cambia nada.
-  if (value.runner !== "host") errors.push("acceptance.runner sólo admite host: la prueba corre siempre en el host y el campo no cambia nada");
+  if (value.runner !== "host") errors.push(t("acceptance.runner sólo admite host: la prueba corre siempre en el host y el campo no cambia nada"));
   return { checks, test_command: command, runner: "host", ...visual };
 }
 
 /** `intent` (F1, 22.8.0): una reorganización declara que no cambia el comportamiento y no promete salidas nuevas. */
 function reviewIntent(value, { nonGoals, outputs }, errors) {
   if (value === undefined) return "change";
-  if (!CODE_UNIT_INTENTS.includes(value)) { errors.push(`intent debe ser ${CODE_UNIT_INTENTS.join(" o ")}`); return "change"; }
+  if (!CODE_UNIT_INTENTS.includes(value)) { errors.push(t`intent debe ser ${CODE_UNIT_INTENTS.join(t(" o "))}`); return "change"; }
   if (value !== "refactor") return value;
   if (!nonGoals.some((goal) => PRESERVES_BEHAVIOR.test(goal))) {
-    errors.push("una unit intent refactor declara en objective.non_goals «cambiar el comportamiento»: una reorganización conserva lo que hace");
+    errors.push(t("una unit intent refactor declara en objective.non_goals «cambiar el comportamiento»: una reorganización conserva lo que hace"));
   }
   const novel = outputs.filter((output) => NEW_BEHAVIOR.test(output));
   if (novel.length) {
-    errors.push(`una unit intent refactor no tiene salidas nuevas en contract.outputs (${novel.join("; ")}): `
-      + "lo nuevo va en una unit change que dependa de la reorganización");
+    errors.push(t(p`una unit intent refactor no tiene salidas nuevas en contract.outputs (${novel.join("; ")}): `,
+      "lo nuevo va en una unit change que dependa de la reorganización"));
   }
   return value;
 }
 
 function reviewExternalContracts(value, errors) {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) { errors.push("external_contract_refs debe ser una lista"); return []; }
+  if (!Array.isArray(value)) { errors.push(t("external_contract_refs debe ser una lista")); return []; }
   const refs = [];
   value.forEach((entry, index) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { errors.push(`external_contract_refs[${index}] debe ser un objeto`); return; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { errors.push(t`external_contract_refs[${index}] debe ser un objeto`); return; }
     const allowed = ["service_id", "contract_id", "required_aspects"];
-    for (const key of Object.keys(entry)) if (!allowed.includes(key)) errors.push(`external_contract_refs[${index}].${key} es una clave desconocida`);
+    for (const key of Object.keys(entry)) if (!allowed.includes(key)) errors.push(t`external_contract_refs[${index}].${key} es una clave desconocida`);
     const service = typeof entry.service_id === "string" && UPPER_ID.test(entry.service_id) ? entry.service_id : null;
     const contract = typeof entry.contract_id === "string" && UPPER_ID.test(entry.contract_id) ? entry.contract_id : null;
-    if (!service) errors.push(`external_contract_refs[${index}].service_id inválido`);
-    if (!contract) errors.push(`external_contract_refs[${index}].contract_id inválido`);
+    if (!service) errors.push(t`external_contract_refs[${index}].service_id inválido`);
+    if (!contract) errors.push(t`external_contract_refs[${index}].contract_id inválido`);
     const aspects = textListAt(entry.required_aspects, `external_contract_refs[${index}].required_aspects`, 1, errors);
     if (service && contract) refs.push({ service_id: service, contract_id: contract, required_aspects: aspects });
   });
-  for (const duplicate of repeated(refs.map((ref) => `${ref.service_id}/${ref.contract_id}`))) errors.push(`external_contract_refs repite la referencia: ${duplicate}`);
+  for (const duplicate of repeated(refs.map((ref) => `${ref.service_id}/${ref.contract_id}`))) errors.push(t`external_contract_refs repite la referencia: ${duplicate}`);
   return refs;
 }
 
@@ -495,7 +496,7 @@ const LITERAL_PATH = /(?:^|[\s"'`(\[])((?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z0-9]{1,8}
  * forbidden_paths ya dice. Avisar ahí sería ruido, y el ruido enseña a ignorar
  * los avisos.
  */
-const REINFORCING = /\b(no|sin|nunca|jam[áa]s|ning[úu]n|ninguna)\b/i;
+const REINFORCING = /\b(no|sin|nunca|jam[áa]s|ning[úu]n|ninguna|not|never|without|none|don't|doesn't)\b/i;
 
 function literalPathsIn(text) {
   return [...String(text ?? "").matchAll(LITERAL_PATH)].map((match) => match[1].replaceAll("\\", "/"));
@@ -523,12 +524,12 @@ export function unfulfillableExpectations(unit) {
     for (const path of new Set(literalPathsIn(text))) {
       const prohibida = forbidden.find((pattern) => pathMatchesPattern(path, pattern));
       if (prohibida) {
-        warnings.push(`${field}: "${text}" exige ${path}, que forbidden_paths prohíbe (${prohibida})`);
+        warnings.push(t`${field}: "${text}" exige ${path}, que forbidden_paths prohíbe (${prohibida})`);
         continue;
       }
       if (writePaths.length && !writePaths.some((pattern) => pathMatchesPattern(path, pattern))) {
-        warnings.push(`${field}: "${text}" nombra ${path}, fuera de write_paths (${writePaths.join(", ")}): `
-          + "si el criterio exige cambiarlo, la unit no puede satisfacerlo");
+        warnings.push(t(p`${field}: "${text}" nombra ${path}, fuera de write_paths (${writePaths.join(", ")}): `,
+          "si el criterio exige cambiarlo, la unit no puede satisfacerlo"));
       }
     }
   }
@@ -541,7 +542,7 @@ export function reviewCodeUnit(value) {
   if (!root) return { ok: false, errors, unit: null };
 
   const id = typeof root.id === "string" && UNIT_REF.test(root.id.trim()) ? root.id.trim() : null;
-  if (!id) errors.push(`id debe ser la referencia de la unit (${describePattern(UNIT_REF)})`);
+  if (!id) errors.push(t`id debe ser la referencia de la unit (${describePattern(UNIT_REF)})`);
   const title = textAt(root.title, "title", 8, errors);
 
   const objective = objectAt(root.objective, "objective", errors) ?? {};
@@ -620,9 +621,9 @@ export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
       violations.push({
         kind: "forbidden-path",
         path,
-        expected: `ninguna ruta dentro de forbidden_paths: ${forbiddenPaths.join(", ")}`,
+        expected: t`ninguna ruta dentro de forbidden_paths: ${forbiddenPaths.join(", ")}`,
         observed: path,
-        detail: `${path} cae en el patrón prohibido ${forbidden}`,
+        detail: t`${path} cae en el patrón prohibido ${forbidden}`,
       });
       continue;
     }
@@ -630,26 +631,26 @@ export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
       violations.push({
         kind: "outside-write-paths",
         path,
-        expected: `sólo rutas dentro de write_paths: ${writePaths.join(", ")}`,
+        expected: t`sólo rutas dentro de write_paths: ${writePaths.join(", ")}`,
         observed: path,
-        detail: `${path} no coincide con ningún patrón de write_paths`,
+        detail: t`${path} no coincide con ningún patrón de write_paths`,
       });
     }
   }
   if (Number.isInteger(maximum) && counted.length > maximum) {
     violations.push({
       kind: "max-files-changed",
-      expected: `como máximo ${maximum} archivos existentes modificados`,
-      observed: `${counted.length} archivos existentes modificados${filesCreated.length ? ` (y ${filesCreated.length} nuevos dentro de write_paths, que no cuentan)` : ""}`,
-      detail: `rutas observadas: ${counted.join(", ")}`,
+      expected: t`como máximo ${maximum} archivos existentes modificados`,
+      observed: t`${counted.length} archivos existentes modificados${filesCreated.length ? t` (y ${filesCreated.length} nuevos dentro de write_paths, que no cuentan)` : ""}`,
+      detail: t`rutas observadas: ${counted.join(", ")}`,
     });
   } else if (paths.length > MAX_DELIVERY_FILES) {
     // El tope de toda entrega sigue siendo el de cualquier alcance: los nuevos no lo abren.
     violations.push({
       kind: "max-files-changed",
-      expected: `como máximo ${MAX_DELIVERY_FILES} archivos entre modificados y nuevos`,
-      observed: `${counted.length} modificados y ${filesCreated.length} nuevos`,
-      detail: `rutas observadas: ${paths.join(", ")}`,
+      expected: t`como máximo ${MAX_DELIVERY_FILES} archivos entre modificados y nuevos`,
+      observed: t`${counted.length} modificados y ${filesCreated.length} nuevos`,
+      detail: t`rutas observadas: ${paths.join(", ")}`,
     });
   }
   return { ok: violations.length === 0, changed_count: paths.length, files_created: filesCreated, violations };

@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { isClosed } from "#work/unit-states";
 
 /**
@@ -64,7 +65,7 @@ export function runContradiction(state, current, to) {
   if (!OPEN_RUN_STATES.has(state) || beyondTheRun(current)) return null;
   const target = UNIT_STATUS_FOR_RUN_STATE[state];
   if (to === target || (target === "READY" && to === "IN_PROGRESS")) return null;
-  return target ?? "la fase que le dé el run";
+  return target ?? t("la fase que le dé el run");
 }
 
 /** Estados en que el run ya no gobierna la unit: el ciclo terminó, con arreglo o sin él. */

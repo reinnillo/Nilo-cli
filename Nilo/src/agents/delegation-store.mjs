@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { usageError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
@@ -42,7 +43,7 @@ export function agentPaths(root) {
 
 /** Huella derivada de lo preparado para una sesión: no contiene la memoria. */
 export function memoryContextPath(root, sessionId) {
-  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("session-id inválido");
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error(t("session-id inválido"));
   return join(agentPaths(root).memoryContexts, `${sessionId}.json`);
 }
 
@@ -57,12 +58,12 @@ export async function readMemoryContextRecord(root, sessionId) {
       || (record.kinds !== undefined && (!record.kinds || typeof record.kinds !== "object" || Array.isArray(record.kinds)
         || Object.values(record.kinds).some((kind) => kind !== "line" && kind !== "title")))
       || (record.recalled !== undefined && (!record.recalled || typeof record.recalled !== "object" || Array.isArray(record.recalled)
-        || Object.values(record.recalled).some((value) => typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))))) throw usageError("formato inválido");
+        || Object.values(record.recalled).some((value) => typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))))) throw usageError(t("formato inválido"));
     return record;
   } catch (error) {
     if (error.code === "ENOENT") return null;
-    const detail = error instanceof SyntaxError ? "JSON inválido" : error.message;
-    const failure = new Error(`MEMORY-CONTEXT-INVALID: no se puede leer la huella de la sesión ${sessionId}: ${detail}`);
+    const detail = error instanceof SyntaxError ? t("JSON inválido") : error.message;
+    const failure = new Error(t`MEMORY-CONTEXT-INVALID: no se puede leer la huella de la sesión ${sessionId}: ${detail}`);
     failure.code = "MEMORY-CONTEXT-INVALID";
     failure.sessionId = sessionId;
     throw failure;
@@ -74,9 +75,9 @@ export async function resetMemoryContext({ project = ".", sessionId } = {}) {
   const root = await resolveProject(project);
   const path = memoryContextPath(root, sessionId);
   return withLock(harnessPaths(root).locks, "control", async () => {
-    if (!(await exists(join(agentPaths(root).sessions, `${sessionId}.json`)))) throw new Error(`Sesión inexistente: ${sessionId}`);
+    if (!(await exists(join(agentPaths(root).sessions, `${sessionId}.json`)))) throw new Error(t`Sesión inexistente: ${sessionId}`);
     await rm(path, { force: true });
-    return { status: "reset", session_id: sessionId, effect: "la siguiente reanudación prepara de nuevo el índice completo" };
+    return { status: "reset", session_id: sessionId, effect: t("la siguiente reanudación prepara de nuevo el índice completo") };
   });
 }
 
@@ -208,7 +209,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
   assertString(delegationId, "delegation-id");
   assertString(sessionId, "session-id");
   assertString(runtimeAgentId, "runtime-agent-id");
-  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
+  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error(t("delegation-id inválido"));
   const root = await resolveProject(project);
   const withFollowup = (entry) => entry.launch?.tool === "collaboration.spawn_agent"
     ? { ...entry, followup: { tool: "collaboration.followup_task", arguments: { target: runtimeAgentId, message: entry.launch_prompt } } }
@@ -217,15 +218,15 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     const directory = agentPaths(root).delegations;
     const path = join(directory, `${delegationId}.json`);
     const current = await readJson(path);
-    if (current.session_id !== sessionId) throw new Error("session no corresponde a la delegación");
+    if (current.session_id !== sessionId) throw new Error(t("session no corresponde a la delegación"));
     if (current.status === "DISPATCHED" && current.runtime_agent_id === runtimeAgentId) return withFollowup(current);
     const relaunched = current.status === "DISPATCHED" && Boolean(current.agent_ended_at);
     if (current.status !== "PREPARED" && !relaunched) {
-      throw new Error(current.status === "DISPATCHED" ? `la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}` : "la delegación no está preparada");
+      throw new Error(current.status === "DISPATCHED" ? t`la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}` : t("la delegación no está preparada"));
     }
     const collision = (await readDirectory(directory, { includeArchived: false })).some((entry) => entry.delegation_id !== delegationId
       && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
-    if (collision) throw new Error("runtime-agent-id ya pertenece a otra delegación activa");
+    if (collision) throw new Error(t("runtime-agent-id ya pertenece a otra delegación activa"));
     const now = new Date().toISOString();
     const { agent_ended_at: _ended, ...open } = current;
     const updated = { ...open, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: current.dispatched_at ?? now,
@@ -239,15 +240,15 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
 
 export async function completeDelegation({ project = ".", delegationId, outcome, evidence = [] } = {}) {
   assertString(delegationId, "delegation-id");
-  if (!SETTLED_DELEGATION.has(outcome)) throw new Error("outcome debe ser COMPLETED, BLOCKED o FAILED");
-  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError("evidence debe ser una lista");
+  if (!SETTLED_DELEGATION.has(outcome)) throw new Error(t("outcome debe ser COMPLETED, BLOCKED o FAILED"));
+  if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError(t("evidence debe ser una lista"));
   const root = await resolveProject(project);
-  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error("delegation-id inválido");
+  if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error(t("delegation-id inválido"));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const path = join(agentPaths(root).delegations, `${delegationId}.json`);
-    if (!(await exists(path))) throw new Error(`Delegación inexistente: ${delegationId}`);
+    if (!(await exists(path))) throw new Error(t`Delegación inexistente: ${delegationId}`);
     const current = await readJson(path);
-    if (current.status !== "DISPATCHED" && !(current.status === "PREPARED" && outcome !== "COMPLETED")) throw new Error("La delegación ya fue completada o no fue lanzada");
+    if (current.status !== "DISPATCHED" && !(current.status === "PREPARED" && outcome !== "COMPLETED")) throw new Error(t("La delegación ya fue completada o no fue lanzada"));
     return writeCompletion(root, current, { outcome, evidence });
   });
 }

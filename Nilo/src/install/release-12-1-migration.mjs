@@ -1,5 +1,6 @@
 import { enclosingRepository } from "#core/paths";
 import { baseSnapshot, snapshotRecords, workingManifest } from "#core/snapshot";
+import { t } from "#core/texts";
 import { pendingWork } from "#install/scm-provider";
 
 /**
@@ -17,7 +18,7 @@ import { pendingWork } from "#install/scm-provider";
 export async function scmMigration(root, config) {
   if ((config.scm?.provider ?? "git") !== "git" || await enclosingRepository(root)) return null;
   const pending = await pendingWork(root);
-  const base = baseSnapshot(root, { message: "base: el proyecto no tiene repositorio", pending });
+  const base = baseSnapshot(root, { message: t("base: el proyecto no tiene repositorio"), pending });
   return {
     report: { from: "git", to: "none", head: base.id, files: Object.keys(base.files).length,
       pending: Object.keys(workingManifest(root)).filter(pending).sort() },

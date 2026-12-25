@@ -9,6 +9,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { chatPaths } from "#chat/conversation";
 import { answer, freePort } from "#chat/door";
+import { t } from "#core/texts";
 import { renderMessage } from "#view/markdown";
 
 /**
@@ -53,9 +54,9 @@ const failure = (message, extra = {}) => Object.assign(new Error(message), extra
 /** Por qué no vale una dirección, o null. Sin `https` lo hablado iría a la vista. */
 function addressProblem(value) {
   let url;
-  try { url = new URL(value); } catch { return "tiene que ser una dirección como https://nilo.ejemplo.com"; }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL.test(url.hostname))) return "tiene que empezar por https://: sin eso, lo que hables iría a la vista";
-  return url.username || url.pathname !== "/" || url.search || url.hash ? "escribe sólo la dirección, sin nada detrás" : null;
+  try { url = new URL(value); } catch { return t("tiene que ser una dirección como https://nilo.ejemplo.com"); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL.test(url.hostname))) return t("tiene que empezar por https://: sin eso, lo que hables iría a la vista");
+  return url.username || url.pathname !== "/" || url.search || url.hash ? t("escribe sólo la dirección, sin nada detrás") : null;
 }
 
 /** Lo hablado en la página, guardado entero en cada cambio. */
@@ -78,7 +79,7 @@ class Board {
   }
 
   async add(message) {
-    if (message.thread && !this.threads.some((entry) => entry.id === message.thread)) throw failure("esa conversación ya no está en la página", { gone: true, permanent: true });
+    if (message.thread && !this.threads.some((entry) => entry.id === message.thread)) throw failure(t("esa conversación ya no está en la página"), { gone: true, permanent: true });
     this.seq += 1;
     const added = { id: `m${this.seq}`, seq: this.seq, at: new Date().toISOString(), ...message };
     this.messages.push(added);
@@ -145,13 +146,13 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
 
   return Object.freeze({
     id: "webchat",
-    name: "Chat web",
-    needs: "necesita un acceso seguro tuyo delante: un túnel o una red privada",
-    intro: [{ list: ["Es una página que sirve Nilo y se abre en el navegador de tu celular, sin otra app.",
-      `Nilo sólo escucha dentro de este equipo, en http://127.0.0.1:${preferred}. Para llegar desde fuera, pon tú delante algo que compruebe quién entra: por ejemplo, un túnel de Cloudflare con Access, o Tailscale.`,
-      "Nunca abras ese puerto a internet: quien entrara podría hacer cambios en tus proyectos."] },
-    { text: "Los avisos sólo se ven con la página abierta. Lo que hables se queda en este equipo.", color: "dim" }],
-    fields: [{ key: "address", label: "Dirección con la que entrarás desde el celular", problem: addressProblem }],
+    get name() { return t("Chat web"); },
+    needs: t("necesita un acceso seguro tuyo delante: un túnel o una red privada"),
+    intro: [{ list: [t("Es una página que sirve Nilo y se abre en el navegador de tu celular, sin otra app."),
+      t`Nilo sólo escucha dentro de este equipo, en http://127.0.0.1:${preferred}. Para llegar desde fuera, pon tú delante algo que compruebe quién entra: por ejemplo, un túnel de Cloudflare con Access, o Tailscale.`,
+      t("Nunca abras ese puerto a internet: quien entrara podría hacer cambios en tus proyectos.")] },
+    { text: t("Los avisos sólo se ven con la página abierta. Lo que hables se queda en este equipo."), color: "dim" }],
+    fields: [{ key: "address", label: t("Dirección con la que entrarás desde el celular"), problem: addressProblem }],
     capabilities: Object.freeze({ inbound: "push", threads: true, buttons: 8, edit: true, reactions: false, images: true, max_text: 30_000, every_ms: 0, progress_ms: 1_000, refresh_ms: 20_000, window_hours: null }),
 
     async connect({ data, ui, env }) {
@@ -159,7 +160,7 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
       const url = new URL(data.address);
       // Sin nada delante, en este mismo equipo, la dirección es la de la puerta.
       if (LOCAL.test(url.hostname) && !url.port) url.port = String(port);
-      ui.say([`Nilo escucha en http://127.0.0.1:${port}. Haz que ${url.origin} llegue ahí antes de seguir.`]);
+      ui.say([t`Nilo escucha en http://127.0.0.1:${port}. Haz que ${url.origin} llegue ahí antes de seguir.`]);
       return { address: url.origin, port, place: join(chatPaths(env).home, "webchat") };
     },
 
@@ -171,7 +172,7 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
     /** Volver a conectarlo: autorizar otro navegador, o quitar uno. */
     async manage({ data, ui, env }) {
       const browsers = await listBrowsers(PAGE, { env });
-      const chosen = browsers.length ? await choose(ui, "Esta página ya está conectada. ¿Qué hacemos?", [["add", "Autorizar otro navegador"], ...browsers.map((entry) => [entry.id, `Quitar ${entry.name}, autorizado el ${entry.paired_at.slice(0, 10)}`])]) : "add";
+      const chosen = browsers.length ? await choose(ui, t("Esta página ya está conectada. ¿Qué hacemos?"), [["add", t("Autorizar otro navegador")], ...browsers.map((entry) => [entry.id, t`Quitar ${entry.name}, autorizado el ${entry.paired_at.slice(0, 10)}`])]) : "add";
       if (chosen !== "add") { await revokeBrowsers(PAGE, chosen, { env }); return { browsers: browsers.length - 1, removed: browsers.find((entry) => entry.id === chosen).name }; }
       return { browsers: browsers.length, ...await invite(data, env) };
     },
@@ -181,23 +182,23 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
       const origins = new Set([data.address, `http://127.0.0.1:${data.port}`, `http://localhost:${data.port}`]);
       const cookie = (value, days) => ({ "Set-Cookie": `${COOKIE}=${value}; Path=${API}; HttpOnly; SameSite=Strict;${secure ? " Secure;" : ""} Max-Age=${days * 86_400}` });
       const event = (change) => ({ at: new Date().toISOString(), sender: { id: OWNER, name: null }, chat: PAGE, direct: true, thread: null, ...change });
-      const threadOf = (board, value) => { if (value === null || value === undefined) return null; if (!board.threads.some((entry) => entry.id === value)) throw httpFailure(409, "CHAT-THREAD-GONE", "Esa conversación ya no está."); return value; };
-      const keyOf = (value) => { if (!/^[\w-]{8,64}$/.test(value ?? "")) throw httpFailure(400, "CHAT-MESSAGE-INVALID", "Falta la clave del mensaje."); return `w-${value}`; };
+      const threadOf = (board, value) => { if (value === null || value === undefined) return null; if (!board.threads.some((entry) => entry.id === value)) throw httpFailure(409, "CHAT-THREAD-GONE", t("Esa conversación ya no está.")); return value; };
+      const keyOf = (value) => { if (!/^[\w-]{8,64}$/.test(value ?? "")) throw httpFailure(400, "CHAT-MESSAGE-INVALID", t("Falta la clave del mensaje.")); return `w-${value}`; };
 
       const actions = {
         async state({ after, seen }, signal) { contact(); return (await boardOf(data.place)).since(Number.isInteger(after) ? after : 0, typeof seen === "string" ? seen : "", waitMs, signal); },
         async say({ key, thread, text, images = [] }) {
           const said = typeof text === "string" ? text.trim() : "";
-          if (said.length > TEXT_CHARS) throw httpFailure(413, "CHAT-MESSAGE-TOO-LONG", "Es demasiado largo: pártelo en varios.");
-          if (!Array.isArray(images) || images.length > IMAGES) throw httpFailure(400, "CHAT-MESSAGE-INVALID", `Manda ${IMAGES} imágenes como mucho.`);
-          if (!said && !images.length) throw httpFailure(400, "CHAT-MESSAGE-INVALID", "Escribe algo.");
+          if (said.length > TEXT_CHARS) throw httpFailure(413, "CHAT-MESSAGE-TOO-LONG", t("Es demasiado largo: pártelo en varios."));
+          if (!Array.isArray(images) || images.length > IMAGES) throw httpFailure(400, "CHAT-MESSAGE-INVALID", t`Manda ${IMAGES} imágenes como mucho.`);
+          if (!said && !images.length) throw httpFailure(400, "CHAT-MESSAGE-INVALID", t("Escribe algo."));
           const board = await boardOf(data.place);
           const own = keyOf(key);
           const where = threadOf(board, thread);
           const files = [];
           for (const image of images) {
             const bytes = Buffer.from(String(image?.data ?? ""), "base64");
-            if (!bytes.length || bytes.length > IMAGE_BYTES) throw httpFailure(413, "CHAT-IMAGE-TOO-BIG", "Cada imagen puede ocupar hasta 10 MB.");
+            if (!bytes.length || bytes.length > IMAGE_BYTES) throw httpFailure(413, "CHAT-IMAGE-TOO-BIG", t("Cada imagen puede ocupar hasta 10 MB."));
             const file = randomBytes(12).toString("hex");
             await mkdir(join(data.place, "images"), { recursive: true, mode: 0o700 });
             await writeFile(join(data.place, "images", file), bytes, { mode: 0o600 });
@@ -221,24 +222,24 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
           const styles = file === "chat.css" ? await readFile(TOKENS, "utf8") : "";
           return answer(response, 200, Buffer.from(styles + await readFile(join(ASSETS, file), "utf8")), { "Content-Type": type });
         }
-        if (request.method !== "POST" || !url.pathname.startsWith(API)) throw httpFailure(404, "CHAT-NOT-FOUND", "Aquí no hay nada.");
-        if (!origins.has(request.headers.origin)) throw httpFailure(403, "CHAT-ORIGIN-REJECTED", "Esa petición no salió de esta página.");
+        if (request.method !== "POST" || !url.pathname.startsWith(API)) throw httpFailure(404, "CHAT-NOT-FOUND", t("Aquí no hay nada."));
+        if (!origins.has(request.headers.origin)) throw httpFailure(403, "CHAT-ORIGIN-REJECTED", t("Esa petición no salió de esta página."));
         const name = url.pathname.slice(API.length);
         if (name === "pair") {
           const { code } = await jsonBody(request, SMALL_BODY);
           const browser = browserName(request.headers["user-agent"]);
           let paired;
           try { paired = await pairBrowser(PAGE, { code, name: browser, order: ORDER, env }); } catch (error) { throw httpFailure(401, "CHAT-CODE-INVALID", error.message.replace(/^[A-Z-]+: /, "")); }
-          if (pairing) await arrive([event({ key: `pair-${paired.id}`, sender: { id: OWNER, name: `quien usa ${browser}` }, text: String(code) })]);
+          if (pairing) await arrive([event({ key: `pair-${paired.id}`, sender: { id: OWNER, name: t`quien usa ${browser}` }, text: String(code) })]);
           return answer(response, 200, { key: paired.key }, cookie(paired.cookie, BROWSER_DAYS));
         }
         // Antes de leer nada de lo que manda: quien no está autorizado no ocupa sitio.
         const browser = await pairedBrowser(PAGE, { cookie: cookieOf(request, COOKIE), key: request.headers["x-nilo-key"] }, { env });
-        if (!browser) throw httpFailure(401, "CHAT-BROWSER-NOT-ALLOWED", `Este navegador no está autorizado. En ese equipo: ${ORDER}`);
+        if (!browser) throw httpFailure(401, "CHAT-BROWSER-NOT-ALLOWED", t`Este navegador no está autorizado. En ese equipo: ${ORDER}`);
         if (name === "forget") { await revokeBrowsers(PAGE, browser.id, { env }); return answer(response, 200, {}, cookie("", 0)); }
-        if (!Object.hasOwn(actions, name)) throw httpFailure(404, "CHAT-NOT-FOUND", "Aquí no hay nada.");
+        if (!Object.hasOwn(actions, name)) throw httpFailure(404, "CHAT-NOT-FOUND", t("Aquí no hay nada."));
         // Conectando aún no hay nadie que atienda: la página espera.
-        if (pairing) return answer(response, 503, { error: { code: "CHAT-STARTING", message: "Nilo está arrancando." } });
+        if (pairing) return answer(response, 503, { error: { code: "CHAT-STARTING", message: t("Nilo está arrancando.") } });
         const input = await jsonBody(request, name === "say" ? BODY_BYTES : SMALL_BODY);
         const left = new AbortController();
         response.once("close", () => left.abort());
@@ -263,7 +264,7 @@ export function createWebchat({ waitMs = WAIT_MS, port: preferred = PORT } = {})
     async revoke({ data, env }) {
       await revokeBrowsers(PAGE, null, { env });
       if (data?.place) { boards.delete(data.place); await rm(data.place, { recursive: true, force: true }); }
-      return { note: "Quita también lo que pusiste delante, si era sólo para esto." };
+      return { note: t("Quita también lo que pusiste delante, si era sólo para esto.") };
     },
   });
 }

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeTextAtomic } from "#core/json";
 import { harnessPaths } from "#core/paths";
+import { t } from "#core/texts";
 
 /**
  * Índice de búsqueda derivado de una colección del catálogo (MEM1, 1.4.0).
@@ -41,8 +42,8 @@ const SIMILAR_MIN_DOCUMENTS = 100;
 /** Cuántos ficheros del índice guarda en memoria una caché de lectura: los más antiguos salen primero. */
 const CACHE_SHARDS = 1024;
 
-const STOPWORDS = new Set(("a al algo como con de del el en es esa ese eso esta este esto la las lo los mas o para pero por que se sin "
-  + "su sus un una uno y ya and are as at be by for from in is it of on or that the this to with").split(" "));
+const STOPWORDS = new Set(("a al algo como con de del el en es esa ese eso esta este esto la las lo los mas o para pero por que se sin " +
+  "su sus un una uno y ya and are as at be by for from in is it of on or that the this to with").split(" "));
 
 /** Términos de un texto: sin mayúsculas ni acentos, letras y cifras de dos o más caracteres, sin palabras vacías. */
 export function searchTerms(text) {
@@ -290,7 +291,7 @@ export function searchIndex({ collection, fields, display, facets }) {
 
   async function required(root) {
     const current = await meta(root);
-    if (!current) throw Object.assign(new Error(`SEARCH-INDEX-MISSING: falta el índice de ${collection}`), { code: "SEARCH-INDEX-MISSING" });
+    if (!current) throw Object.assign(new Error(t`SEARCH-INDEX-MISSING: falta el índice de ${collection}`), { code: "SEARCH-INDEX-MISSING" });
     return current;
   }
 

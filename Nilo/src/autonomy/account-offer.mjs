@@ -1,5 +1,6 @@
 import { nobodyToAsk, readOffers, writeOffers } from "#autonomy/offers";
 import { CHAT_ENV, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, assertAttended, canonicalAccount, markedAccount, namedAccounts, readRegistry, sharedAccounts } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * Si toca proponer algo sobre las cuentas y qué contestó el propietario (CU6 y
@@ -33,11 +34,11 @@ export async function offerDue(topic, { env = process.env, now = new Date() } = 
   return !answer || answer.answer === "proposed" || reached(answer, now);
 }
 
-const ANSWERS = "Si no quiere, nilo account:offer --decline; si prefiere que se le recuerde, nilo account:offer --later 30.";
+const ANSWERS = t("Si no quiere, nilo account:offer --decline; si prefiere que se le recuerde, nilo account:offer --later 30.");
 const PROPOSALS = Object.freeze({
-  connect: async () => "Díselo al propietario una vez, en una frase: si tiene otra cuenta de Claude o de Codex, Nilo puede usar las dos. La conecta él en su terminal, con una guía: nilo account:connect.",
-  exhausted: async () => "Díselo también: si tiene otra cuenta, puede seguir sin esperar. La conecta él en su terminal, con una guía: nilo account:connect.",
-  share: async (env) => `Díselo al propietario una vez, en una frase: tiene conectadas ${(await namedAccounts(env)).map((account) => account.key).join(", ")}, y Nilo puede repartir los agentes entre sus cuentas con nilo account:share --all. ${CLAUDE_LIMITS_NOTICE}`,
+  connect: async () => t("Díselo al propietario una vez, en una frase: si tiene otra cuenta de Claude o de Codex, Nilo puede usar las dos. La conecta él en su terminal, con una guía: nilo account:connect."),
+  exhausted: async () => t("Díselo también: si tiene otra cuenta, puede seguir sin esperar. La conecta él en su terminal, con una guía: nilo account:connect."),
+  share: async (env) => t`Díselo al propietario una vez, en una frase: tiene conectadas ${(await namedAccounts(env)).map((account) => account.key).join(", ")}, y Nilo puede repartir los agentes entre sus cuentas con nilo account:share --all. ${CLAUDE_LIMITS_NOTICE}`,
 });
 
 /**
@@ -66,10 +67,10 @@ export async function accountProposal({ env = process.env, now = new Date(), exh
  * esté pendiente. Después de contestar, `nilo account:connect` sigue sirviendo.
  */
 export async function answerAccountOffer({ later = null, decline = false, topic = null, env = process.env, now = new Date() } = {}) {
-  assertAttended(env, "responder a la propuesta sobre tus cuentas");
+  assertAttended(env, t("responder a la propuesta sobre tus cuentas"));
   const days = later === null ? null : Number(later);
   if ((days === null) === !decline || (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 365))) {
-    throw new Error("ACCOUNT-OFFER-ANSWER: --later DIAS (de 1 a 365) para que vuelva a preguntar entonces, o --decline para que no pregunte más");
+    throw new Error(t("ACCOUNT-OFFER-ANSWER: --later DIAS (de 1 a 365) para que vuelva a preguntar entonces, o --decline para que no pregunte más"));
   }
   const about = topic ?? await pendingOffer(env) ?? "connect";
   const until = days === null ? null : new Date(now.getTime() + days * DAY).toISOString();

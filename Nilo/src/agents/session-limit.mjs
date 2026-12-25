@@ -8,6 +8,7 @@ import { accountKey, describePause, freeAccounts, providerPause, recordProviderE
 import { UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { pendingAppointments, resumeEnabled, scheduleResume } from "#autonomy/resume-store";
 import { EXTERNAL_ENV } from "#agents/roles";
+import { p, t } from "#core/texts";
 
 /**
  * El cupo que se agota en una sesión del propietario (MC3, 1.7.3).
@@ -47,7 +48,7 @@ export async function recordSessionLimit(root, { provider, session_id: sessionId
 /** `nilo session:failure:hook`: el turno de Claude Code que terminó en error. Sólo el cupo agotado, reconocido por el catálogo, anota algo. */
 export async function sessionFailureHook({ project = ".", host = "claude", input = {}, env = process.env, now = Date.now(), ...system } = {}) {
   const agent = EXTERNAL_AGENTS[host];
-  if (!agent) throw new Error(`--host debe ser ${Object.keys(EXTERNAL_AGENTS).join(" o ")}`);
+  if (!agent) throw new Error(t`--host debe ser ${Object.keys(EXTERNAL_AGENTS).join(t(" o "))}`);
   if (input.hook_event_name !== "StopFailure" || typeof input.session_id !== "string" || !input.session_id) return null;
   const message = typeof input.last_assistant_message === "string" ? input.last_assistant_message : "";
   const ending = classifyEnding({ access: "read", result: { code: 1 }, structured: { error: { message, status: null } }, patterns: agent.endings?.patterns, now });
@@ -76,16 +77,16 @@ export async function sessionLimitNotice(root, { env = process.env, now = Date.n
       const pause = await providerPause(root, limit.provider, { now, account: limit.account, env });
       if (pause) lines.push(`${accountKey(limit.provider, limit.account)}: ${describePause(EXTERNAL_AGENTS[limit.provider], pause)}.`);
     } else {
-      lines.push(`La sesión ${limit.session_id} de ${name} agotó el cupo de su cuenta${limit.resets_at ? `, que vuelve el ${limit.resets_at}` : ""}. `
-        + "Nilo no sabe cuál es, porque esa terminal no dice con qué cuenta se abrió, y no ha pausado ninguna.");
+      lines.push(t(p`La sesión ${limit.session_id} de ${name} agotó el cupo de su cuenta${limit.resets_at ? t`, que vuelve el ${limit.resets_at}` : ""}. `,
+        "Nilo no sabe cuál es, porque esa terminal no dice con qué cuenta se abrió, y no ha pausado ninguna."));
     }
   }
   if (!lines.length) return null;
   // Lo que Nilo hará solo (MC7, 1.7.3), con su hora, para que el propietario pueda anularlo.
   const appointments = await pendingAppointments(root, env);
-  for (const entry of appointments) lines.push(`Nilo reanudará la conversación ${entry.session_id} el ${entry.due_at} para seguir con ${entry.initiative}, salvo que el propietario vuelva antes; se anula con nilo resume:off.${entry.timer_error ? ` No se pudo poner el temporizador: ${entry.timer_error}.` : ""}`);
-  if (!appointments.length && !(await resumeEnabled(root, env))) lines.push("Si el propietario quiere que Nilo siga solo cuando vuelva el cupo: nilo resume:on.");
+  for (const entry of appointments) lines.push(t`Nilo reanudará la conversación ${entry.session_id} el ${entry.due_at} para seguir con ${entry.initiative}, salvo que el propietario vuelva antes; se anula con nilo resume:off.${entry.timer_error ? t` No se pudo poner el temporizador: ${entry.timer_error}.` : ""}`);
+  if (!appointments.length && !(await resumeEnabled(root, env))) lines.push(t("Si el propietario quiere que Nilo siga solo cuando vuelva el cupo: nilo resume:on."));
   const free = await freeAccounts(root, { now, env });
-  return ["Cupo agotado:", ...lines, free.length ? `Cuentas con cupo: ${free.join(", ")}.` : "No consta otra cuenta con cupo en esta máquina.",
-    "Díselo al propietario en una frase si va a trabajar con la agotada."].join("\n");
+  return [t("Cupo agotado:"), ...lines, free.length ? t`Cuentas con cupo: ${free.join(", ")}.` : t("No consta otra cuenta con cupo en esta máquina."),
+    t("Díselo al propietario en una frase si va a trabajar con la agotada.")].join("\n");
 }

@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { isClosed, satisfiesDependency } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { blockSiblings } from "#work/blocks";
@@ -20,8 +21,8 @@ import { isPartRef, partVerdict } from "#hub/part-state";
 export function detectCycles(entries, archived = new Map()) {
   const ids = new Set(entries.map((entry) => entry.id)); const byId = new Map(entries.map((entry) => [entry.id, entry])); const visiting = new Set(); const visited = new Set();
   const satisfied = (id) => archived.has(id) && satisfiesDependency(archived.get(id));
-  const walk = (id) => { if (satisfied(id)) return; if (visiting.has(id)) throw Object.assign(new Error(`ciclo de dependencias: ${id}`), { cycle: true }); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (isPartRef(next)) continue; if (!ids.has(next) && !satisfied(next)) throw new Error(`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
-  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id) && !archived.has(relation.work_item_id)) throw new Error(`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
+  const walk = (id) => { if (satisfied(id)) return; if (visiting.has(id)) throw Object.assign(new Error(t`ciclo de dependencias: ${id}`), { cycle: true }); if (visited.has(id)) return; visiting.add(id); const entry = byId.get(id); for (const next of entry.item.depends_on ?? []) { if (isPartRef(next)) continue; if (!ids.has(next) && !satisfied(next)) throw new Error(t`depends_on huérfano: ${id} -> ${next}`); walk(next); } visiting.delete(id); visited.add(id); };
+  for (const entry of entries) { for (const relation of entry.item.relations ?? []) if (!ids.has(relation.work_item_id) && !archived.has(relation.work_item_id)) throw new Error(t`relación huérfana: ${entry.id} -> ${relation.work_item_id}`); walk(entry.id); }
 }
 
 /**

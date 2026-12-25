@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
+import { t } from "#core/texts";
 
 /**
  * Vigilar una carpeta entera con un vigilante por carpeta (IW3, 1.8.0). En
@@ -69,5 +70,5 @@ export function watchFolders(directory, { skip = () => false, observe = watch } 
 
 /** ¿Deja el sistema vigilar ahora mismo toda esa carpeta? `null` si sí; si no, el código con que se niega. */
 export function folderWatchProblem(directory, options = {}) {
-  try { watchFolders(directory, options).close(); return null; } catch (error) { return error.code ?? "desconocido"; }
+  try { watchFolders(directory, options).close(); return null; } catch (error) { return error.code ?? t("desconocido"); }
 }

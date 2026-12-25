@@ -3,6 +3,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { confinedPath, underRoot } from "#core/paths";
 import { sha256 } from "#core/json";
+import { t } from "#core/texts";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 
 /**
@@ -96,7 +97,7 @@ export async function changedSources(root, entry) {
 export async function scanChangedSources(root, entries, { maxSources = 100, maxBytes = 4_000_000, maxSourceBytes = maxBytes, cursor = 0 } = {}) {
   if (!Number.isSafeInteger(maxSources) || maxSources < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 0
     || !Number.isSafeInteger(maxSourceBytes) || maxSourceBytes < 0 || !Number.isSafeInteger(cursor) || cursor < 0) {
-    throw new RangeError("El presupuesto de fuentes debe ser un entero no negativo");
+    throw new RangeError(t("El presupuesto de fuentes debe ser un entero no negativo"));
   }
   const sources = entries.flatMap((entry) => entry.sources.map((source) => ({ entry, source })));
   const changed = new Map();
@@ -151,10 +152,10 @@ export async function citeSources(root, paths, { own, ownLabel, fail, skipUncita
   for (const raw of [...new Set(paths)]) {
     const path = raw.replaceAll("\\", "/").replace(/^\.\//, "");
     underRoot(root, path);
-    if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) { refuse("SOURCE-SENSITIVE", `${path} es un fichero sensible: no se cita`); continue; }
-    if (path === own || path.startsWith(`${own}/`)) { refuse("SOURCE-INVALID", `${path} es ${ownLabel}: cita lo que la respalda`); continue; }
+    if (path.split("/").some((segment) => SENSITIVE_NAMES.test(segment))) { refuse("SOURCE-SENSITIVE", t`${path} es un fichero sensible: no se cita`); continue; }
+    if (path === own || path.startsWith(`${own}/`)) { refuse("SOURCE-INVALID", t`${path} es ${ownLabel}: cita lo que la respalda`); continue; }
     const hash = await sourceHash(root, path);
-    if (!hash) { refuse("SOURCE-MISSING", `${path} no es un fichero de la instalación`); continue; }
+    if (!hash) { refuse("SOURCE-MISSING", t`${path} no es un fichero de la instalación`); continue; }
     sources.push({ path, sha256: hash });
   }
   return sources;

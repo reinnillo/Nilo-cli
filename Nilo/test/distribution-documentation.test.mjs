@@ -73,9 +73,9 @@ test("cada portada permite instalar y comenzar antes de los detalles históricos
   }
 });
 
-test("la portada en inglés avisa de que el programa habla español, y las dos enseñan los mismos comandos", async () => {
+test("cada portada dice en qué idiomas habla Nilo y cómo cambiarlo, y las dos enseñan los mismos comandos", async () => {
   const [english, spanish] = await Promise.all(PORTADAS.map(read));
-  assert.match(english, /Nilo itself still speaks Spanish/);
+  assert.match(english, /English or Spanish[^]{0,40}`nilo language es`/); assert.match(spanish, /inglés o en español[^]{0,60}`nilo language en`/);
   const commands = (text) => [...new Set(text.match(/\bnilo (?:init|view|update|upgrade|agents:doctor)(?: --(?:apply|stop))?/g))].sort();
   assert.deepEqual(commands(english), commands(spanish));
 });

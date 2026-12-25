@@ -3,6 +3,7 @@ import { withLock } from "#core/lock";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { sameText, t } from "#core/texts";
 import { AUTHORIZE, DENY, PROJECT_GATE, addQuestions, answerQuestions, readHumanGate } from "#work/human-gate";
 
 /**
@@ -30,7 +31,7 @@ export const authorizationKey = (scope, command) => `${scope}:${sha256(command).
 const at = (object, path) => path.reduce((value, key) => (value && typeof value === "object" ? value[key] : undefined), object);
 
 function withAuthorizedBy(config, path, authorizedBy) {
-  if (!path.length) throw new Error("AUTHORIZED-COMMAND-PATH: la autorización necesita la ruta de su objeto de config");
+  if (!path.length) throw new Error(t("AUTHORIZED-COMMAND-PATH: la autorización necesita la ruta de su objeto de config"));
   const [key, ...rest] = path;
   const current = config?.[key] && typeof config[key] === "object" ? config[key] : {};
   return { ...config, [key]: rest.length ? withAuthorizedBy(current, rest, authorizedBy) : { ...current, authorized_by: authorizedBy } };
@@ -62,7 +63,7 @@ export async function commandAuthorization(root, { scope, command, configPath })
   const question = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, current) && entry.answer?.via !== WITHDRAWN).at(-1);
   if (!question) return { status: "unasked" };
   if (!question.answer) return { status: "pending", question_id: question.id };
-  if (question.answer.choice !== AUTHORIZE) return { status: "denied", question_id: question.id, note: question.answer.note ?? null };
+  if (!sameText(question.answer.choice, AUTHORIZE)) return { status: "denied", question_id: question.id, note: question.answer.note ?? null };
   const authorizedBy = { command_sha256: fingerprint, question_id: question.id, answered_at: question.answer.answered_at };
   await writeJsonAtomic(file, withAuthorizedBy(config, configPath, authorizedBy));
   return { status: "authorized", ...authorizedBy };
@@ -75,10 +76,10 @@ export async function commandAuthorization(root, { scope, command, configPath })
 export async function requireCommandAuthorization(root, { scope, command, configPath, what, header, question, env = process.env }) {
   const authorization = await commandAuthorization(root, { scope, command, configPath });
   if (authorization.status === "authorized") return authorization;
-  if (authorization.status === "denied") throw new Error(`HUMAN-GATE-DENIED: el propietario no autorizó ${what} (${authorization.question_id}); no se ejecutó nada`);
-  if (env[UNATTENDED_ENV]) throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario y una sesión desatendida no lo pide; no se ejecutó nada`);
+  if (authorization.status === "denied") throw new Error(t`HUMAN-GATE-DENIED: el propietario no autorizó ${what} (${authorization.question_id}); no se ejecutó nada`);
+  if (env[UNATTENDED_ENV]) throw new Error(t`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario y una sesión desatendida no lo pide; no se ejecutó nada`);
   const { id } = await askCommandAuthorization(root, { scope, command, header, question });
-  throw new Error(`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario (${id} del gate del proyecto); no se ejecutó nada. Pregúntalo: nilo human-gate:list --initiative ${PROJECT_GATE}`);
+  throw new Error(t`HUMAN-GATE-AUTHORIZATION-PENDING: ${what} espera el permiso del propietario (${id} del gate del proyecto); no se ejecutó nada. Pregúntalo: nilo human-gate:list --initiative ${PROJECT_GATE}`);
 }
 
 /**
@@ -89,7 +90,7 @@ export const spendAuthorization = (root, { scope, command, ...asked }) => withLo
   const path = join(harnessPaths(root).runtime, "delicate-orders.json");
   const used = (await exists(path)) ? await readJson(path) : [];
   const last = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, command)).at(-1);
-  if (last?.answer?.choice === AUTHORIZE && !used.includes(last.id)) {
+  if (last && sameText(last.answer?.choice, AUTHORIZE) && !used.includes(last.id)) {
     await writeJsonAtomic(path, [...used, last.id]);
     return { authorized: true };
   }
@@ -104,7 +105,7 @@ export async function askCommandAuthorization(root, { scope, command, header, qu
   const existing = pending.find((entry) => entry.key === key);
   if (existing) return existing;
   // La orden configurada cambió antes de que contestara: la pregunta de la anterior ya no autoriza nada y se retira.
-  if (!order && pending.length) await answerQuestions(root, PROJECT_GATE, pending.map(({ id }) => ({ question_id: id, choice: DENY, note: "La orden cambió antes de que la contestaras: pregunta retirada." })), { via: WITHDRAWN });
+  if (!order && pending.length) await answerQuestions(root, PROJECT_GATE, pending.map(({ id }) => ({ question_id: id, choice: DENY, note: t("La orden cambió antes de que la contestaras: pregunta retirada.") })), { via: WITHDRAWN });
   const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header, question, key, ...(order ? { order, retains: false } : {}) }],
     { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
   return gate.questions.at(-1);

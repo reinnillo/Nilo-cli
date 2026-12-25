@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { t } from "#core/texts";
 import { WALL_FACT } from "#core/wall";
 import { runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
@@ -59,7 +60,7 @@ const CLI_FOLDERS = Object.freeze({
 });
 
 /** Lo de Nilo que un turno lee, y lo que además escribe. Las conversaciones y cualquier otra cosa que haya ahí no se ven. */
-const NILO_READ = ["OWNER.md", "accounts", "account-offers.json", "autonomy-offers.json", "autonomy.json", "canal", "hub", "hub.json", "identity.json", "machine.json", "profiles", "resume.json", "runtime", "update.json", "wake"];
+const NILO_READ = ["OWNER.md", "accounts", "account-offers.json", "autonomy-offers.json", "autonomy.json", "canal", "hub", "hub.json", "identity.json", "language.json", "machine.json", "profiles", "resume.json", "runtime", "update.json", "wake"];
 const NILO_WRITE = ["feedback", "limits", "locks"];
 
 const bind = (path, at = path) => ["--bind", path, at];
@@ -206,21 +207,21 @@ const placesOf = (name, path) => [...new Set(String(path ?? "").split(delimiter)
 
 /** Lo que el sistema no deja hacer desde el chat, sin mirar nada más; null si ahí puede trabajar. */
 export const platformLimit = (platform = process.platform) => (platform === "linux" ? null
-  : `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
+  : t`desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : t("este sistema")} Nilo sólo puede consultar`);
 /** Lo mismo, para quien aún no lo ha conectado: en Windows depende de lo que tenga instalado, y se mira al trabajar. */
-export const chatLimit = (platform = process.platform) => (platform === "win32" ? "en Windows, desde el chat Nilo cambia código sólo si tienes WSL preparado; si no, consulta, y al escribirle te dice qué falta" : platformLimit(platform));
+export const chatLimit = (platform = process.platform) => (platform === "win32" ? t("en Windows, desde el chat Nilo cambia código sólo si tienes WSL preparado; si no, consulta, y al escribirle te dice qué falta") : platformLimit(platform));
 
 const unavailable = (cause, why, steps = []) => ({ available: false, cause, why, steps });
 
 /** Por qué no arranca bubblewrap aquí, y lo que hace quien administra el equipo para arreglarlo. */
 async function explainFailure(env, output, loose) {
   if (/maximum number of arguments/i.test(String(output))) {
-    return unavailable("bwrap-too-many", `para protegerte tendría que tapar o enseñar demasiadas cosas una por una (${loose.keys} ficheros con claves en este proyecto y ${loose.programs} programas instalados), y el programa que encierra al agente no puede con tantas. Quita del proyecto los ficheros con claves que no uses, o dile a quien te entregó Nilo que te pasa esto`);
+    return unavailable("bwrap-too-many", t`para protegerte tendría que tapar o enseñar demasiadas cosas una por una (${loose.keys} ficheros con claves en este proyecto y ${loose.programs} programas instalados), y el programa que encierra al agente no puede con tantas. Quita del proyecto los ficheros con claves que no uses, o dile a quien te entregó Nilo que te pasa esto`);
   }
   const host = systemHost({ run: runCli });
-  if (!(await host.resolve("bwrap", env))) return unavailable("bwrap-missing", "falta bubblewrap, el programa con que Nilo encierra al agente", ["sudo apt install bubblewrap"]);
+  if (!(await host.resolve("bwrap", env))) return unavailable("bwrap-missing", t("falta bubblewrap, el programa con que Nilo encierra al agente"), ["sudo apt install bubblewrap"]);
   const diagnosis = await diagnoseConfinement(EXTERNAL_AGENTS.codex, { status: "unavailable" }, host, { env });
-  if (!diagnosis) return unavailable("bwrap-failed", `bubblewrap no arranca (${String(output).trim().split("\n").at(-1).slice(0, 200)})`);
+  if (!diagnosis) return unavailable("bwrap-failed", t`bubblewrap no arranca (${String(output).trim().split("\n").at(-1).slice(0, 200)})`);
   let profileFile = null;
   if (diagnosis.profile) {
     profileFile = join(chatPaths(env).home, "apparmor-bwrap");
@@ -245,7 +246,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
   if (limit) return unavailable("platform", limit);
   const home = real(env.HOME || homedir()) ?? homedir();
   const nilo = machinePaths(env).home;
-  if ([home, nilo, ...homes].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", "la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada");
+  if ([home, nilo, ...homes].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", t("la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada"));
   const chat = chatPaths(env).home;
   const scratch = join(chat, "walls", randomBytes(6).toString("hex"));
   await mkdir(join(scratch, "blank"), { recursive: true, mode: 0o700 });
@@ -316,7 +317,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
  */
 async function coverSecrets(root, scratch, env) {
   const cover = join(scratch, "tapado");
-  await writeFile(cover, "# Nilo tapa este fichero en el chat, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n");
+  await writeFile(cover, t("# Nilo tapa este fichero en el chat, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n"));
   const found = { mounts: [], covered: [], exposed: [] };
   const seen = new Set();
   for (const path of await secretFiles(root)) {
@@ -336,11 +337,11 @@ async function coverSecrets(root, scratch, env) {
 export function shownPath(value, { env = process.env } = {}) {
   const home = real(env.HOME || homedir()) ?? homedir();
   const path = real(value.replace(/^~(?=$|[\\/])/, home));
-  if (!path) throw new Error(`CHAT-SHOW-MISSING: ${value} no existe en este equipo`);
+  if (!path) throw new Error(t`CHAT-SHOW-MISSING: ${value} no existe en este equipo`);
   const closed = [machinePaths(env).home, ...[".ssh", ".gnupg", ".config/gh", ".docker", ".netrc", ".git-credentials"].map((name) => join(home, name))].map((folder) => folder.replaceAll(sep, "/"));
   const asked = path.replaceAll(sep, "/");
   if ([...closed, home.replaceAll(sep, "/")].some((folder) => inside(folder, asked)) || closed.some((folder) => inside(asked, folder))) {
-    throw new Error(`CHAT-SHOW-REFUSED: ${basename(path) || path} guarda llaves o cuentas, o contiene la carpeta que las guarda: enséñale sólo la carpeta que le hace falta`);
+    throw new Error(t`CHAT-SHOW-REFUSED: ${basename(path) || path} guarda llaves o cuentas, o contiene la carpeta que las guarda: enséñale sólo la carpeta que le hace falta`);
   }
   return path;
 }

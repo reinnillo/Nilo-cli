@@ -7,6 +7,7 @@ import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/pa
 import { noteForImprove } from "#core/improve-ledger";
 import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
+import { p, t } from "#core/texts";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
@@ -149,7 +150,7 @@ const MAX_BRIEF_READ_FILES = 40;
 const IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
 
 /** Recomendaciones que no dicen nada: el auditor no puede cerrar una ronda con esto. */
-const EMPTY_RECOMMENDATION = /^\s*(arregla|arreglar|corrige|corregir|revisa|revisar|fix)\s+(los\s+|las\s+|el\s+|la\s+)?(tests?|pruebas?|errores?|c[oó]digo)\s*\.?\s*$/i;
+const EMPTY_RECOMMENDATION = /^\s*(arregla|arreglar|corrige|corregir|revisa|revisar|fix|correct|review|check)\s+(los\s+|las\s+|el\s+|la\s+|the\s+)?(tests?|pruebas?|errore?s?|errors?|c[oó]digo|code)\s*\.?\s*$/i;
 
 /**
  * Claves cuyo valor es el secreto entero. `authorization` NO está aquí: su
@@ -290,7 +291,7 @@ function applyTransition(document, event, { actor, reason }) {
 
 function assertState(document, expected, operation) {
   if (document.state !== expected) {
-    throw new Error(`CODE-RUN-STATE-INVALID: ${operation} exige ${expected}, estado actual ${document.state}`);
+    throw new Error(t`CODE-RUN-STATE-INVALID: ${operation} exige ${expected}, estado actual ${document.state}`);
   }
 }
 
@@ -330,21 +331,21 @@ async function persistTimedRun(root, path, document, previousCount = 0) {
  */
 export async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
-    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id");
+    throw new Error(t("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id"));
   }
   if (!usefulText(assignedRole, 1)) {
-    throw new Error("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole");
+    throw new Error(t("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole"));
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
   if (!await isClaimLive(paths.root, claim)) {
     const recovery = isCodeRole(role)
-      ? `; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
+      ? t`; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
     throw new Error(`CODE-RUN-ACTOR-CLAIM-INACTIVE${recovery}`);
   }
   if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole || claim.owner !== agentId) {
     const recovery = isCodeRole(role)
-      ? `; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
+      ? t`; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
       : "";
     throw new Error(`CODE-RUN-ACTOR-CLAIM-MISMATCH${recovery}`);
   }
@@ -366,12 +367,12 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
  */
 async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item, returned = false }) {
   if (auditedByAgent(item) && !returned) {
-    throw new Error(`CODE-RUN-ACCEPTANCE-NEEDS-AUDITOR: ${unitId} es de riesgo ${item.risk} y la juzga un auditor (code:block:audit)`);
+    throw new Error(t`CODE-RUN-ACCEPTANCE-NEEDS-AUDITOR: ${unitId} es de riesgo ${item.risk} y la juzga un auditor (code:block:audit)`);
   }
   const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
   if (!await isClaimLive(paths.root, claim)
     || claim.claim_id !== claimId || claim.role !== "orchestrator") {
-    throw new Error("CODE-RUN-ACTOR-CLAIM-MISMATCH: la aceptación del bloque la cierra la sesión con el claim del bloque que tomó al empezar");
+    throw new Error(t("CODE-RUN-ACTOR-CLAIM-MISMATCH: la aceptación del bloque la cierra la sesión con el claim del bloque que tomó al empezar"));
   }
   return { claim_id: claimId, delegation_id: null, agent_id: ORCHESTRATOR_ACTOR, role: "orchestrator", session_id: sessionId };
 }
@@ -437,7 +438,7 @@ async function synchronizeUnitToRun(root, document, { controlHeld = false } = {}
 function normalizeMaxRounds(value) {
   if (value === undefined || value === null) return DEFAULT_MAX_ROUNDS;
   if (!Number.isInteger(value) || value < 1 || value > DEFAULT_MAX_ROUNDS) {
-    throw new Error(`CODE-RUN-MAX-ROUNDS-INVALID: max-rounds debe ser un entero entre 1 y ${DEFAULT_MAX_ROUNDS}, recibido ${value}`);
+    throw new Error(t`CODE-RUN-MAX-ROUNDS-INVALID: max-rounds debe ser un entero entre 1 y ${DEFAULT_MAX_ROUNDS}, recibido ${value}`);
   }
   return value;
 }
@@ -448,22 +449,22 @@ function normalizeMaxRounds(value) {
  * `delegation:add` (VF3, 1.7.0).
  */
 export async function requireCycleUnit(root, workItemId) {
-  if (!workItemId) throw new Error("CODE-RUN-WORK-ITEM-REQUIRED: entrega --id de un work-item kind=code persistido");
+  if (!workItemId) throw new Error(t("CODE-RUN-WORK-ITEM-REQUIRED: entrega --id de un work-item kind=code persistido"));
   const { item } = await getWorkItem(root, workItemId);
   if (item.kind === undefined) {
-    throw new Error(`CODE-RUN-LEGACY-UNIT-REJECTED: ${workItemId} no declara kind=code ni code_unit persistido`);
+    throw new Error(t`CODE-RUN-LEGACY-UNIT-REJECTED: ${workItemId} no declara kind=code ni code_unit persistido`);
   }
   if (item.kind !== "code") {
-    throw new Error(`CODE-RUN-WORK-ITEM-KIND-INVALID: ${workItemId} declara kind=${item.kind}; code:run exige kind=code`);
+    throw new Error(t`CODE-RUN-WORK-ITEM-KIND-INVALID: ${workItemId} declara kind=${item.kind}; code:run exige kind=code`);
   }
   if (!isCodeRole(item.assigned_role)) {
-    throw new Error(`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a ${CODE_ROLES.join(" o ")}`);
+    throw new Error(t`CODE-RUN-WORK-ITEM-ROLE-INVALID: ${workItemId} debe estar asignado a ${CODE_ROLES.join(t(" o "))}`);
   }
   // `getWorkItem` vuelve a validar el documento de disco. Se valida otra vez
   // aquí para que este límite no dependa de que el lector cambie en el futuro.
   const validated = validateCodeUnit(item.code_unit);
   if (validated.id !== workItemId) {
-    throw new Error(`CODE-RUN-PERSISTED-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${workItemId})`);
+    throw new Error(t`CODE-RUN-PERSISTED-UNIT-INVALID: code_unit.id debe coincidir con work-item.id (${workItemId})`);
   }
   // Abrir el ciclo de código es abrir la unit: una fase no se abre hasta cerrar la anterior (A2, 9.0.0).
   const gate = (await phaseGate(root)).get(workItemId);
@@ -471,7 +472,7 @@ export async function requireCycleUnit(root, workItemId) {
   // Lo que hace falta para entregar se comprueba antes de trabajar (PC1, 1.8.0), no al medir lo ya hecho.
   const ready = await scmFor(root).readiness(validated.scope.write_paths);
   if (!ready.ok) {
-    throw Object.assign(new Error(`${ready.code}: ${ready.detail}. No se abrió el ciclo de ${workItemId}. La orden: ${ready.command}`), { code: ready.code });
+    throw Object.assign(new Error(t`${ready.code}: ${ready.detail}. No se abrió el ciclo de ${workItemId}. La orden: ${ready.command}`), { code: ready.code });
   }
   return validated;
 }
@@ -480,7 +481,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   if (unit !== undefined || unitPath !== undefined) {
-    throw new Error("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido");
+    throw new Error(t("CODE-RUN-EXTERNAL-UNIT-FORBIDDEN: code:run:start solo acepta --id de un work-item persistido"));
   }
   const validated = await requireCycleUnit(root, workItemId);
   const rounds = normalizeMaxRounds(maxRounds);
@@ -491,7 +492,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     if (await exists(path)) {
       const previous = await readJson(path);
       if (!TERMINAL_STATES.includes(previous.state)) {
-        throw new Error(`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
+        throw new Error(t`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
       }
       // Lo que los runs anteriores entregaron sin aprobarse sigue en HEAD: es parte del candidato de este (#65).
       inherited = await inheritedCandidate(root, [previous, ...await archivedRuns(paths, validated.id)]);
@@ -517,9 +518,9 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
       rounds: [],
       debug_rounds: [],
       transitions: [{ from: null, to: "PENDING", event: "create", actor: "harness",
-        reason: "unit de código validada"
-          + (inherited ? `; hereda la base ${inherited.base_commit.slice(0, 12)} del run anterior, que no quedó aprobado` : "")
-          + (archived ? `; run anterior archivado en archive/${basename(archived)}` : ""),
+        reason: t("unit de código validada")
+          + (inherited ? t`; hereda la base ${inherited.base_commit.slice(0, 12)} del run anterior, que no quedó aprobado` : "")
+          + (archived ? t`; run anterior archivado en archive/${basename(archived)}` : ""),
         at }],
       ...(inherited ? { inherited } : {}),
       escalation: null,
@@ -528,7 +529,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     };
     const events = [logEvent(document, { event: "create" })];
     document.round = 1;
-    applyTransition(document, "start", { actor: "harness", reason: "primera ronda del implementador" });
+    applyTransition(document, "start", { actor: "harness", reason: t("primera ronda del implementador") });
     await freezeBriefReads(root, document);
     // Desde dónde se mide el candidato: la entrega se mide contra base..HEAD y
     // una entrega sobre el árbol no recuerda de qué commit partió.
@@ -592,8 +593,8 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
     ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
     output_tail: tailOf(stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
-    note: "no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, "
-      + "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base" };
+    note: t("no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, ",
+      "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base") };
 }
 
 /** La huella de lo que la reserva de la unit tiene ahora: la identidad que tendría la entrega. */
@@ -615,7 +616,7 @@ function verifiedTry(document, candidate) {
 }
 
 export async function recoverCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
-  if (!usefulText(reason, 8)) throw new Error("CODE-RUN-RECOVERY-REASON-REQUIRED: explica por qué se reasigna la ronda");
+  if (!usefulText(reason, 8)) throw new Error(t("CODE-RUN-RECOVERY-REASON-REQUIRED: explica por qué se reasigna la ronda"));
   return mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recoverCodeRun");
     const { item } = await getWorkItem(root, document.unit_id);
@@ -627,7 +628,7 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
     document.recoveries.push({ at, round: document.round, reason: reason.trim(), previous_developing_transition: previous ?? null,
       replacement: actor });
     document.transitions.push({ from: "DEVELOPING", to: "DEVELOPING", event: "recover", actor: agentId,
-      reason: `claim/delegación reasignados: ${reason.trim()}`, at });
+      reason: t`claim/delegación reasignados: ${reason.trim()}`, at });
     document.updated_at = at;
     log({ event: "recover", agent: item.assigned_role, agentId, result: "REASSIGNED" });
     return document;
@@ -647,7 +648,7 @@ export async function recoverCodeRun({ project = ".", id, agentId, claimId, dele
  * lo pregunta al propietario reteniendo sólo esta unit.
  */
 export async function escalateCodeRun({ project = ".", id, agentId, claimId, delegationId, reason } = {}) {
-  if (!usefulText(reason, 12)) throw new Error("CODE-RUN-ESCALATE-REASON-REQUIRED: --reason dice qué decisión falta y por qué no es del developer");
+  if (!usefulText(reason, 12)) throw new Error(t("CODE-RUN-ESCALATE-REASON-REQUIRED: --reason dice qué decisión falta y por qué no es del developer"));
   const document = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "DEVELOPING", "escalateCodeRun");
     const { item } = await getWorkItem(root, current.unit_id);
@@ -738,7 +739,7 @@ function assertBriefComplete(unit) {
     missing.push("implementation_guidance");
   }
   if (missing.length) {
-    throw new Error(`CODE-BRIEF-INCOMPLETE: la unit ${unit?.id ?? "(sin id)"} no permite armar un brief sin adivinar; falta ${missing.join(", ")}`);
+    throw new Error(t`CODE-BRIEF-INCOMPLETE: la unit ${unit?.id ?? t("(sin id)")} no permite armar un brief sin adivinar; falta ${missing.join(", ")}`);
   }
 }
 
@@ -758,21 +759,21 @@ function openingLines(document) {
   const known = new Set([...outside, ...(document.inherited?.delivered_paths ?? [])]);
   const inside = (document.open_changes ?? []).filter((path) => !known.has(path));
   if (!inside.length && !outside.length) return [];
-  return ["", "## Lo que ya estaba sin commitear en tus rutas",
-    ...(inside.length ? [`- Entra en tu entrega, y se commitea con ella: ${inside.join(", ")}. Es trabajo a medias de antes: revísalo; si algo no es de esta unit, dilo antes de entregar.`] : []),
-    ...(outside.length ? [`- Se queda fuera si no lo cambias: ${outside.join(", ")}. Si tu código lo necesita, dilo antes de entregar.`] : [])];
+  return ["", t("## Lo que ya estaba sin commitear en tus rutas"),
+    ...(inside.length ? [t`- Entra en tu entrega, y se commitea con ella: ${inside.join(", ")}. Es trabajo a medias de antes: revísalo; si algo no es de esta unit, dilo antes de entregar.`] : []),
+    ...(outside.length ? [t`- Se queda fuera si no lo cambias: ${outside.join(", ")}. Si tu código lo necesita, dilo antes de entregar.`] : [])];
 }
 
 /** Lo que la unit se pasa con otras (CT1, 1.8.0): los mismos campos que recibe el otro lado. */
 function interfaceLines(interfaces) {
   if (!interfaces?.length) return [];
-  return ["", "## Lo que te pasas con otras units",
-    "Estos campos mandan sobre lo que digan las entradas y salidas de arriba, y el otro lado recibe los mismos. No los cambies ni los supongas:",
-    "si algo no cuadra, dilo antes de entregar.",
-    ...interfaces.flatMap((entry) => [`- ${entry.mark}: ${entry.side === "provides" ? `la ofreces tú y la usa ${entry.with.join(", ")}` : `la usas tú y la ofrece ${entry.with.join(", ")}`}`,
-      ...["request", "response"].flatMap((direction) => [`  - ${direction === "request" ? "Petición" : "Respuesta"}: ${entry[direction].length ? "" : "(sin campos)"}`.trimEnd(),
+  return ["", t("## Lo que te pasas con otras units"),
+    t("Estos campos mandan sobre lo que digan las entradas y salidas de arriba, y el otro lado recibe los mismos. No los cambies ni los supongas:"),
+    t("si algo no cuadra, dilo antes de entregar."),
+    ...interfaces.flatMap((entry) => [`- ${entry.mark}: ${entry.side === "provides" ? t`la ofreces tú y la usa ${entry.with.join(", ")}` : t`la usas tú y la ofrece ${entry.with.join(", ")}`}`,
+      ...["request", "response"].flatMap((direction) => [`  - ${direction === "request" ? t("Petición") : t("Respuesta")}: ${entry[direction].length ? "" : t("(sin campos)")}`.trimEnd(),
         ...entry[direction].map((line) => `    - ${line}`)]),
-      ...(entry.check ? [`  - Con los dos lados hechos, Nilo corre ${entry.check} contra el código real de ambos: si falla, la entrega vuelve`] : [])])];
+      ...(entry.check ? [t`  - Con los dos lados hechos, Nilo corre ${entry.check} contra el código real de ambos: si falla, la entrega vuelve`] : [])])];
 }
 
 /** Las interfaces de una unit para un brief: su marca, su lado, con quién y los campos. */
@@ -786,88 +787,88 @@ function renderPrompt(document, context) {
   const { unit } = document;
   const read = context.allowed_read_files;
   const lines = [
-    `# Unit de código ${unit.id} — ronda ${document.round} de ${document.max_rounds}`,
+    t`# Unit de código ${unit.id} — ronda ${document.round} de ${document.max_rounds}`,
     "",
-    "## Tarea",
-    `Título: ${unit.title}`,
-    `Resultado esperado: ${unit.objective.outcome}`,
+    t("## Tarea"),
+    t`Título: ${unit.title}`,
+    t`Resultado esperado: ${unit.objective.outcome}`,
     "",
-    "## Archivos a modificar",
-    `- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
-    `- Rutas prohibidas: ${unit.scope.forbidden_paths.join(", ") || "(ninguna adicional)"}`,
-    `- Máximo de archivos modificados: ${unit.scope.max_files_changed}`,
+    t("## Archivos a modificar"),
+    t`- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
+    t`- Rutas prohibidas: ${unit.scope.forbidden_paths.join(", ") || t("(ninguna adicional)")}`,
+    t`- Máximo de archivos modificados: ${unit.scope.max_files_changed}`,
     ...openingLines(document),
     "",
-    `## Lectura relevante (${read.length}${context.allowed_read_files_omitted ? ` de ${context.allowed_read_files_total}, lista acotada` : ""})`,
-    `- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
+    t`## Lectura relevante (${read.length}${context.allowed_read_files_omitted ? t` de ${context.allowed_read_files_total}, lista acotada` : ""})`,
+    t`- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
     ...read.map((file) => `- ${file}`),
   ];
   if (context.allowed_read_files_omitted || context.allowed_read_files_truncated) {
-    lines.push("- Hay más archivos legibles que los listados. Si necesitas otro, pide ampliación justificada al orquestador; no lo adivines.");
+    lines.push(t("- Hay más archivos legibles que los listados. Si necesitas otro, pide ampliación justificada al orquestador; no lo adivines."));
   }
   lines.push(
     "",
-    "## No objetivos y prohibiciones",
-    `- No objetivos: ${unit.objective.non_goals.join("; ") || "(ninguno declarado)"}`,
-    "- No modificar archivos fuera de write_paths.",
-    "- No cambiar dependencias, configuración, esquema ni contratos públicos.",
-    "- No ampliar el alcance.",
-    "- No declarar éxito sin entregar resumen, archivos modificados y supuestos.",
+    t("## No objetivos y prohibiciones"),
+    t`- No objetivos: ${unit.objective.non_goals.join("; ") || t("(ninguno declarado)")}`,
+    t("- No modificar archivos fuera de write_paths."),
+    t("- No cambiar dependencias, configuración, esquema ni contratos públicos."),
+    t("- No ampliar el alcance."),
+    t("- No declarar éxito sin entregar resumen, archivos modificados y supuestos."),
     "",
-    "## Contrato",
-    `- Entradas: ${unit.contract.inputs.join("; ") || "(ninguna declarada)"}`,
-    `- Salidas: ${unit.contract.outputs.join("; ")}`,
+    t("## Contrato"),
+    t`- Entradas: ${unit.contract.inputs.join("; ") || t("(ninguna declarada)")}`,
+    t`- Salidas: ${unit.contract.outputs.join("; ")}`,
     `- Invariantes: ${unit.contract.invariants.join("; ")}`,
-    `- Casos borde: ${unit.contract.edge_cases.join("; ") || "(ninguno declarado)"}`,
+    t`- Casos borde: ${unit.contract.edge_cases.join("; ") || t("(ninguno declarado)")}`,
     ...interfaceLines(context.interfaces),
     "",
-    "## Guía de implementación",
-    `- Obligatorio: ${unit.implementation_guidance.required.join("; ") || "(nada adicional)"}`,
-    `- Prohibido: ${unit.implementation_guidance.forbidden.join("; ") || "(nada adicional)"}`,
-    `- Referencias: ${unit.implementation_guidance.references.join("; ") || "(ninguna)"}`,
+    t("## Guía de implementación"),
+    t`- Obligatorio: ${unit.implementation_guidance.required.join("; ") || t("(nada adicional)")}`,
+    t`- Prohibido: ${unit.implementation_guidance.forbidden.join("; ") || t("(nada adicional)")}`,
+    t`- Referencias: ${unit.implementation_guidance.references.join("; ") || t("(ninguna)")}`,
     "",
-    "## Aceptación",
+    t("## Aceptación"),
     ...unit.acceptance.checks.map((check) => `- ${check}`),
-    `- Comando de aceptación: ${unit.acceptance.test_command}`,
-    ...(unit.acceptance.visual_evidence ? [`- Evidencia visual del comando: ${unit.acceptance.visual_evidence} (capturas, consola y peticiones fallidas para el auditor)`] : []),
+    t`- Comando de aceptación: ${unit.acceptance.test_command}`,
+    ...(unit.acceptance.visual_evidence ? [t`- Evidencia visual del comando: ${unit.acceptance.visual_evidence} (capturas, consola y peticiones fallidas para el auditor)`] : []),
     // #78: lo que vería la auditoría, antes de entregar.
-    `- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
+    t`- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
     // Se juzga al entregarse y se commitea cuando pasa (8.1.0, #84; VF2, 1.7.0).
-    ...(context.block ? ["", "## Bloque",
-      `- Del bloque ${context.block.ref}: tu entrega se juzga al llegar y Nilo la commitea con su PASS.`,
-      "- No commitees: deja tus cambios en el árbol, dentro de write_paths."] : []),
+    ...(context.block ? ["", t("## Bloque"),
+      t`- Del bloque ${context.block.ref}: tu entrega se juzga al llegar y Nilo la commitea con su PASS.`,
+      t("- No commitees: deja tus cambios en el árbol, dentro de write_paths.")] : []),
     "",
-    "## Salida requerida",
-    "Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:",
-    "- `summary`: qué cambiaste y por qué.",
-    "- `files_changed`: rutas exactas.",
-    "- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno.",
-    "- `direct_tests`: los comandos que ejecutaste además de la aceptación, con `command`, `exit_code`, `stdout` y `stderr` reales.",
-    `  Si corriste \`nilo code:run:try --id ${unit.id}\` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:`,
-    "  no la copies. Sin ella, declara al menos una prueba.",
+    t("## Salida requerida"),
+    t("Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:"),
+    t("- `summary`: qué cambiaste y por qué."),
+    t("- `files_changed`: rutas exactas."),
+    t("- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno."),
+    t("- `direct_tests`: los comandos que ejecutaste además de la aceptación, con `command`, `exit_code`, `stdout` y `stderr` reales."),
+    t`  Si corriste \`nilo code:run:try --id ${unit.id}\` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:`,
+    t("  no la copies. Sin ella, declara al menos una prueba."),
   );
   if (context.previous) {
     lines.push(
       "",
-      `## Ronda anterior (${context.previous.round})`,
-      `- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || "(ninguna)"}`,
-      `- Resumen del diff: ${context.previous.diff.stat || "(sin stat)"}`,
+      t`## Ronda anterior (${context.previous.round})`,
+      t`- Rutas modificadas: ${context.previous.diff.changed_paths.join(", ") || t("(ninguna)")}`,
+      t`- Resumen del diff: ${context.previous.diff.stat || t("(sin stat)")}`,
       ...(context.previous.audit_report?.classification
-        ? [`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
+        ? [t`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
         : []),
-      "- Reporte del auditor:",
+      t("- Reporte del auditor:"),
       ...(context.previous.audit_report?.failures ?? []).map((failure) =>
-        `  - ${failure.check}: esperado ${failure.expected}; observado ${failure.observed}; evidencia ${failure.evidence}; `
-        + `restricción ${failure.constraint}; recomendación ${failure.recommendation}`),
+        t(p`  - ${failure.check}: esperado ${failure.expected}; observado ${failure.observed}; evidencia ${failure.evidence}; `,
+        p`restricción ${failure.constraint}; recomendación ${failure.recommendation}`)),
     );
   }
   if (context.diagnosis) {
     lines.push(
       "",
-      "## Diagnóstico del debugger",
-      `- Causa: ${context.diagnosis.cause}`,
-      `- Reproducción mínima: ${context.diagnosis.minimal_reproduction}`,
-      `- Cambio propuesto: ${context.diagnosis.proposed_change}`,
+      t("## Diagnóstico del debugger"),
+      t`- Causa: ${context.diagnosis.cause}`,
+      t`- Reproducción mínima: ${context.diagnosis.minimal_reproduction}`,
+      t`- Cambio propuesto: ${context.diagnosis.proposed_change}`,
     );
   }
   return lines.join("\n");
@@ -948,7 +949,7 @@ export async function developerBrief({ project = ".", id } = {}) {
  * qué artefactos se apartaron. Todo archivo no declarado sigue contando.
  */
 function cliInputPaths(paths = []) {
-  if (!Array.isArray(paths)) throw usageError("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista");
+  if (!Array.isArray(paths)) throw usageError(t("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista"));
   return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
 }
 
@@ -1031,11 +1032,11 @@ function createdPathsOf(delivery) {
 /** Lo que el historial dice de una entrega que hizo crecer archivos pesados: la medida que leen C1 y E1. */
 function heavyGrowthEvidence(weight) {
   return weight.filter((file) => file.grew_heavy)
-    .map((file) => `peso: ${file.path} creció de ${file.lines_before ?? 0} a ${file.lines_after} líneas, por encima del umbral del proyecto`);
+    .map((file) => t`peso: ${file.path} creció de ${file.lines_before ?? 0} a ${file.lines_after} líneas, por encima del umbral del proyecto`);
 }
 
 function scopeConstraint(scope) {
-  return `write_paths: ${scope.write_paths.join(", ")}; forbidden_paths: ${scope.forbidden_paths.join(", ") || "(ninguna)"}; `
+  return `write_paths: ${scope.write_paths.join(", ")}; forbidden_paths: ${scope.forbidden_paths.join(", ") || t("(ninguna)")}; `
     + `max_files_changed: ${scope.max_files_changed}`;
 }
 
@@ -1047,48 +1048,48 @@ function scopeConstraint(scope) {
  * incumple el contrato mide otra cosa y encima da un veredicto ambiguo si pasa.
  */
 function scopeFailures(verification, changes, scope, scm) {
-  const since = changes.base ? `desde ${changes.base.slice(0, 12)}` : "sin base";
-  const evidence = `candidato ${since} con ${verification.changed_count} ruta(s): ${changes.paths.join(", ") || "(ninguna)"}`;
+  const since = changes.base ? t`desde ${changes.base.slice(0, 12)}` : t("sin base");
+  const evidence = t`candidato ${since} con ${verification.changed_count} ruta(s): ${changes.paths.join(", ") || t("(ninguna)")}`;
   const constraint = scopeConstraint(scope);
   // Revertir es volver a la base del candidato: lo que sólo deshace la última ronda deja el cambio en el candidato.
   const revert = (path) => (changes.base
-    ? `revierte ${path} a su contenido en la base del candidato (${scm.restoreHint(path, changes.base)}; si no existía, bórralo)`
-    : `revierte ${path}`);
+    ? t`revierte ${path} a su contenido en la base del candidato (${scm.restoreHint(path, changes.base)}; si no existía, bórralo)`
+    : t`revierte ${path}`);
   return verification.violations.map((violation) => ({
-    check: `alcance declarado de la unit (${violation.kind})`,
+    check: t`alcance declarado de la unit (${violation.kind})`,
     cause: "scope",
     expected: violation.expected,
     observed: violation.observed,
     evidence,
     constraint,
     recommendation: violation.kind === "max-files-changed"
-      ? `reduce el cambio a ${scope.max_files_changed} archivo(s) o divide la unit; no amplíes el alcance por tu cuenta`
-      : `${revert(violation.path)} y aplica el cambio dentro de write_paths (${scope.write_paths.join(", ")}); `
-        + "si tocarlo es imprescindible, pide ampliación explícita del alcance al orquestador",
+      ? t`reduce el cambio a ${scope.max_files_changed} archivo(s) o divide la unit; no amplíes el alcance por tu cuenta`
+      : t(p`${revert(violation.path)} y aplica el cambio dentro de write_paths (${scope.write_paths.join(", ")}); `,
+        "si tocarlo es imprescindible, pide ampliación explícita del alcance al orquestador"),
     detail: violation.detail,
   }));
 }
 
 function assertDeveloperResponse(response) {
   if (!response || typeof response !== "object" || Array.isArray(response)) {
-    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta la respuesta del implementador");
+    throw new Error(t("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta la respuesta del implementador"));
   }
-  if (!usefulText(response.summary, 12)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta summary");
+  if (!usefulText(response.summary, 12)) throw new Error(t("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta summary"));
   if (!Array.isArray(response.files_changed) || response.files_changed.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta files_changed");
+    throw new Error(t("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta files_changed"));
   }
   if (!Array.isArray(response.assumptions) || response.assumptions.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta assumptions");
+    throw new Error(t("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta assumptions"));
   }
   // Pueden faltar si `code:run:try` corrió sobre esta misma entrega: lo comprueba `recordDeveloperRound` (EF1, 1.3.0).
   if (response.direct_tests !== undefined && !Array.isArray(response.direct_tests)) {
-    throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: direct_tests es una lista de pruebas con resultados reales");
+    throw new Error(t("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: direct_tests es una lista de pruebas con resultados reales"));
   }
   const directTests = (response.direct_tests ?? []).map((entry, index) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)
       || !usefulText(entry.command, 1) || !Number.isInteger(entry.exit_code)
       || typeof entry.stdout !== "string" || typeof entry.stderr !== "string") {
-      throw new Error(`CODE-DEVELOPER-DIRECT-TEST-INVALID: direct_tests[${index}] requiere command, exit_code, stdout y stderr`);
+      throw new Error(t`CODE-DEVELOPER-DIRECT-TEST-INVALID: direct_tests[${index}] requiere command, exit_code, stdout y stderr`);
     }
     return {
       command: redactSecrets(entry.command.trim()),
@@ -1122,10 +1123,10 @@ function assertDeveloperResponse(response) {
  */
 function deliveryExtensions(value) {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw usageError("CODE-DELIVERY-EXTENSIONS-INVALID: extensions debe ser una lista de { path, reason }");
+  if (!Array.isArray(value)) throw usageError(t("CODE-DELIVERY-EXTENSIONS-INVALID: extensions debe ser una lista de { path, reason }"));
   return value.map((entry, index) => {
     if (!entry || typeof entry !== "object" || !usefulText(entry.path, 1) || !usefulText(entry.reason, 12)) {
-      throw new Error(`CODE-DELIVERY-EXTENSIONS-INVALID: extensions[${index}] requiere path y reason (por qué la unit necesitaba esa ruta)`);
+      throw new Error(t`CODE-DELIVERY-EXTENSIONS-INVALID: extensions[${index}] requiere path y reason (por qué la unit necesitaba esa ruta)`);
     }
     return { path: safeRelativePath(entry.path.trim().replaceAll("\\", "/"), `extensions[${index}].path`), reason: redactSecrets(entry.reason.trim()) };
   });
@@ -1151,7 +1152,7 @@ async function developerCandidate(root, diff) {
 
 export async function recordDeveloperRound({ project = ".", id, agentId, claimId, delegationId, model = null, response,
   cliInputPaths: inputPaths = [] } = {}) {
-  if (!usefulText(agentId, 1)) throw new Error("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id");
+  if (!usefulText(agentId, 1)) throw new Error(t("CODE-DEVELOPER-RESPONSE-INCOMPLETE: falta agent_id"));
   const normalized = assertDeveloperResponse(response);
   const document = await mutateRun(project, id, async ({ root, paths, document, log }) => {
     assertState(document, "DEVELOPING", "recordDeveloperRound");
@@ -1169,8 +1170,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // La aceptación que el developer corrió con Nilo sobre esta misma entrega es evidencia real (EF1, 1.3.0).
     const verified = verifiedTry(document, deliveryCandidate);
     if (!verified && !normalized.direct_tests.length) {
-      throw new Error("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: falta direct_tests con resultados reales; o corre la aceptación con "
-        + `nilo code:run:try --id ${document.unit_id} sin cambiar nada después y entra sola como verificada`);
+      throw new Error(t("CODE-DEVELOPER-DIRECT-TESTS-REQUIRED: falta direct_tests con resultados reales; o corre la aceptación con ",
+        p`nilo code:run:try --id ${document.unit_id} sin cambiar nada después y entra sola como verificada`));
     }
     const delivered = verified ? { ...normalized, direct_tests: [verified, ...normalized.direct_tests] } : normalized;
     const openedAt = [...document.transitions].reverse().find((entry) => entry.to === "DEVELOPING")?.at ?? document.updated_at;
@@ -1202,10 +1203,10 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
       round.pending_scope_failure = { reason: "scope", failures: scopeFailures(verification, { base: diff.base, paths: diff.changed_paths }, document.unit.scope, scmFor(root)) };
     }
     document.rounds.push(round);
-    applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? "entrega dentro del alcance" : "entrega fuera del alcance" });
+    applyTransition(document, "develop", { actor: agentId, reason: verification.ok ? t("entrega dentro del alcance") : t("entrega fuera del alcance") });
     log({ event: "developer-round", agent: item.assigned_role, agentId, model, result: verification.ok ? "IN-SCOPE" : "SCOPE-VIOLATION" });
     await recordDeveloperHistory(root, document, actor, item.assigned_role,
-      [`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`, ...heavyGrowthEvidence(weight)]);
+      [t`code-run ${document.run_id}: entrega de ronda ${document.round} lista para auditoría`, ...heavyGrowthEvidence(weight)]);
     return document;
   });
   const root = await resolveProject(project);
@@ -1257,23 +1258,23 @@ function roundIdentity(document, target) {
 }
 
 function describeIdentity(identity) {
-  if (!identity) return "ninguna entrega pendiente de auditar";
+  if (!identity) return t("ninguna entrega pendiente de auditar");
   const what = identity.kind === "debug"
-    ? `ronda ${identity.round}, vuelta ${identity.index} del debugger`
-    : `ronda ${identity.index} del implementador`;
-  return `run ${identity.run_id}, ${what} (registrada ${identity.recorded_at})`;
+    ? t`ronda ${identity.round}, vuelta ${identity.index} del debugger`
+    : t`ronda ${identity.index} del implementador`;
+  return t`run ${identity.run_id}, ${what} (registrada ${identity.recorded_at})`;
 }
 
 export function assertCheckCoverage(checks, checkResults) {
-  if (!Array.isArray(checkResults)) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta la lista de resultados");
+  if (!Array.isArray(checkResults)) throw new Error(t("CODE-AUDIT-CHECKS-INCOMPLETE: falta la lista de resultados"));
   const problems = [];
   const seen = checkResults.map((entry) => (typeof entry?.check === "string" ? entry.check.trim() : ""));
   for (const check of checks) {
     const times = seen.filter((value) => value === check).length;
-    if (times === 0) problems.push(`falta ${check}`);
-    if (times > 1) problems.push(`sobra ${check}`);
+    if (times === 0) problems.push(t`falta ${check}`);
+    if (times > 1) problems.push(t`sobra ${check}`);
   }
-  for (const value of new Set(seen)) if (!checks.includes(value)) problems.push(`sobra ${value || "(check sin nombre)"}`);
+  for (const value of new Set(seen)) if (!checks.includes(value)) problems.push(t`sobra ${value || t("(check sin nombre)")}`);
   if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: ${problems.join("; ")}`);
 }
 
@@ -1294,10 +1295,10 @@ export function normalizeCheckResults(checkResults) {
     // primero podría alargar un campo vago hasta el mínimo y darlo por bueno.
     if (status === "FAIL") {
       for (const field of CHECK_DETAIL_FIELDS) {
-        if (!usefulText(detail[field], 12)) throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: falta ${field}`);
+        if (!usefulText(detail[field], 12)) throw new Error(t`CODE-AUDIT-REPORT-VAGUE: ${check}: falta ${field}`);
       }
       if (EMPTY_RECOMMENDATION.test(detail.recommendation)) {
-        throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: recommendation no dice qué cambiar`);
+        throw new Error(t`CODE-AUDIT-REPORT-VAGUE: ${check}: recommendation no dice qué cambiar`);
       }
     }
     // La exigencia era asimétrica: un FAIL tenía que sostenerse con cinco
@@ -1308,7 +1309,7 @@ export function normalizeCheckResults(checkResults) {
     if (status === "PASS") {
       for (const field of ["observed", "evidence"]) {
         if (!usefulText(detail[field], 12)) {
-          throw new Error(`CODE-AUDIT-REPORT-VAGUE: ${check}: un PASS también necesita ${field}`);
+          throw new Error(t`CODE-AUDIT-REPORT-VAGUE: ${check}: un PASS también necesita ${field}`);
         }
       }
     }
@@ -1335,15 +1336,15 @@ function tailOf(text, lines = 5) {
  * comando contaban como el mismo fallo (#77).
  */
 function commandFailure(command, unit) {
-  const evidence = tailOf(command.stderr) || tailOf(command.stdout) || "el comando no emitió salida";
+  const evidence = tailOf(command.stderr) || tailOf(command.stdout) || t("el comando no emitió salida");
   return {
-    check: `comando de aceptación ${unit.acceptance.test_command}`,
+    check: t`comando de aceptación ${unit.acceptance.test_command}`,
     cause: command.cause,
-    expected: `exit code 0 al ejecutar ${unit.acceptance.test_command}`,
-    observed: `exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}: ${evidence}`,
-    evidence: `últimas líneas de la salida: ${evidence}`,
-    constraint: `acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
-    recommendation: `reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
+    expected: t`exit code 0 al ejecutar ${unit.acceptance.test_command}`,
+    observed: t`exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}: ${evidence}`,
+    evidence: t`últimas líneas de la salida: ${evidence}`,
+    constraint: t`acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
+    recommendation: t`reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
   };
 }
 
@@ -1367,7 +1368,7 @@ function contradictedDeclarations(entry, unit, command) {
       command: test.command,
       declared_exit_code: test.exit_code,
       observed_exit_code: command.exit_code,
-      detail: `el implementador declaró exit code ${test.exit_code} para ${test.command} y la ejecución real dio ${command.exit_code}`,
+      detail: t`el implementador declaró exit code ${test.exit_code} para ${test.command} y la ejecución real dio ${command.exit_code}`,
     }));
 }
 
@@ -1510,7 +1511,7 @@ async function onBaseContent({ root, tree, base, paths, run }) {
   const scm = scmFor(root);
   const missing = unavailableBasePath(root, base, paths);
   if (missing) {
-    throw new Error(`ACCEPTANCE-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}; la aceptación no se puede comparar sobre ella`);
+    throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}; la aceptación no se puede comparar sobre ella`);
   }
   const restored = [];
   for (const path of paths) {
@@ -1533,13 +1534,13 @@ async function onBaseContent({ root, tree, base, paths, run }) {
 /** El fallo de una reorganización cuya aceptación no pasa en la base: no puede probar que conserva nada. */
 function refactorBaseFailure(command, unit) {
   const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
-  return { check: "la reorganización conserva el comportamiento (REFACTOR-BASE-RED)", cause: "refactor-base",
-    expected: `${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
-    observed: `en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
-    evidence: "aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque",
-    constraint: "una unit intent refactor prueba que conserva el comportamiento pasando su aceptación en la base y en el candidato",
-    recommendation: "la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; "
-      + "si la prueba es nueva, va en una unit change, no en la reorganización" };
+  return { check: t("la reorganización conserva el comportamiento (REFACTOR-BASE-RED)"), cause: "refactor-base",
+    expected: t`${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
+    observed: t`en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
+    evidence: t("aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque"),
+    constraint: t("una unit intent refactor prueba que conserva el comportamiento pasando su aceptación en la base y en el candidato"),
+    recommendation: t("la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; ",
+      "si la prueba es nueva, va en una unit change, no en la reorganización") };
 }
 
 /**
@@ -1558,7 +1559,7 @@ export async function runAuditSuite({ root, unitId, validations, runCommand, cla
 
 /** El fallo de una validación del proyecto, como lo lee el developer que lo corrige. */
 function suiteFailure(result, recommendation) {
-  return { check: `validación ${result.id} (${result.category}) del proyecto`, cause: result.cause, expected: `${result.command} termina con exit 0`,
+  return { check: t`validación ${result.id} (${result.category}) del proyecto`, cause: result.cause, expected: t`${result.command} termina con exit 0`,
     observed: `exit ${result.exit_code}: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`,
     recommendation };
 }
@@ -1598,10 +1599,10 @@ export function withInterfaceCheck(document, judgement, results, failure, { unju
  */
 export function withCommitRejection(document, judgement, result) {
   const output = (result.stderr || result.stdout || "").trim();
-  return withFailedCommands(document, judgement, [result], [{ check: "commit de la unit", cause: "commit-rejected",
-    expected: "el commit de lo que cubre su reserva pasa los hooks de git del proyecto",
+  return withFailedCommands(document, judgement, [result], [{ check: t("commit de la unit"), cause: "commit-rejected",
+    expected: t("el commit de lo que cubre su reserva pasa los hooks de git del proyecto"),
     observed: `exit ${result.exit_code}: ${output.split("\n").slice(-12).join("\n").slice(0, 2000)}`,
-    recommendation: "corrige lo que el hook rechaza dentro de tu reserva y vuelve a entregar; no lo saltes (--no-verify)" }]);
+    recommendation: t("corrige lo que el hook rechaza dentro de tu reserva y vuelve a entregar; no lo saltes (--no-verify)") }]);
 }
 
 /**
@@ -1641,14 +1642,14 @@ function hypothesesFrom(document) {
     const failures = rounds.map((round) => round.audit.failures.find((failure) => failure.check === name));
     if (failures.some((failure) => !failure)) continue;
     hypotheses.push({
-      statement: `El check "${name}" falló en las ${rounds.length} rondas: ninguna implementación tocó su causa.`,
+      statement: t`El check "${name}" falló en las ${rounds.length} rondas: ninguna implementación tocó su causa.`,
       derived_from: derivedFrom,
       evidence: failures.map((failure, index) => `round-${rounds[index].round}: ${failure.observed}`),
     });
     const observed = failures.map((failure) => failure.observed);
     if (new Set(observed).size === 1) {
       hypotheses.push({
-        statement: `El observado de "${name}" no cambió entre rondas: el síntoma medido es idéntico, así que el cambio aplicado no lo alcanza.`,
+        statement: t`El observado de "${name}" no cambió entre rondas: el síntoma medido es idéntico, así que el cambio aplicado no lo alcanza.`,
         derived_from: derivedFrom,
         evidence: [observed[0]],
       });
@@ -1659,7 +1660,7 @@ function hypothesesFrom(document) {
   const exitCodes = rounds.map((round) => round.audit.commands[0]?.exit_code).filter((code) => Number.isInteger(code));
   if (exitCodes.length === rounds.length && new Set(exitCodes).size === 1 && exitCodes[0] !== 0) {
     hypotheses.push({
-      statement: `El comando de aceptación terminó siempre con exit code ${exitCodes[0]}: el fallo es estable, no intermitente.`,
+      statement: t`El comando de aceptación terminó siempre con exit code ${exitCodes[0]}: el fallo es estable, no intermitente.`,
       derived_from: derivedFrom,
       evidence: rounds.map((round) => `round-${round.round}: ${round.audit.commands[0].command} -> ${round.audit.commands[0].exit_code}`),
     });
@@ -1669,7 +1670,7 @@ function hypothesesFrom(document) {
   for (const kind of new Set(kinds.flatMap((set) => [...set]))) {
     if (!kinds.every((set) => set.has(kind))) continue;
     hypotheses.push({
-      statement: `La violación de alcance "${kind}" se repitió en todas las rondas: el implementador no acepta el write-set declarado o el write-set no cubre el cambio necesario.`,
+      statement: t`La violación de alcance "${kind}" se repitió en todas las rondas: el implementador no acepta el write-set declarado o el write-set no cubre el cambio necesario.`,
       derived_from: derivedFrom,
       evidence: rounds.map((round) => `round-${round.round}: ${round.audit.scope_verification.violations.filter((violation) => violation.kind === kind).map((violation) => violation.observed).join(", ")}`),
     });
@@ -1696,9 +1697,9 @@ function buildEscalation(document) {
     hypotheses: hypothesesFrom(document),
     constraints: [
       `write_paths: ${unit.scope.write_paths.join(", ")}`,
-      `forbidden_paths: ${unit.scope.forbidden_paths.join(", ") || "(ninguna)"}`,
+      `forbidden_paths: ${unit.scope.forbidden_paths.join(", ") || t("(ninguna)")}`,
       `max_files_changed: ${unit.scope.max_files_changed}`,
-      ...unit.implementation_guidance.forbidden.map((entry) => `prohibido: ${entry}`),
+      ...unit.implementation_guidance.forbidden.map((entry) => t`prohibido: ${entry}`),
       ...unit.contract.invariants.map((entry) => `invariante: ${entry}`),
     ],
     scope_authorization: null,
@@ -1728,21 +1729,21 @@ function acceptanceChecks(unit, command, { preexisting = false } = {}) {
   const ran = command.command ?? unit.acceptance.test_command;
   const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
   return unit.acceptance.checks.map((check) => ({ check, status: passed ? "PASS" : "FAIL",
-    expected: `${ran} termina con exit 0`,
-    observed: `${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : " y sin salida"}`
-      + (preexisting ? "; PREEXISTENTE: el mismo comando falla también sobre la base" : ""),
-    evidence: preexisting ? "audit.commands: candidato, repetición y base; audit.acceptance_comparison" : `aceptación ejecutada por Nilo en el host: ${ran}`,
-    ...(passed ? {} : { constraint: `acceptance.test_command del contrato: ${unit.acceptance.test_command}`,
-      recommendation: `corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
+    expected: t`${ran} termina con exit 0`,
+    observed: t`${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : t(" y sin salida")}`
+      + (preexisting ? t("; PREEXISTENTE: el mismo comando falla también sobre la base") : ""),
+    evidence: preexisting ? t("audit.commands: candidato, repetición y base; audit.acceptance_comparison") : t`aceptación ejecutada por Nilo en el host: ${ran}`,
+    ...(passed ? {} : { constraint: t`acceptance.test_command del contrato: ${unit.acceptance.test_command}`,
+      recommendation: t`corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
 }
 
 /** Una entrega hecha contra los campos de antes de una interfaz: qué cambió y dónde está lo de ahora. */
 function interfaceFailure(entry, unitId) {
-  return { check: `interfaz ${entry.id}`, cause: "interface-changed", expected: `la entrega hecha contra ${interfaceMark(entry)}`,
-    observed: "se entregó contra otros campos: la interfaz se declaró o cambió después",
-    evidence: `interfaces del árbol de la initiative y de la entrega de ${unitId}`,
-    constraint: "los dos lados de una interfaz trabajan contra los mismos campos",
-    recommendation: `ajusta tu lado a los campos de ahora, que están en «Lo que te pasas con otras units» de tu brief, y vuelve a entregar` };
+  return { check: t`interfaz ${entry.id}`, cause: "interface-changed", expected: t`la entrega hecha contra ${interfaceMark(entry)}`,
+    observed: t("se entregó contra otros campos: la interfaz se declaró o cambió después"),
+    evidence: t`interfaces del árbol de la initiative y de la entrega de ${unitId}`,
+    constraint: t("los dos lados de una interfaz trabajan contra los mismos campos"),
+    recommendation: t`ajusta tu lado a los campos de ahora, que están en «Lo que te pasas con otras units» de tu brief, y vuelve a entregar` };
 }
 
 /**
@@ -1760,7 +1761,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   const { checks: declaredChecks, findings: findingChecks } = byAcceptance ? { checks: [], findings: [] } : splitFindingChecks(checkResults);
   await assertFindingChecks(root, id, findingChecks);
   const target = auditTarget(document);
-  if (!target.entry) throw new Error(`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
+  if (!target.entry) throw new Error(t`CODE-RUN-ROUND-MISSING: ${id} no tiene ronda que auditar`);
   // Se captura antes de ejecutar nada: es la entrega sobre la que va a valer el
   // veredicto, y dentro del lock se comprueba que sigue siendo la activa.
   const audited = roundIdentity(document, target);
@@ -1796,12 +1797,12 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     // como siempre y se dice. Una reorganización sí lo necesita, y su base ya lo exigió arriba.
     const missing = candidate.exit_code !== 0 && tree && !onBase ? unavailableBasePath(root, changes.base, changes.paths) : null;
     if (missing) {
-      acceptanceComparison = { status: "UNAVAILABLE", reason: `la base ${String(changes.base).slice(0, 12)} no guarda el contenido de ${missing}; no se compara el fallo con ella` };
+      acceptanceComparison = { status: "UNAVAILABLE", reason: t`la base ${String(changes.base).slice(0, 12)} no guarda el contenido de ${missing}; no se compara el fallo con ella` };
       return [candidate];
     }
     // Uno que no termina no se repite dos veces más: costaría otras tantas esperas enteras, y ya dice qué pasa (RC1, 1.8.0).
     if (candidate.timed_out) {
-      acceptanceComparison = { status: "UNAVAILABLE", reason: "el comando no terminó en su tiempo máximo; no se repite para compararlo con la base" };
+      acceptanceComparison = { status: "UNAVAILABLE", reason: t("el comando no terminó en su tiempo máximo; no se repite para compararlo con la base") };
       return onBase ? [candidate, { ...onBase, against: "base" }] : [candidate];
     }
     if (candidate.exit_code !== 0 && tree) {
@@ -1809,10 +1810,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
       onBase ??= await base();
       acceptanceComparison = { status: classifyAcceptance(candidate, repeated, onBase), level: "command", base: changes.base,
         write_paths: scope.write_paths,
-        scope_notice: "se clasifica el comando completo; la aceptación puede abarcar más que el write-set de la unit" };
+        scope_notice: t("se clasifica el comando completo; la aceptación puede abarcar más que el write-set de la unit") };
       return [candidate, { ...repeated, attempt: 2 }, { ...onBase, against: "base" }];
     }
-    if (candidate.exit_code !== 0) acceptanceComparison = { status: "UNAVAILABLE", reason: "sin árbol aislado no se compara con la base" };
+    if (candidate.exit_code !== 0) acceptanceComparison = { status: "UNAVAILABLE", reason: t("sin árbol aislado no se compara con la base") };
     // El del candidato va primero: es el que decide la aceptación de siempre.
     return onBase ? [candidate, { ...onBase, against: "base" }] : [candidate];
   };
@@ -1844,10 +1845,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   const visual = commands[0]?.visual_evidence;
   if (visual?.status === "MISSING") {
-    failures.push({ check: "evidencia visual de la aceptación", cause: "visual-evidence", expected: "capturas, consola y peticiones fallidas disponibles para el auditor",
-      observed: visual.reason, evidence: `acceptance.visual_evidence: ${visual.directory ?? "sin declarar"}`,
-      constraint: "una unit visual:true de riesgo high, critical o l5 entrega evidencia visual",
-      recommendation: "configura la herramienta de pruebas del proyecto para dejar su evidencia en acceptance.visual_evidence y vuelve a correr la aceptación" });
+    failures.push({ check: t("evidencia visual de la aceptación"), cause: "visual-evidence", expected: t("capturas, consola y peticiones fallidas disponibles para el auditor"),
+      observed: visual.reason, evidence: `acceptance.visual_evidence: ${visual.directory ?? t("sin declarar")}`,
+      constraint: t("una unit visual:true de riesgo high, critical o l5 entrega evidencia visual"),
+      recommendation: t("configura la herramienta de pruebas del proyecto para dejar su evidencia en acceptance.visual_evidence y vuelve a correr la aceptación") });
   }
   // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
   // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.
@@ -1855,10 +1856,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   for (const findingId of await openDirectFindings(root, id)) {
     const verdict = findingChecks.find((entry) => entry.finding === findingId);
     if (verdict?.status === "PASS") { verifiedFindings.push({ finding: findingId, observed: verdict.observed, evidence: verdict.evidence }); continue; }
-    failures.push({ check: `hallazgo ${findingId}`, cause: "finding", expected: "el defecto que señala, corregido y verificado en la auditoría del bloque",
-      observed: verdict ? verdict.observed : "sin verificar en esta auditoría",
-      recommendation: verdict ? `corrige lo que señala ${findingId}: ${verdict.evidence}`
-        : `verifícalo con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS|FAIL", "observed": "...", "evidence": "..."}` });
+    failures.push({ check: t`hallazgo ${findingId}`, cause: "finding", expected: t("el defecto que señala, corregido y verificado en la auditoría del bloque"),
+      observed: verdict ? verdict.observed : t("sin verificar en esta auditoría"),
+      recommendation: verdict ? t`corrige lo que señala ${findingId}: ${verdict.evidence}`
+        : t`verifícalo con un check {"unit": "${id}", "finding": "${findingId}", "status": "PASS|FAIL", "observed": "...", "evidence": "..."}` });
   }
   const contradicted = contradictedDeclarations(target.entry, unit, commands[0]);
   const followUps = await registeredFollowUps(root, id);
@@ -1884,10 +1885,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // ESTE candidato sostiene el FAIL. No se escribe nada: se registra el finding y se repite.
   if (result === "FAIL" && followUps.length && !(await openDirectCandidate(root, id))) {
     const encauzada = followUps.map((entry) => entry.finding_id + " -> " + entry.target_work_item_id).join(", ");
-    throw new Error("CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE: esta unit ya tiene deuda encauzada en "
-      + encauzada + ". Una deuda con unit responsable no reprueba este candidato. Si además hay un defecto "
-      + "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la "
-      + "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.");
+    throw new Error(t("CODE-AUDIT-FAIL-REQUIRES-DIRECT-CANDIDATE: esta unit ya tiene deuda encauzada en ")
+      + encauzada + t(". Una deuda con unit responsable no reprueba este candidato. Si además hay un defecto ",
+      "del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la ",
+      "auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está."));
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
@@ -1911,11 +1912,11 @@ export async function assertFindingChecks(root, unitId, findingChecks) {
   const seen = new Set();
   const problems = [];
   for (const entry of findingChecks) {
-    if (!open.has(entry.finding)) problems.push(`${JSON.stringify(entry.finding)} no es un hallazgo DIRECT-CANDIDATE abierto de ${unitId}`);
-    else if (seen.has(entry.finding)) problems.push(`${entry.finding} tiene más de un check`);
-    else if (!["PASS", "FAIL"].includes(entry.status)) problems.push(`${entry.finding}: status es PASS o FAIL`);
+    if (!open.has(entry.finding)) problems.push(t`${JSON.stringify(entry.finding)} no es un hallazgo DIRECT-CANDIDATE abierto de ${unitId}`);
+    else if (seen.has(entry.finding)) problems.push(t`${entry.finding} tiene más de un check`);
+    else if (!["PASS", "FAIL"].includes(entry.status)) problems.push(t`${entry.finding}: status es PASS o FAIL`);
     else if (!usefulText(entry.observed, 12) || !usefulText(entry.evidence, 12)) {
-      problems.push(`${entry.finding}: el veredicto sobre un hallazgo se sostiene con observed y evidence reales`);
+      problems.push(t`${entry.finding}: el veredicto sobre un hallazgo se sostiene con observed y evidence reales`);
     }
     seen.add(entry.finding);
   }
@@ -1947,7 +1948,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   if (result === "PASS" && !held) {
     const root = await resolveProject(project);
     const blockers = await passBlockers(root, (await getWorkItem(root, id)).item, verifiedFindings.map((entry) => entry.finding));
-    if (blockers.length) throw new Error(`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
+    if (blockers.length) throw new Error(t`${blockers.map((entry) => entry.message).join(" ")} No se escribió nada.`);
   }
   const documentAfterAudit = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     assertState(current, "AUDITING", "auditBlock");
@@ -1958,8 +1959,8 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     // audita la entrega que ahora está activa.
     const active = now.entry ? roundIdentity(current, now) : null;
     if (!active || canonicalJson(active) !== canonicalJson(audited)) {
-      throw new Error(`CODE-RUN-ROUND-MOVED: la auditoría se calculó sobre ${describeIdentity(audited)} `
-        + `y la entrega activa ahora es ${describeIdentity(active)}; no se escribió nada`);
+      throw new Error(t(p`CODE-RUN-ROUND-MOVED: la auditoría se calculó sobre ${describeIdentity(audited)} `,
+        p`y la entrega activa ahora es ${describeIdentity(active)}; no se escribió nada`));
     }
     const { item } = await getWorkItem(root, current.unit_id);
     // El juez es el auditor con su claim y su delegación, o la sesión con el claim
@@ -2004,7 +2005,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
       return current;
     }
     if (result === "PASS") {
-      applyTransition(current, "audit-pass", { actor: agentId, reason: "aceptación verificada" });
+      applyTransition(current, "audit-pass", { actor: agentId, reason: t("aceptación verificada") });
     } else {
       const previousRound = current.round;
       if (judgement.returned) current.max_rounds = judgement.returned.max_rounds;
@@ -2015,8 +2016,8 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
         : recovery.action === "retry" || current.round >= current.max_rounds ? "audit-fail" : "audit-escalate";
       const to = applyTransition(current, event, {
         actor: agentId,
-        reason: blocked ? "infraestructura o binding: bloqueo sin reintento"
-          : `${failures.length} fallo(s) de aceptación; ${classification.class} → ${recovery.route}`,
+        reason: blocked ? t("infraestructura o binding: bloqueo sin reintento")
+          : t`${failures.length} fallo(s) de aceptación; ${classification.class} → ${recovery.route}`,
       });
       if (to === "DEVELOPING") {
         current.round = previousRound + 1;
@@ -2038,7 +2039,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     }
   }
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, role, result, agentId,
-    [`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`],
+    [t`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`],
     { returned: Boolean(judgement.returned) });
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
@@ -2057,8 +2058,8 @@ async function debugRequester(paths, unitId, claimId) {
   const live = await isClaimLive(paths.root, claim) ? claim : null;
   if (!live || live.role === "debugger") return { role: "orchestrator", handover: null };
   if (live.claim_id !== claimId) {
-    throw new Error(`CODE-DEBUG-UNIT-CLAIMED: ${unitId} la tiene ${live.owner} (${live.role}); si es quien pide el debugger, `
-      + `pasa su --claim-id y se suelta al abrir; si no, suéltalo antes: nilo release --id ${unitId} --claim-id UUID --owner ${live.owner}`);
+    throw new Error(t(p`CODE-DEBUG-UNIT-CLAIMED: ${unitId} la tiene ${live.owner} (${live.role}); si es quien pide el debugger, `,
+      p`pasa su --claim-id y se suelta al abrir; si no, suéltalo antes: nilo release --id ${unitId} --claim-id UUID --owner ${live.owner}`));
   }
   return { role: live.role, handover: live };
 }
@@ -2075,11 +2076,11 @@ export async function openDebuggingTask({ project = ".", id, claimId = null, rea
   let handover = null;
   const document = await mutateRun(project, id, async ({ root, paths, document: current, log }) => {
     if (!Object.hasOwn(DEBUG_ORIGINS, current.state)) {
-      throw new Error(`CODE-RUN-STATE-INVALID: la depuración se abre desde ${Object.keys(DEBUG_ORIGINS).join("|")}, estado actual ${current.state}`);
+      throw new Error(t`CODE-RUN-STATE-INVALID: la depuración se abre desde ${Object.keys(DEBUG_ORIGINS).join("|")}, estado actual ${current.state}`);
     }
     const escalated = current.state === "ESCALATED";
     if (!escalated && !usefulText(reason, 12)) {
-      throw new Error(`CODE-DEBUG-REASON-REQUIRED: el debugger a demanda dice por qué se le pide (--reason); ${current.unit_id} está en ${current.state}`);
+      throw new Error(t`CODE-DEBUG-REASON-REQUIRED: el debugger a demanda dice por qué se le pide (--reason); ${current.unit_id} está en ${current.state}`);
     }
     // Una escalación cuyo bloqueo no es técnico no se le abre al debugger: exige
     // antes la decisión que su clase declara. Los runs anteriores a 5.5.0 no
@@ -2089,17 +2090,17 @@ export async function openDebuggingTask({ project = ".", id, claimId = null, rea
     if (policy) {
       const { item } = await getWorkItem(root, current.unit_id);
       if (!decisionRecorded(item, current.escalation.created_at)) {
-        throw new Error(`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${policy.route}); `
-          + `${recovery.reason}. Antes de abrir la depuración, la sesión del orchestrator registra su decisión: `
-          + `nilo decision:record --id ${current.unit_id} --session-id SESSION --decision TEXT`);
+        throw new Error(t(p`CODE-RUN-DECISION-REQUIRED: ${current.unit_id} escaló por ${recovery.class} (${policy.route}); `,
+          p`${recovery.reason}. Antes de abrir la depuración, la sesión del orchestrator registra su decisión: `,
+          p`nilo decision:record --id ${current.unit_id} --session-id SESSION --decision TEXT`));
       }
     }
     const requester = await debugRequester(paths, current.unit_id, claimId);
     handover = requester.handover;
-    const why = escalated ? (usefulText(reason, 12) ? reason.trim() : "presupuesto de rondas agotado") : reason.trim();
+    const why = escalated ? (usefulText(reason, 12) ? reason.trim() : t("presupuesto de rondas agotado")) : reason.trim();
     if (debugSessions(current) >= MAX_DEBUG_SESSIONS) {
       applyTransition(current, "debug-exhausted", { actor: requester.role,
-        reason: `${MAX_DEBUG_SESSIONS} sesiones del debugger gastadas; decide la sesión del orchestrator. Pedido: ${why}` });
+        reason: t`${MAX_DEBUG_SESSIONS} sesiones del debugger gastadas; decide la sesión del orchestrator. Pedido: ${why}` });
       current.escalation = { ...buildEscalation(current), recovery: current.escalation?.recovery ?? null };
       log({ event: "debug-exhausted", agent: requester.role, result: "FAILED" });
       return current;
@@ -2120,11 +2121,11 @@ export async function openDebuggingTask({ project = ".", id, claimId = null, rea
 
 export function assertDiagnosis(diagnosis) {
   if (!diagnosis || typeof diagnosis !== "object" || Array.isArray(diagnosis)) {
-    throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta el diagnóstico");
+    throw new Error(t("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta el diagnóstico"));
   }
   const value = {};
   for (const field of ["cause", "minimal_reproduction", "proposed_change"]) {
-    if (!usefulText(diagnosis[field], 12)) throw new Error(`CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta ${field}`);
+    if (!usefulText(diagnosis[field], 12)) throw new Error(t`CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta ${field}`);
     value[field] = redactSecrets(diagnosis[field].trim());
   }
   return value;
@@ -2133,12 +2134,12 @@ export function assertDiagnosis(diagnosis) {
 function assertScopeAuthorization(authorization) {
   if (authorization === undefined || authorization === null) return null;
   if (typeof authorization !== "object" || Array.isArray(authorization)) {
-    throw usageError("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: debe ser un objeto");
+    throw usageError(t("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: debe ser un objeto"));
   }
-  if (!usefulText(authorization.authorized_by, 1)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta authorized_by");
-  if (!usefulText(authorization.reason, 12)) throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta reason");
+  if (!usefulText(authorization.authorized_by, 1)) throw new Error(t("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta authorized_by"));
+  if (!usefulText(authorization.reason, 12)) throw new Error(t("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta reason"));
   if (!Array.isArray(authorization.paths) || !authorization.paths.length) {
-    throw new Error("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta paths");
+    throw new Error(t("CODE-DEBUG-SCOPE-AUTHORIZATION-INVALID: falta paths"));
   }
   return {
     authorized_by: authorization.authorized_by.trim(),
@@ -2160,10 +2161,10 @@ function assertScopeAuthorization(authorization) {
  */
 /** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. Corre con el candado `control` de quien planifica. */
 export async function endRunByPlanning({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
-  if (!PLANNING_END_EVENTS.has(event)) throw new Error(`CODE-RUN-EVENT-INVALID: la planificación no termina un run con ${event}`);
+  if (!PLANNING_END_EVENTS.has(event)) throw new Error(t`CODE-RUN-EVENT-INVALID: la planificación no termina un run con ${event}`);
   const document = await mutateRun(project, id, async ({ document, log }) => {
-    if (document.run_id !== runId) throw new Error(`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
-    if (TERMINAL_STATES.includes(document.state)) throw new Error(`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
+    if (document.run_id !== runId) throw new Error(t`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
+    if (TERMINAL_STATES.includes(document.state)) throw new Error(t`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
     const at = new Date().toISOString();
     document.transitions.push({ from: document.state, to: "FAILED", event, actor, reason,
       ...(contractSha256 ? { contract_sha256: contractSha256 } : {}), nilo_version: VERSION, at });
@@ -2204,8 +2205,8 @@ async function rejudgedDelivery(root, document) {
 export async function widenRunContract({ project = ".", id, runId, actor, reason, unit, contractSha256 = null } = {}) {
   const validated = validateCodeUnit(unit);
   const document = await mutateRun(project, id, async ({ root, document, log }) => {
-    if (document.run_id !== runId) throw new Error(`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
-    if (TERMINAL_STATES.includes(document.state)) throw new Error(`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
+    if (document.run_id !== runId) throw new Error(t`CODE-RUN-CHANGED: el run de ${id} ya no es ${runId}`);
+    if (TERMINAL_STATES.includes(document.state)) throw new Error(t`CODE-RUN-STATE-INVALID: el run de ${id} ya terminó en ${document.state}`);
     const at = new Date().toISOString();
     const amendment = { event: CONTRACT_WIDEN_EVENT, actor, reason, ...(contractSha256 ? { contract_sha256: contractSha256 } : {}),
       previous_scope: document.unit.scope, scope: validated.scope, state: document.state, round: document.round, at };
@@ -2236,7 +2237,7 @@ export async function widenRunContract({ project = ".", id, runId, actor, reason
 
 export async function recordDebuggerRound({ project = ".", id, agentId, claimId, delegationId, model = null, diagnosis, outcome,
   scopeAuthorization, cliInputPaths: inputPaths = [] } = {}) {
-  if (!usefulText(agentId, 1)) throw new Error("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id");
+  if (!usefulText(agentId, 1)) throw new Error(t("CODE-DEBUG-DIAGNOSIS-INCOMPLETE: falta agent_id"));
   const value = assertDiagnosis(diagnosis);
   const provided = deliveryExtensions(diagnosis.extensions);
   const authorization = assertScopeAuthorization(scopeAuthorization);
@@ -2247,8 +2248,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
     // que no tiene corrección termina en FAILED y va al planner.
     const outcomes = debugOutcomes(document);
     if (!outcomes.includes(outcome)) {
-      throw new Error(`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en ${outcomes.join("|")}; la sesión se abrió desde `
-        + `${debugOpening(document)?.from ?? "ESCALATED"} y vuelve ahí con --outcome ${outcomes[0]}`);
+      throw new Error(t(p`CODE-DEBUG-OUTCOME-INVALID: ${outcome} no está en ${outcomes.join("|")}; la sesión se abrió desde `,
+        p`${debugOpening(document)?.from ?? "ESCALATED"} y vuelve ahí con --outcome ${outcomes[0]}`));
     }
     const { item } = await getWorkItem(root, document.unit_id);
     const actor = await requireRoundActor(paths, { unitId: document.unit_id, agentId, role: "debugger", claimId, delegationId,

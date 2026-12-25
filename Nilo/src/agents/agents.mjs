@@ -1,3 +1,4 @@
+import { either, p, t, toAgent, toOwner } from "#core/texts";
 import { PROJECT_DOCKER_NOTE, dockerEnvironment, exportedLines } from "#execution/docker-access";
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -85,13 +86,13 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   if (supportsSubagents !== undefined) {
-    throw new Error("supportsSubagents ya no existe: declara la capacidad con session:capability, su superficie y su evidencia");
+    throw new Error(t("supportsSubagents ya no existe: declara la capacidad con session:capability, su superficie y su evidencia"));
   }
   const root = await resolveProject(project);
   const items = await listWorkItems(root);
   const candidates = items.filter((item) => isOpenStatus(item.status));
   const active = workItemId ? (await getWorkItem(root, workItemId)).item : candidates.length === 1 ? candidates[0] : null;
-  if (active && !candidates.some((item) => item.id === active.id)) throw new Error("La unit seleccionada no está abierta");
+  if (active && !candidates.some((item) => item.id === active.id)) throw new Error(t("La unit seleccionada no está abierta"));
   // La sesión trabaja una initiative (#79): la de su unit.
   const initiativeId = active ? (await getWorkItem(root, active.id)).initiative_id : null;
   const claims = await readLiveClaims(root);
@@ -130,7 +131,7 @@ export async function startAgentSession({ project = ".", provider = "generic", s
   const paths = agentPaths(root);
   await mkdir(paths.sessions, { recursive: true });
   const destination = join(paths.sessions, `${sessionId}.json`);
-  if (await exists(destination)) throw new Error(`La sesión ya existe: ${sessionId}`);
+  if (await exists(destination)) throw new Error(t`La sesión ya existe: ${sessionId}`);
   await writeJsonAtomic(destination, session);
   return {
     ...session,
@@ -141,18 +142,18 @@ export async function startAgentSession({ project = ".", provider = "generic", s
 
 /** Una declaración del llamador no es una observación automática del host. */
 export async function declareSubagentCapability({ project = ".", sessionId, state, runtime = null, evidence = [] } = {}) {
-  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("session-id inválido");
-  if (!["reported_available", "unavailable"].includes(state)) throw new Error("state debe ser reported_available o unavailable");
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error(t("session-id inválido"));
+  if (!["reported_available", "unavailable"].includes(state)) throw new Error(t("state debe ser reported_available o unavailable"));
   if (!Array.isArray(evidence) || evidence.some((value) => typeof value !== "string" || !value.trim())
-    || (state === "reported_available" && !evidence.length)) throw new Error("evidence debe explicar qué comprobó el llamador");
+    || (state === "reported_available" && !evidence.length)) throw new Error(t("evidence debe explicar qué comprobó el llamador"));
   const root = await resolveProject(project);
   return withLock(harnessPaths(root).locks, "control", async () => {
     const path = join(agentPaths(root).sessions, `${sessionId}.json`);
     const session = await readJson(path);
     if (state === "reported_available" && LAUNCH_SURFACES[runtime]?.provider !== session.provider) {
-      throw new Error(`runtime no verificado para ${session.provider}: ${Object.keys(LAUNCH_SURFACES).filter((key) => LAUNCH_SURFACES[key].provider).join(" o ")} según el proveedor`);
+      throw new Error(t`runtime no verificado para ${session.provider}: ${Object.keys(LAUNCH_SURFACES).filter((key) => LAUNCH_SURFACES[key].provider).join(t(" o "))} según el proveedor`);
     }
-    if (state === "unavailable" && runtime !== null) throw new Error("runtime no aplica cuando no está disponible");
+    if (state === "unavailable" && runtime !== null) throw new Error(t("runtime no aplica cuando no está disponible"));
     const capability = { state, runtime, evidence, source: "caller_report", reported_at: new Date().toISOString() };
     const updated = { ...session, supports_subagents: state === "reported_available", subagent_capability: capability };
     await writeJsonAtomic(path, updated);
@@ -192,9 +193,9 @@ export async function openOrchestratorSession({ project = ".", provider, session
  * para no presentar una memoria incompleta como si fuera la del proyecto.
  */
 function memoryDeliveryFailure(error) {
-  const remedy = error.code === "MEMORY-CONTEXT-INVALID" ? `nilo memory:reset-context --session-id ${error.sessionId}` : "nilo memory:list y nilo doctor";
-  const reason = `Nilo no puede entregar la memoria del proyecto: ${error.message}. Revisa ${remedy}.`;
-  return { continue: false, stopReason: reason, systemMessage: reason };
+  const remedy = error.code === "MEMORY-CONTEXT-INVALID" ? `nilo memory:reset-context --session-id ${error.sessionId}` : t("nilo memory:list y nilo doctor");
+  const reason = () => t`Nilo no puede entregar la memoria del proyecto: ${error.message}. Revisa ${remedy}.`;
+  return { continue: false, stopReason: reason(), systemMessage: toOwner(reason) };
 }
 
 async function prepareSessionMemory(root, sessionId, source, snapshot) {
@@ -212,7 +213,7 @@ async function prepareSessionMemory(root, sessionId, source, snapshot) {
       // Una huella de antes de 1.6.0 no distingue las entradas de los encabezados: cuenta todas sus claves.
       const removed = Object.keys(current.kinds ?? current.entries).filter((file) => !Object.hasOwn(entries, file));
       output = changed.length || removed.length
-        ? `Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? `\nEntradas retiradas: ${removed.join(", ")}` : ""}`
+        ? t`Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? t`\nEntradas retiradas: ${removed.join(", ")}` : ""}`
         : "";
     }
     // Lo recordado en los mensajes (MEM3, 1.4.0) sigue en el contexto sólo si se reanuda; al abrir o compactar se vuelve a entregar.
@@ -246,7 +247,7 @@ async function updateForOwner(root, { input, env, checkUpdates }) {
 }
 
 export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null } = {}) {
-  if (!PROVIDER_IDS.includes(host)) throw new Error(`--host debe ser ${PROVIDER_IDS.join(" o ")}`);
+  if (!PROVIDER_IDS.includes(host)) throw new Error(t`--host debe ser ${PROVIDER_IDS.join(t(" o "))}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
   let snapshot;
@@ -266,15 +267,15 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   const docker = dockerEnvironment(root, env);
   const own = exportedLines(docker);
   if (env.CLAUDE_ENV_FILE && own.length) await appendFile(env.CLAUDE_ENV_FILE, `${own.join("\n")}\n`, "utf8");
-  const dockerNote = !own.length || env[UNATTENDED_ENV] ? null : `${env.CLAUDE_ENV_FILE ? PROJECT_DOCKER_NOTE : `Este proyecto tiene su propio Docker: antes de docker, en la misma orden, ${own.join("; ")}. Sin eso hablarías con el del equipo, donde están los demás.`} Si no contesta está apagado: nilo docker:on lo enciende.`;
+  const dockerNote = !own.length || env[UNATTENDED_ENV] ? null : t`${env.CLAUDE_ENV_FILE ? PROJECT_DOCKER_NOTE : t`Este proyecto tiene su propio Docker: antes de docker, en la misma orden, ${own.join("; ")}. Sin eso hablarías con el del equipo, donde están los demás.`} Si no contesta está apagado: nilo docker:on lo enciende.`;
   // Quién la lleva, para que otra sepa si terminó (RC3, 1.8.0), y lo que dejaron abierto las que ya terminaron.
   await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
   if (!env[EXTERNAL_ENV]) await rememberProject(root, env);
   const leftovers = env[EXTERNAL_ENV] ? null : await leftoversNotice({ env })
-    .catch((error) => `Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
+    .catch((error) => t`Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
   // Los subagentes de las que murieron sin despedirse dejan de contar, y su reserva vencida se recupera (UP1, 1.8.0).
   if (!env[EXTERNAL_ENV]) await retireSubagents(root, { closed: await settledAgents(root), env });
-  await checkProtection(root, { seen: "al abrir una sesión", env });
+  await checkProtection(root, { seen: t("al abrir una sesión"), env });
   const protection = env[EXTERNAL_ENV] ? null : await protectionNotice(root, { env });
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
   const hub = await hubIndex({ env });
@@ -285,12 +286,12 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
   catch (error) { return memoryDeliveryFailure(error); }
   const purpose = await purposeOf(root, session);
-  const update = await updateForOwner(root, { input, env, checkUpdates });
+  const update = await toOwner(() => updateForOwner(root, { input, env, checkUpdates }));
   // Sin propósito o en consulta, la sesión no recibe trabajo (SES1, 1.4.0): lo dice al abrir, igual en Claude y en Codex.
-  const opening = purpose === "work" ? `Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).`
-    : purpose === "consult" ? `Nilo reabrió tu sesión de consulta: --session-id ${session.session_id}. No recibe trabajo; para trabajar la cola, nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE].`
-      : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
-        + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
+  const opening = purpose === "work" ? t`Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).`
+    : purpose === "consult" ? t`Nilo reabrió tu sesión de consulta: --session-id ${session.session_id}. No recibe trabajo; para trabajar la cola, nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE].`
+      : t(p`Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `,
+        p`(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`);
   return { ...(update ? { systemMessage: update } : {}), hookSpecificOutput: { hookEventName: "SessionStart",
     additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${dockerNote ? `\n\n${dockerNote}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
@@ -371,22 +372,22 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   env = process.env, startRun = startRoleRun } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef, plan].filter((value) => value !== undefined);
-  if (!targets.length) throw new Error("delegation requiere id, block o plan");
-  if (targets.length > 1) throw new Error("delegation no puede mezclar id, block y plan");
+  if (!targets.length) throw new Error(t("delegation requiere id, block o plan"));
+  if (targets.length > 1) throw new Error(t("delegation no puede mezclar id, block y plan"));
   if (plan !== undefined) assertString(plan, "plan");
-  if (plan !== undefined && role !== "auditor") throw new Error(`DELEGATION-PLAN-ROLE: el plan de una initiative lo audita un auditor (--role auditor), no ${role}`);
+  if (plan !== undefined && role !== "auditor") throw new Error(t`DELEGATION-PLAN-ROLE: el plan de una initiative lo audita un auditor (--role auditor), no ${role}`);
   if (id !== undefined) assertString(id, "id");
   assertString(role, "role");
   assertString(agentId, "agent-id");
   assertString(objective, "objective", { min: 12 });
-  if (!DELEGATE_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(`Rol no delegable: ${role}`);
-  if (!new Set(["background", "sequential"]).has(mode)) throw new Error("mode debe ser background o sequential");
+  if (!DELEGATE_ROLES.has(role)) throw retiredRoleError(role) ?? new Error(t`Rol no delegable: ${role}`);
+  if (!new Set(["background", "sequential"]).has(mode)) throw new Error(t("mode debe ser background o sequential"));
   const root = await resolveProject(project);
   const paths = agentPaths(root);
   const sessionPath = join(paths.sessions, `${sessionId}.json`);
-  if (!(await exists(sessionPath))) throw new Error(`Sesión inexistente: ${sessionId}`);
+  if (!(await exists(sessionPath))) throw new Error(t`Sesión inexistente: ${sessionId}`);
   const session = await readJson(sessionPath);
-  if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
+  if (session.default_role !== "orchestrator") throw new Error(t("Sólo orchestrator puede delegar"));
   const capability = session.subagent_capability;
   const apart = !byNilo && Boolean(session.unattended) && role === "auditor" && blockRef !== undefined;
   const detached = byNilo || apart;
@@ -396,13 +397,13 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // Lo que audita un auditor del plan (AU1, 1.5.0): las units abiertas de la initiative, que dan su riesgo.
   const planned = plan === undefined ? null : [...(await unitLocations(root)).values()]
     .filter((entry) => entry.initiative_id === plan && isOpenStatus(entry.item.status)).map((entry) => entry.item);
-  if (planned && !planned.length) throw new Error(`DELEGATION-PLAN-EMPTY: ${plan} no tiene units abiertas que auditar`);
+  if (planned && !planned.length) throw new Error(t`DELEGATION-PLAN-EMPTY: ${plan} no tiene units abiertas que auditar`);
   // El auditor de código juzga el bloque entero (U1, 9.0.0): un subagente con la
   // unit sola no podría reclamarla (CLAIM-AUDIT-BY-BLOCK).
   if (id !== undefined && role === "auditor" && item.kind === "code") {
     const own = await blockOf(root, id);
-    throw new Error(`DELEGATION-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque; `
-      + (own ? `delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : `ubícala antes con ${placeCommand(id)}`));
+    throw new Error(t`DELEGATION-AUDIT-BY-BLOCK: ${id} es de código y se audita con su bloque; `
+      + (own ? t`delega el bloque: nilo delegation:add --session-id ${sessionId} --block ${own.ref} --role auditor ...` : t`ubícala antes con ${placeCommand(id)}`));
   }
   // Delegar una unit de código a su rol abre su ciclo si falta (VF3, 1.7.0): `code:run:start` no decidía nada que
   // esto no supiera. Lo que impediría abrirlo se sabe antes de preparar nada.
@@ -416,9 +417,9 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const unitInitiative = planned ? plan : block ? block.initiative_id : id !== undefined ? (await getWorkItem(root, id)).initiative_id : null;
   if ((id !== undefined || block || planned) && scope) {
     if (unitInitiative !== scope) {
-      const target = planned ? `el plan de ${plan}` : block ? block.ref : id;
-      throw new Error(`DELEGATION-OUTSIDE-SESSION: ${target} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `
-        + "para delegarla, delega desde una sesión que no esté ligada a otra initiative: la que abre el hook de SessionStart no lo está");
+      const target = planned ? t`el plan de ${plan}` : block ? block.ref : id;
+      throw new Error(t(p`DELEGATION-OUTSIDE-SESSION: ${target} es de ${unitInitiative} y la sesión ${sessionId} trabaja ${scope}; `,
+        "para delegarla, delega desde una sesión que no esté ligada a otra initiative: la que abre el hook de SessionStart no lo está"));
     }
   }
   // El modelo es del rol (M1, 20.0.0); la ruta de la unit queda escrita con sus
@@ -432,11 +433,11 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   if (apart) await observeDetached(root, { role, principal: session.provider, env });
   const executor = detached ? await detachedExecutor(root, { ...who, risk, env }) : await roleExecutor(root, { ...who, risk, env });
   if (!executor.provider) {
-    throw new Error(apart ? `DELEGATION-AUDITOR-WAITS: sin el propietario delante, lo entregado de ${blockRef} lo juzga un auditor en su propio proceso y ahora no se puede lanzar: `
-      + `${executor.why}. Espera; Nilo lo vuelve a intentar en cada despertar` : `DELEGATION-NOT-DETACHABLE: ${executor.why}`);
+    throw new Error(apart ? t(p`DELEGATION-AUDITOR-WAITS: sin el propietario delante, lo entregado de ${blockRef} lo juzga un auditor en su propio proceso y ahora no se puede lanzar: `,
+      p`${executor.why}. Espera; Nilo lo vuelve a intentar en cada despertar`) : `DELEGATION-NOT-DETACHABLE: ${executor.why}`);
   }
   const external = executor.surface === "external-cli";
-  if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
+  if (external && model !== undefined) throw new Error(t("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil"));
   // Un subagente gasta de la cuenta de la sesión que lo lanza; si no consta cuál es, no se dice ninguna (CU3, 1.7.4).
   const account = external ? executor.account : await sessionAccount(executor.provider, env).catch(() => null);
   const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
@@ -448,7 +449,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   } : null;
   // Claude lanza siempre el tipo nativo del rol: sin él no hay a quién lanzar, y la integración lo repone.
   if (!external && session.provider === "claude" && !installed) {
-    throw new Error(`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
+    throw new Error(t`DELEGATION-NATIVE-PROFILE-MISSING: falta .claude/agents/${nativeProfileName(role)}.md, el perfil nativo del rol ${role}; reponlo con nilo agents:integration --apply`);
   }
   // El subagente pide su propio contexto: el orchestrator no le copia el suyo.
   const briefCommand = id !== undefined && BRIEF_ROLES.includes(role) ? `nilo brief --role ${role} --id ${id}` : null;
@@ -460,11 +461,11 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const launchPrompt = subagentLaunchPrompt({ role, id, block, plan: plan ?? null, briefCommand, objective, agentId, delegationId,
     delivery: await deliveryPath(root, role, { id, block, item, opensRun }), memory: memory.context });
   const initialMessage = inherited
-    ? `${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
+    ? t`${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
   const launch = external ? { tool: LAUNCH_SURFACES["external-cli"].tool, provider: executor.provider }
-    : delegationLaunch({ ...launchProfile, taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: `Trabajar ${role}` }, { installed });
-  if (!launch) throw new Error("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie");
+    : delegationLaunch({ ...launchProfile, taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: t`Trabajar ${role}` }, { installed });
+  if (!launch) throw new Error(t("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie"));
   const delegation = {
     schema_version: "1.0.0",
     delegation_id: delegationId,
@@ -509,7 +510,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     const duplicate = (await listDelegations(root, { includeArchived: false })).find((entry) => entry.to_role === role
       && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
       && (planned ? entry.plan === plan : block ? entry.block === block.ref && block.units.some((unit) => delegationCovers(entry, unit)) : delegationCovers(entry, id)));
-    if (duplicate) throw new Error(`${duplicate.status === "PREPARED" ? "DELEGATION-PREPARED" : "DELEGATION-OPEN"}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
+    if (duplicate) throw new Error(t`${either(duplicate.status === "PREPARED", "DELEGATION-PREPARED", "DELEGATION-OPEN")}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
     // La admisión única (C1, 22.5.0): un subagente pesado contra su límite por proveedor; un run de rol contra el de runs externos, su pausa y la máquina.
@@ -518,12 +519,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       : await admitDelegation(root, { provider: session.provider, model: effective.model, agentId, ...timingScope });
     if (!verdict.admitted) {
       if (verdict.pause) throw new Error(`DELEGATION-ADMISSION: ${verdict.why}. ${executor.why}`);
-      if (verdict.cap === "memory") throw new Error(`DELEGATION-MEMORY: ${verdict.why}. Delega cuando algo termine; mientras, sigue lo que no lanza otro agente`);
-      throw new Error(external && verdict.cap !== "budget" ? `DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
-        : verdict.cap === "budget" ? `DELEGATION-BUDGET: ${verdict.why}. No se lanza otro agente desatendido hasta entonces`
+      if (verdict.cap === "memory") throw new Error(t`DELEGATION-MEMORY: ${verdict.why}. Delega cuando algo termine; mientras, sigue lo que no lanza otro agente`);
+      throw new Error(external && verdict.cap !== "budget" ? t`DELEGATION-ADMISSION: ${verdict.why}. Delega cuando uno termine`
+        : verdict.cap === "budget" ? t`DELEGATION-BUDGET: ${verdict.why}. No se lanza otro agente desatendido hasta entonces`
         : verdict.cap === "subagents"
-          ? `DELEGATION-CAPACITY: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.subagents en .Nilo/config.json`
-          : `DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
+          ? t`DELEGATION-CAPACITY: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.subagents en .Nilo/config.json`
+          : t`DELEGATION-OPUS-CAP: ${verdict.why}. Delega cuando uno termine y suelte su claim, o sube agent_runtime.limits.${session.provider}.heavy en .Nilo/config.json`);
     }
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
@@ -554,12 +555,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
  */
 async function blockDelegationTarget(root, ref, role, agentId) {
   if (!["auditor", "debugger"].includes(role)) {
-    throw new Error(`DELEGATION-BLOCK-ROLE: un bloque se delega a su auditor o, si la suite falló, a su debugger; ${role} se delega unit a unit (--id UNIT)`);
+    throw new Error(t`DELEGATION-BLOCK-ROLE: un bloque se delega a su auditor o, si la suite falló, a su debugger; ${role} se delega unit a unit (--id UNIT)`);
   }
   const state = await blockAuditState(root, ref);
   const awaitsDiagnosis = state.ready === "debug";
   if (role === "debugger" && !awaitsDiagnosis) {
-    throw new Error(`DELEGATION-BLOCK-ROLE: el debugger se delega sobre ${ref} sólo cuando su suite falló y espera diagnóstico`);
+    throw new Error(t`DELEGATION-BLOCK-ROLE: el debugger se delega sobre ${ref} sólo cuando su suite falló y espera diagnóstico`);
   }
   if (role === "auditor" && awaitsDiagnosis) throw blockAwaitsDiagnosis(ref);
   const block = await readBlock(root, ref);
@@ -570,7 +571,7 @@ async function blockDelegationTarget(root, ref, role, agentId) {
   // Si todas las tiene ya otro, el duplicado se rechaza con su delegación (`DELEGATION-OPEN`).
   const items = [];
   for (const unit of free.length ? separableUnits(state, free) : candidates) items.push((await getWorkItem(root, unit)).item);
-  if (!items.length) throw new Error(`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que juzgar ahora; mira nilo code:block:show --block ${block.ref}`);
+  if (!items.length) throw new Error(t`BLOCK-CLAIM-EMPTY: ${block.ref} no tiene ninguna entrega que juzgar ahora; mira nilo code:block:show --block ${block.ref}`);
   const union = (field) => [...new Set(items.flatMap((item) => item[field] ?? []))].sort();
   return { ...block, units: items.map((item) => item.id), items, read_set: union("read_set"), write_set: union("write_set"),
     representative: items.find((item) => resolveExecutionRoute(item)?.route === "control") ?? items[0] };
@@ -584,8 +585,8 @@ async function blockDelegationTarget(root, ref, role, agentId) {
 function delegationBlocked(session) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
   const state = session.subagent_capability?.state ?? "unknown";
-  const message = `${prefix}: capacidad ${state}; la integración no puede deducir permisos ni herramientas del proveedor. `
-    + "Si el host expone la herramienta y las instrucciones superiores permiten delegar, declara la superficie y evidencia con el comando session:capability; de lo contrario informa el bloqueo.";
+  const message = t(p`${prefix}: capacidad ${state}; la integración no puede deducir permisos ni herramientas del proveedor. `,
+    "Si el host expone la herramienta y las instrucciones superiores permiten delegar, declara la superficie y evidencia con el comando session:capability; de lo contrario informa el bloqueo.");
   return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
 
@@ -604,23 +605,23 @@ function delegationBlocked(session) {
 function subagentLaunchPrompt({ role, id, block = null, plan = null, briefCommand, objective, agentId, delegationId, delivery = null, memory = "" }) {
   // El plan de una initiative (AU1, 1.5.0): sólo se lee y se juzga; no hay unit ni bloque que reclamar.
   if (plan) {
-    return `${SUBAGENT_MARKER.replace("<rol>", role)} del plan de ${plan}. Prompt: \`.Nilo/prompts/${role}.md\`. Sólo lees: no cambias ficheros ni el plan. `
-      + `Contexto: \`.Nilo/work/queue/${plan}/\` (initiative.json y units/), \`nilo plan:lint --initiative ${plan}\` y \`nilo guide planning\`; qué juzgar, \`nilo guide audit\`. `
-      + `Veredicto: \`nilo plan:audit --initiative ${plan} --agent-id ${agentId} --delegation-id ${delegationId} --verdict PASS|FAIL [--finding TEXTO]…\`, un --finding por hallazgo. `
-      + `Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}`;
+    return t(p`${SUBAGENT_MARKER.replace("<rol>", role)} del plan de ${plan}. Prompt: \`.Nilo/prompts/${role}.md\`. Sólo lees: no cambias ficheros ni el plan. `,
+      p`Contexto: \`.Nilo/work/queue/${plan}/\` (initiative.json y units/), \`nilo plan:lint --initiative ${plan}\` y \`nilo guide planning\`; qué juzgar, \`nilo guide audit\`. `,
+      p`Veredicto: \`nilo plan:audit --initiative ${plan} --agent-id ${agentId} --delegation-id ${delegationId} --verdict PASS|FAIL [--finding TEXTO]…\`, un --finding por hallazgo. `,
+      p`Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}`);
   }
-  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${block ? `del bloque ${block.ref}` : id}.`;
-  const register = `Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
+  const opening = `${SUBAGENT_MARKER.replace("<rol>", role)} ${block ? t`del bloque ${block.ref}` : id}.`;
+  const register = t`Registra con \`--agent-id ${agentId} --delegation-id ${delegationId}\` y el claim_id que devuelva.`;
   const claim = block
-    ? ` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
-    : ` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
+    ? t` Antes de nada reclama el bloque tú: \`nilo claim --block ${block.ref} --owner ${agentId} --role ${role}\`. ${register}`
+    : t` Antes de nada reclama la unit tú: \`nilo claim --id ${id} --owner ${agentId} --role ${role}\`. ${register}`;
   const context = block
-    ? ` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
-    : briefCommand ? ` Contexto: \`${briefCommand}\`.` : "";
+    ? t` Contexto: ${block.units.map((unit) => `\`nilo brief --role ${role} --id ${unit}\``).join(", ")}.`
+    : briefCommand ? t` Contexto: \`${briefCommand}\`.` : "";
   // Un rol con brief lee ahí las reglas de ejecución; uno sin brief las lleva aquí (A2, 20.1.0).
   const rules = block || briefCommand ? "" : ` ${executionRulesLine()} ${ownFilesRule(id)}`;
-  const file = delivery ? ` Entrega en \`${delivery}\`.` : "";
-  return `${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${file}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
+  const file = delivery ? t` Entrega en \`${delivery}\`.` : "";
+  return t`${opening} Prompt: \`.Nilo/prompts/${role}.md\`.${claim}${file}${context} Objetivo: ${objective.trim().replace(/\.?$/, ".")} ${OBJECTIVE_PRECEDENCE} No delegues.${memory ? `\n\n${memory}\n` : ""}${rules}`;
 }
 
 /**
@@ -642,7 +643,7 @@ async function deliveryPath(root, role, { id, block, item, opensRun = false }) {
  * el prompt del rol: el subagente seguía lo último que leía (DL1, 1.4.1). El
  * objetivo dice qué lograr; el cómo es del contrato del rol, en todo launch_prompt.
  */
-export const OBJECTIVE_PRECEDENCE = "El objetivo dice qué lograr; el cómo es de tu prompt de rol: si chocan, síguelo y avísalo en tu entrega.";
+export const OBJECTIVE_PRECEDENCE = toAgent(() => t("El objetivo dice qué lograr; el cómo es de tu prompt de rol: si chocan, síguelo y avísalo en tu entrega."));
 
 export async function listRoles(project = ".") {
   const root = await resolveProject(project);
@@ -651,7 +652,7 @@ export async function listRoles(project = ".") {
 
 function compareIds(actual, expected, label, errors) {
   const left = [...actual].sort(); const right = [...expected].sort();
-  if (canonicalJson(left) !== canonicalJson(right)) errors.push(`${label}: esperado=${right.join(",")} actual=${left.join(",")}`);
+  if (canonicalJson(left) !== canonicalJson(right)) errors.push(t`${label}: esperado=${right.join(",")} actual=${left.join(",")}`);
 }
 
 export async function roleMatrixDoctor(project = ".", { profileFor = providerRoleProfile } = {}) {
@@ -663,8 +664,8 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   try { catalog = await readJson(catalogPath); } catch (error) { errors.push(`role catalog: ${error.message}`); }
   if (catalog) {
     compareIds(Object.keys(catalog.roles ?? {}), ROLE_IDS, "role catalog ids", errors);
-    if (catalog.default_role !== "orchestrator") errors.push("role catalog default_role debe ser orchestrator");
-    if (canonicalJson(catalog) !== canonicalJson(roleCatalogDocument())) errors.push("role catalog difiere del runtime instalado");
+    if (catalog.default_role !== "orchestrator") errors.push(t("role catalog default_role debe ser orchestrator"));
+    if (canonicalJson(catalog) !== canonicalJson(roleCatalogDocument())) errors.push(t("role catalog difiere del runtime instalado"));
   }
   try {
     const ownership = await readJson(ownershipPath);
@@ -679,15 +680,15 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // y el prompt que el agente sí lee podía no mencionarlos.
   for (const role of ROLE_IDS) {
     const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
-    if (!content.includes(roleContractBlock(role))) errors.push(`prompt ${role}: no declara el contrato del catálogo`);
-    if (!content.includes(ownerDecisionBlock(role))) errors.push(`prompt ${role}: no declara el protocolo de decisiones del propietario`);
+    if (!content.includes(roleContractBlock(role))) errors.push(t`prompt ${role}: no declara el contrato del catálogo`);
+    if (!content.includes(ownerDecisionBlock(role))) errors.push(t`prompt ${role}: no declara el protocolo de decisiones del propietario`);
   }
   // El procedimiento salió de los prompts a guías que `next` nombra cuando el
   // estado las pide (X2): una guía que falta es un paso que no llega.
   const { NEXT_GUIDES } = await import("#work/next");
   const { guidePath } = await import("#agents/guides");
   for (const topic of NEXT_GUIDES) {
-    if (!(await exists(guidePath(root, topic)))) errors.push(`guide ${topic}: next la nombra y falta .Nilo/guides/${topic}.md; nilo upgrade la crea`);
+    if (!(await exists(guidePath(root, topic)))) errors.push(t`guide ${topic}: next la nombra y falta .Nilo/guides/${topic}.md; nilo upgrade la crea`);
   }
   // Un profile que existe y referencia su prompt seguía sin decir con qué
   // modelo se lanza el subagente. La matriz se informa siempre y un rol sin
@@ -722,11 +723,11 @@ export async function agentRuntimeDoctor(project = ".") {
   const matrix = await roleMatrixDoctor(root);
   errors.push(...matrix.errors.map((error) => `roles: ${error}`));
   for (const session of sessions) {
-    if (session.default_role !== "orchestrator") errors.push(`${session.session_id}: default_role no es orchestrator`);
+    if (session.default_role !== "orchestrator") errors.push(t`${session.session_id}: default_role no es orchestrator`);
   }
   for (const delegation of delegations) {
-    if (!sessionIds.has(delegation.session_id)) errors.push(`${delegation.delegation_id}: sesión inexistente`);
-    if (!HISTORICAL_ROLES.has(delegation.to_role)) errors.push(`${delegation.delegation_id}: rol desconocido`);
+    if (!sessionIds.has(delegation.session_id)) errors.push(t`${delegation.delegation_id}: sesión inexistente`);
+    if (!HISTORICAL_ROLES.has(delegation.to_role)) errors.push(t`${delegation.delegation_id}: rol desconocido`);
   }
   // Lo que cada proveedor garantiza por hook y lo que no (C3, 21.0.0): sin declararlo, Codex parecería tener lo de Claude.
   const guarantees = Object.fromEntries(PROVIDER_IDS.map((provider) => [provider, providerGuarantees(provider)]));

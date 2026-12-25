@@ -3,13 +3,13 @@
 function momentOf(iso, now) {
   const date = new Date(iso);
   const minutes = (now - date.getTime()) / 60000;
-  if (minutes < 10) return "Hace un momento";
-  if (minutes < 60) return "En la última hora";
+  if (minutes < 10) return t("Hace un momento");
+  if (minutes < 60) return t("En la última hora");
   const today = new Date(now); today.setHours(0, 0, 0, 0);
-  if (date >= today) return "Hoy";
+  if (date >= today) return t("Hoy");
   const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date >= yesterday) return "Ayer";
-  return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  if (date >= yesterday) return t("Ayer");
+  return date.toLocaleDateString(pageLocale, { weekday: "long", day: "numeric", month: "long" });
 }
 
 const eventKey = (entry) => `${entry.at} ${entry.kind} ${entry.ref ?? ""} ${entry.title}`;
@@ -27,7 +27,7 @@ function eventRow(entry, ctx, units) {
   return `<li class="event ${fresh ? "is-new" : ""}" data-key="${esc(eventKey(entry))}" data-text="${esc(`${entry.title} ${entry.actor ?? ""} ${entry.ref ?? ""}`.toLowerCase())}">
     <span class="kind-dot kind-${entry.kind}" title="${esc(ACTIVITY_LABEL[entry.kind] ?? entry.kind)}">${icon(ACTIVITY_ICON[entry.kind] ?? "pulse")}</span>
     <div class="event-body">
-      <div class="event-title">${link ? `<a href="${link}">${esc(entry.title)}</a>` : esc(entry.title)}${fresh ? '<span class="chip tone-accent new-mark">nuevo</span>' : ""}</div>
+      <div class="event-title">${link ? `<a href="${link}">${esc(entry.title)}</a>` : esc(entry.title)}${fresh ? '<span class="chip tone-accent new-mark">${t("nuevo")}</span>' : ""}</div>
       <div class="muted small row">${entry.actor ? `<span>${esc(entry.actor)}</span>·` : ""}${timeTag(entry.at)}<span class="spacer"></span>${sourceLink(entry.source)}</div>
     </div>
   </li>`;
@@ -39,7 +39,7 @@ const ActivityView = {
     const events = ctx.activity;
     const shown = kind ? events.filter((entry) => entry.kind === kind) : events;
     const counts = Object.fromEntries(Object.keys(ACTIVITY_LABEL).map((key) => [key, events.filter((entry) => entry.kind === key).length]));
-    const filters = [`<a class="filter" href="#/actividad" aria-pressed="${!kind}">Todo <span class="badge soft">${events.length}</span></a>`,
+    const filters = [`<a class="filter" href="#/actividad" aria-pressed="${!kind}">${t("Todo")} <span class="badge soft">${events.length}</span></a>`,
       ...Object.entries(ACTIVITY_LABEL).filter(([key]) => counts[key]).map(([key, label]) =>
         `<a class="filter" href="#/actividad?kind=${key}" aria-pressed="${kind === key}">${icon(ACTIVITY_ICON[key])}${esc(label)} <span class="badge soft">${counts[key]}</span></a>`)].join("");
     const now = ctx.source.live ? Date.now() : Date.parse(ctx.view.generated_at);
@@ -51,13 +51,13 @@ const ActivityView = {
       groups.at(-1).entries.push(entry);
     }
     const fresh = events.filter((entry) => ctx.isNew(entry.at)).length;
-    return `<div class="view-title"><h1>Actividad</h1><p>${plural(events.length, "momento registrado", "momentos registrados")}</p></div>
-      ${fresh ? `<div class="banner tone-accent">${icon("star")}${plural(fresh, "cosa nueva", "cosas nuevas")} desde tu última visita (${esc(ago(ctx.lastVisit))})</div>` : ""}
-      <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="Buscar en la actividad (/)" aria-label="Buscar en la actividad"></div>
+    return `<div class="view-title"><h1>${t("Actividad")}</h1><p>${plural(events.length, t("momento registrado"), t("momentos registrados"))}</p></div>
+      ${fresh ? `<div class="banner tone-accent">${t`${icon("star")}${plural(fresh, t("cosa nueva"), t("cosas nuevas"))} desde tu última visita (${esc(ago(ctx.lastVisit))})`}</div>` : ""}
+      <div class="filters" data-keyed>${filters}<span class="spacer"></span><input class="search" type="search" placeholder="${t("Buscar en la actividad (/)")}" aria-label="${t("Buscar en la actividad")}"></div>
       <section data-section="activity" data-keyed>${groups.length ? groups.map((group) => `<div class="moment" data-key="${esc(group.moment)}" data-keyed>
           <h2 class="moment-title">${esc(group.moment)} <span class="badge soft">${group.entries.length}</span></h2>
           <ol class="events" data-keyed>${group.entries.map((entry) => eventRow(entry, ctx, units)).join("")}</ol>
-        </div>`).join("") : '<div class="empty">Todavía no pasó nada</div>'}</section>`;
+        </div>`).join("") : t('<div class="empty">Todavía no pasó nada</div>')}</section>`;
   },
   // Al entrar, lo que se ve llega escalonado y lo de más abajo aparece al hacer scroll (M4, 22.3.0).
   enter(root) {

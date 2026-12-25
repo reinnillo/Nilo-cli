@@ -1,3 +1,4 @@
+import { either, p, t } from "#core/texts";
 import { readHumanGate, externalConsentVerdict, unconfinedConsentVerdict } from "#work/human-gate";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-catalog";
@@ -24,18 +25,18 @@ export async function unitRunsStep(root, { item }) {
   const live = runs.find((run) => run.status === "RUNNING");
   if (live) {
     const name = EXTERNAL_AGENTS[live.provider]?.name ?? live.provider;
-    return { state: "running", provider: live.provider, run: live.run_id, since: live.started_at, why: `${item.id} espera el run ${live.run_id} de ${name}, que sigue vivo`,
-      step: { do: `Esperar el run externo de ${item.id}`, command: `nilo external:status --run ${live.run_id} --wait`,
-        why: `el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}): su final lo escribe su supervisor en el registro; `
-          + "no lo compruebes por la tabla de procesos" } };
+    return { state: "running", provider: live.provider, run: live.run_id, since: live.started_at, why: t`${item.id} espera el run ${live.run_id} de ${name}, que sigue vivo`,
+      step: { do: t`Esperar el run externo de ${item.id}`, command: `nilo external:status --run ${live.run_id} --wait`,
+        why: t(p`el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}): su final lo escribe su supervisor en el registro; `,
+          "no lo compruebes por la tabla de procesos") } };
   }
   const pending = runs.filter(undelivered).at(-1);
   if (!pending) return null;
   const name = EXTERNAL_AGENTS[pending.provider]?.name ?? pending.provider;
   return { state: "review", provider: pending.provider, run: pending.run_id,
-    why: `el run ${pending.run_id} de ${name} terminó ${pending.status} y su informe no llegó a la sesión`,
-    step: { do: `Revisar el run de ${name} que terminó para ${item.id}`, command: `nilo external:status --run ${pending.run_id}`,
-      why: `el run ${pending.run_id} terminó ${pending.status} y nadie leyó su informe: léelo antes de delegar el rol de ${item.id}; al leerlo queda entregado` } };
+    why: t`el run ${pending.run_id} de ${name} terminó ${pending.status} y su informe no llegó a la sesión`,
+    step: { do: t`Revisar el run de ${name} que terminó para ${item.id}`, command: `nilo external:status --run ${pending.run_id}`,
+      why: t`el run ${pending.run_id} terminó ${pending.status} y nadie leyó su informe: léelo antes de delegar el rol de ${item.id}; al leerlo queda entregado` } };
 }
 
 /**
@@ -77,7 +78,7 @@ export async function externalNeedStep(root, { item, initiative, sessionProvider
   const session = sessionId ?? "SESSION";
   const { max_attempts: cap } = await externalSettings(root);
   if (runs.length >= cap) {
-    return withoutAlternative(root, item, need, session, `${item.id} ya lleva ${runs.length} intentos externos (el tope es ${cap}, external.max_attempts) y ninguno completó`);
+    return withoutAlternative(root, item, need, session, t`${item.id} ya lleva ${runs.length} intentos externos (el tope es ${cap}, external.max_attempts) y ninguno completó`);
   }
   const gate = await readHumanGate(root, initiative);
   const availability = new Map();
@@ -94,11 +95,11 @@ export async function externalNeedStep(root, { item, initiative, sessionProvider
   if (alternative) {
     const step = usableStep(item, need, session, initiative, { provider: alternative[0], ...alternative[1] }, null);
     return { ...step, state: step.state === "consent" ? "consent" : "alternative",
-      why: `${chosen ? `${EXTERNAL_AGENTS[chosen.provider].name} ${chosen.why}` : "ninguno lo tenía"}; ${EXTERNAL_AGENTS[alternative[0]].name} también tiene ${need.capability}` };
+      why: t`${chosen ? `${EXTERNAL_AGENTS[chosen.provider].name} ${chosen.why}` : t("ninguno lo tenía")}; ${EXTERNAL_AGENTS[alternative[0]].name} también tiene ${need.capability}` };
   }
-  const reasons = [...availability].map(([provider, entry]) => `${EXTERNAL_AGENTS[provider].name} ${entry.why}`).join("; ") || "ningún proveedor la tiene";
+  const reasons = [...availability].map(([provider, entry]) => `${EXTERNAL_AGENTS[provider].name} ${entry.why}`).join("; ") || t("ningún proveedor la tiene");
   const pause = chosen?.pause ?? null;
-  return withoutAlternative(root, item, need, session, `${item.id} necesita ${need.capability} y nadie puede dársela ahora: ${reasons}`, pause);
+  return withoutAlternative(root, item, need, session, t`${item.id} necesita ${need.capability} y nadie puede dársela ahora: ${reasons}`, pause);
 }
 
 /** Lo que descarta a un proveedor para esta unit. */
@@ -111,23 +112,23 @@ const UNUSABLE = new Set(["denied", "paused", "missing"]);
  */
 async function providerAvailability(root, gate, provider, access, now) {
   const verdict = externalConsentVerdict(gate, provider);
-  if (verdict.state === "denied") return { state: "denied", why: `no tiene permiso en esta initiative (${verdict.question.id})` };
+  if (verdict.state === "denied") return { state: "denied", why: t`no tiene permiso en esta initiative (${verdict.question.id})` };
   const pause = await providerPause(root, provider, { now });
-  if (pause) return { state: "paused", pause, why: `está en pausa: ${describePause(EXTERNAL_AGENTS[provider], pause)}` };
+  if (pause) return { state: "paused", pause, why: t`está en pausa: ${describePause(EXTERNAL_AGENTS[provider], pause)}` };
   const { missing, confinement, confinement_cause: cause } = await readProviderState(root, provider);
-  if (missing) return { state: "missing", why: `no estaba instalado la última vez (${missing.reason})` };
+  if (missing) return { state: "missing", why: t`no estaba instalado la última vez (${missing.reason})` };
   const agent = EXTERNAL_AGENTS[provider];
   const sandboxDown = agent.access[access].confinement === "enforced" && confinement?.[access] && confinement[access] !== "enforced";
   const unconfined = sandboxDown ? unconfinedConsentVerdict(gate, provider) : null;
   // Sin aislamiento no se usa; con él arreglado y observado, sí (#98): la denegación espera a ese arreglo.
   if (sandboxDown && (!agent.unconfined || unconfined.state === "denied")) {
-    return { state: "denied", why: `su aislamiento no arranca en esta máquina y ${agent.unconfined ? `el propietario no autorizó correr sin él (${unconfined.question.id})` : "no puede correr sin él"}: `
+    return { state: "denied", why: t`su aislamiento no arranca en esta máquina y ${agent.unconfined ? t`el propietario no autorizó correr sin él (${unconfined.question.id})` : t("no puede correr sin él")}: `
       + awaitingFix(cause?.profile_file) };
   }
   const pending = [...(unconfined?.state === "pending" ? unconfined.pending : []), ...(verdict.state === "pending" ? verdict.pending : [])];
-  if (pending.length) return { state: "consent", questions: pending.map((question) => question.id), why: "espera el permiso del propietario" };
-  if (unconfined?.state === "missing") return { state: "ask", why: "su aislamiento no arranca: external:run pedirá correr sin él" };
-  return { state: verdict.state === "granted" ? "ready" : "ask", why: verdict.state === "granted" ? "está disponible" : "no tiene el permiso pedido todavía" };
+  if (pending.length) return { state: "consent", questions: pending.map((question) => question.id), why: t("espera el permiso del propietario") };
+  if (unconfined?.state === "missing") return { state: "ask", why: t("su aislamiento no arranca: external:run pedirá correr sin él") };
+  return { state: verdict.state === "granted" ? "ready" : "ask", why: verdict.state === "granted" ? t("está disponible") : t("no tiene el permiso pedido todavía") };
 }
 
 /** El paso con un proveedor disponible: reanudar el run cortado, lanzar uno nuevo o esperar su permiso. */
@@ -135,21 +136,21 @@ function usableStep(item, need, session, initiative, chosen, last) {
   const name = EXTERNAL_AGENTS[chosen.provider].name;
   if (chosen.state === "consent") {
     return { state: "consent", provider: chosen.provider, questions: chosen.questions,
-      why: `${item.id} necesita ${need.capability} de ${name} y su permiso (${chosen.questions.join(", ")}) espera al propietario` };
+      why: t`${item.id} necesita ${need.capability} de ${name} y su permiso (${chosen.questions.join(", ")}) espera al propietario` };
   }
   const cut = last && last.provider === chosen.provider && CUT_ENDINGS.includes(last.status) && last.provider_session && EXTERNAL_AGENTS[last.provider].resume;
   if (cut) {
     return { state: "resume", provider: chosen.provider,
-      step: { do: `Reanudar el run de ${name} que ${item.id} dejó a medias`,
+      step: { do: t`Reanudar el run de ${name} que ${item.id} dejó a medias`,
         command: `nilo external:run --session-id ${session} --resume ${last.run_id}`,
-        why: `el run ${last.run_id} terminó ${last.status} con la sesión de ${name} guardada: se continúa esa sesión, que escribe en el mismo out/ ` } };
+        why: t`el run ${last.run_id} terminó ${last.status} con la sesión de ${name} guardada: se continúa esa sesión, que escribe en el mismo out/ ` } };
   }
-  const again = last ? ` (el run ${last.run_id} terminó ${last.status}${last.provider_session ? "" : " sin sesión que reanudar"}: se lanza de nuevo con sus borradores en la tarea)` : "";
+  const again = last ? t` (el run ${last.run_id} terminó ${last.status}${either(last.provider_session, "", " sin sesión que reanudar")}: se lanza de nuevo con sus borradores en la tarea)` : "";
   return { state: "run", provider: chosen.provider,
-    step: { do: `Encargar a ${name} lo que ${item.id} necesita antes de delegar su rol`,
+    step: { do: t`Encargar a ${name} lo que ${item.id} necesita antes de delegar su rol`,
       command: `nilo external:run --session-id ${session} --id ${item.id} --provider ${chosen.provider}`,
-      why: `${item.id} declara needs_external (${need.capability}: ${need.purpose}) y tu proveedor no la tiene${again}. Sin --task, la tarea es ese propósito; `
-        + "el run queda ligado a la unit y el brief de su rol trae lo que produzca"
+      why: t(p`${item.id} declara needs_external (${need.capability}: ${need.purpose}) y tu proveedor no la tiene${again}. Sin --task, la tarea es ese propósito; `,
+        "el run queda ligado a la unit y el brief de su rol trae lo que produzca")
         } };
 }
 
@@ -158,12 +159,12 @@ function usableStep(item, need, session, initiative, chosen, last) {
  * unit espera; si no, sigue sin él y la decisión queda en la unit.
  */
 async function withoutAlternative(root, item, need, session, why, pause = null) {
-  if (!need.required) return { state: "without", why: `${why}; no la declaró required: el rol sigue sin el insumo y Nilo lo registra en la unit`, record: why };
-  const until = pause?.until ? ` Vuelve hacia ${pause.until}: entonces next propone reanudar.` : "";
+  if (!need.required) return { state: "without", why: t`${why}; no la declaró required: el rol sigue sin el insumo y Nilo lo registra en la unit`, record: why };
+  const until = pause?.until ? t` Vuelve hacia ${pause.until}: entonces next propone reanudar.` : "";
   return { state: "wait", why: `${why}.${until}`,
-    step: { do: `Decidir cómo sigue ${item.id} sin el insumo de otro proveedor`,
+    step: { do: t`Decidir cómo sigue ${item.id} sin el insumo de otro proveedor`,
       command: `nilo work:update --id ${item.id} --from PATH --reason TEXT --session-id ${session}`,
-      why: `${why}; sólo ${item.id} espera.${until} Es lo único que queda: PATH quita needs_external o lo deja required:false para que el rol siga sin el insumo` } };
+      why: t`${why}; sólo ${item.id} espera.${until} Es lo único que queda: PATH quita needs_external o lo deja required:false para que el rol siga sin el insumo` } };
 }
 
 /**
@@ -178,7 +179,7 @@ export async function recordProceedingWithout(root, unitId, reason) {
   if (!capability || (item.decisions ?? []).some((entry) => entry.external?.capability === capability)) return null;
   const runs = (await listExternalRuns(root, { unit: unitId }, { includeArchived: false })).map((run) => ({ run: run.run_id, provider: run.provider, status: run.status }));
   const decision = { role: "nilo", agent_id: "nilo", decided_at: new Date().toISOString(),
-    decision: `Sigue sin el insumo externo (${capability}): ${reason}`, external: { capability, runs } };
+    decision: t`Sigue sin el insumo externo (${capability}): ${reason}`, external: { capability, runs } };
   await updateWorkItem(root, unitId, { decisions: [...(item.decisions ?? []), decision] }, null, { event: "external-without", actor: "nilo" });
   return decision;
 }

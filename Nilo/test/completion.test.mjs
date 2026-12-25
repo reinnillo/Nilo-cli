@@ -42,7 +42,7 @@ test("lo que se ofrece sale de la ayuda y de los nombres del propietario", async
   process.env.NILO_HOME = env.NILO_HOME; process.chdir(root);
   t.after(() => { if (previous === undefined) delete process.env.NILO_HOME; else process.env.NILO_HOME = previous; });
   assert.deepEqual(await values("account:u"), ["account:use"]);
-  assert.ok((await values("")).includes("next") && (await values("")).length < 25, "sin nada escrito, los de cada día");
+  assert.ok((await values("")).includes("next") && (await values("")).length <= 25, "sin nada escrito, los de cada día");
   for (const internal of COMMAND_GROUPS.interno) assert.ok(!(await values(internal)).includes(internal), internal);
   assert.deepEqual(await values("next", "--proj"), ["--project"]);
   assert.ok(!(await values("next", "--project", ".", "--")).includes("--project"), "una opción ya puesta no se repite");

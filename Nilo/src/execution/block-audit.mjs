@@ -1,4 +1,5 @@
 import { harnessPaths, resolveProject } from "#core/paths";
+import { p, t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { readHarnessConfig } from "#install/install";
 import { appendBlockEntry, commitsApart, openFollowUps, pendingDiagnosis, readBlockRecord } from "#work/block-record";
@@ -52,14 +53,14 @@ import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, s
 
 /** Un bloque cuya auditoría paró por la deriva de dependencias espera la instalación: auditarlo antes repetiría el bloqueo. */
 function blockAwaitsInstall(ref, drift) {
-  return new Error(`BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque ${ref} no se puede juzgar; `
-    + `instala con ${drift.map((entry) => entry.command).join(" y ")} y vuelve a auditar`);
+  return new Error(t(p`BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque ${ref} no se puede juzgar; `,
+    p`instala con ${drift.map((entry) => entry.command).join(t(" y "))} y vuelve a auditar`));
 }
 
 /** Las units de cada check: el fichero es una lista de checks, cada uno con la unit que juzga. */
 function checksByUnit(checkResults, units) {
   if (!Array.isArray(checkResults)) {
-    throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: --check-results es una lista de checks, cada uno con su unit: [{\"unit\": \"...\", \"check\": \"...\", ...}]");
+    throw new Error(t("CODE-AUDIT-CHECKS-INCOMPLETE: --check-results es una lista de checks, cada uno con su unit: [{\"unit\": \"...\", \"check\": \"...\", ...}]"));
   }
   const groups = new Map(units.map((unit) => [unit, []]));
   const unknown = [];
@@ -68,8 +69,8 @@ function checksByUnit(checkResults, units) {
     else groups.get(entry.unit).push(entry);
   }
   if (unknown.length) {
-    throw new Error(`CODE-AUDIT-CHECKS-UNKNOWN-UNIT: ${[...new Set(unknown)].join(", ")} no es una unit que juzgue esta auditoría del bloque `
-      + `(${units.join(", ")}); cada check lleva la unit que juzga`);
+    throw new Error(t(p`CODE-AUDIT-CHECKS-UNKNOWN-UNIT: ${[...new Set(unknown)].join(", ")} no es una unit que juzgue esta auditoría del bloque `,
+      p`(${units.join(", ")}); cada check lleva la unit que juzga`));
   }
   return groups;
 }
@@ -88,8 +89,8 @@ function findingOf(unit, failure) {
 async function assertCanCommit(root, block, paths) {
   const identity = await scmFor(root).canCommit(paths);
   if (!identity.ok) {
-    throw new Error(`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.detail}); `
-      + `no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block ${block}`);
+    throw new Error(t(p`BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque ${block} (${identity.detail}); `,
+      p`no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block ${block}`));
   }
 }
 
@@ -140,7 +141,7 @@ async function commitUnits(root, block, units, items, agentId, pending, remeasur
     if (!paths.length) { commits.set(unit, { sha: null, paths: [], carried_by: carrier }); continue; }
     const { goal } = (await getWorkItem(root, unit)).item;
     const { sha, command, commits: repositories, repository, ...result } = await scmFor(root).commitPaths(paths,
-      [`feat: ${goal}`, `Unit ${unit} del bloque ${block}, aprobada por ${agentId}.`]);
+      [`feat: ${goal}`, t`Unit ${unit} del bloque ${block}, aprobada por ${agentId}.`]);
     // Con varios repos, el commit de cada uno; si uno rechaza, lo de los anteriores ya está en su historia.
     if (result.exit_code === 0) {
       commits.set(unit, { sha, paths, ...(repositories ? { commits: repositories } : {}) });
@@ -159,9 +160,9 @@ async function readyBlock(root, ref) {
   if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
   if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
   if (!state.ready) {
-    const waiting = state.units.map((entry) => (entry.phase === "working" ? `${entry.unit} (${entry.run_state ?? "sin run"})`
-      : `${entry.unit} (entregada, espera a ${(entry.waits_for ?? []).join(", ")})`));
-    throw new Error(`BLOCK-NOT-READY: ${state.block} no tiene ninguna entrega que juzgar todavía; ${waiting.length ? `falta: ${waiting.join(", ")}` : "todo está juzgado"}`);
+    const waiting = state.units.map((entry) => (entry.phase === "working" ? `${entry.unit} (${entry.run_state ?? t("sin run")})`
+      : t`${entry.unit} (entregada, espera a ${(entry.waits_for ?? []).join(", ")})`));
+    throw new Error(t`BLOCK-NOT-READY: ${state.block} no tiene ninguna entrega que juzgar todavía; ${waiting.length ? t`falta: ${waiting.join(", ")}` : t("todo está juzgado")}`);
   }
   return state;
 }
@@ -193,8 +194,8 @@ export async function blockCheckTemplate({ project = ".", block: ref, claimId = 
     for (const finding of await openDirectFindings(root, unit)) checkResults.push({ unit, finding, status: "", observed: "", evidence: "" });
   }
   return { schema_version: "1.0.0", block: state.block, units, check_results: checkResults,
-    fill: "status es PASS o FAIL; un PASS se sostiene con observed y evidence reales; un FAIL, además, con expected, constraint y recommendation. "
-      + "No cambies unit, check ni finding: la auditoría los compara por igualdad exacta. Pasa la lista (check_results) con --check-results" };
+    fill: t("status es PASS o FAIL; un PASS se sostiene con observed y evidence reales; un FAIL, además, con expected, constraint y recommendation. ",
+      "No cambies unit, check ni finding: la auditoría los compara por igualdad exacta. Pasa la lista (check_results) con --check-results") };
 }
 
 /**
@@ -219,13 +220,13 @@ export async function auditBlock({ project = ".", block: ref, agentId, claimId, 
  * dice al pedirla, no minutos después.
  */
 export async function prepareAudit({ project = ".", block: ref, agentId, claimId, delegationId, checkResults } = {}) {
-  if (typeof agentId !== "string" || !agentId.trim()) throw new Error("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor");
+  if (typeof agentId !== "string" || !agentId.trim()) throw new Error(t("CODE-AUDIT-CHECKS-INCOMPLETE: falta agent_id del auditor"));
   const root = await resolveProject(project);
   const state = await readyBlock(root, ref);
   // Las que tomó: una entrega que llegó después de su claim es otro encargo.
   const units = await auditedUnits(root, state, claimId);
   const moved = units.filter((unit) => !state.awaiting.includes(unit));
-  if (moved.length) throw new Error(`BLOCK-NOT-READY: ${moved.join(", ")} ya no espera juicio en ${state.block}; suelta el claim y vuelve a tomar lo que espera`);
+  if (moved.length) throw new Error(t`BLOCK-NOT-READY: ${moved.join(", ")} ya no espera juicio en ${state.block}; suelta el claim y vuelve a tomar lo que espera`);
   const paths = harnessPaths(root);
   const runs = new Map();
   for (const unit of units) {
@@ -247,7 +248,7 @@ export async function prepareAudit({ project = ".", block: ref, agentId, claimId
       await assertFindingChecks(root, unit, findings);
     } catch (error) { problems.push(`${unit}: ${error.message}`); }
   }
-  if (problems.length) throw new Error(`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
+  if (problems.length) throw new Error(t`CODE-AUDIT-CHECKS-INCOMPLETE: los checks del bloque ${state.block} no se sostienen; no se ejecutó nada:\n${problems.map((entry) => `  - ${entry}`).join("\n")}`);
   return { root, state, units, runs, groups };
 }
 
@@ -290,8 +291,8 @@ export async function prepareAccept({ project = ".", block: ref, sessionId } = {
   const state = await readyBlock(root, ref);
   if (state.ready !== "joint" && !state.judgeable.acceptance.length) {
     const audited = state.judgeable.auditor.map((unit) => `${unit} (${state.units.find((entry) => entry.unit === unit).risk})`);
-    throw new Error(`BLOCK-NEEDS-AUDITOR: lo entregado de ${state.block} es de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `
-      + `nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`);
+    throw new Error(t(p`BLOCK-NEEDS-AUDITOR: lo entregado de ${state.block} es de riesgo alto (${audited.join(", ")}) y lo juzga un auditor: `,
+      p`nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role auditor --agent-id ID --objective TEXT`));
   }
   return { root, session, state };
 }
@@ -423,7 +424,7 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
     followUps.push(preexistingFailureFollowUp({ id: `acceptance:${unit}`, category: "acceptance",
       command: runs.get(unit).run.unit.acceptance.test_command,
       evidence: { ...judgement.acceptanceComparison, commands: judgement.commands } }, [unit],
-    { cause: "Nilo ejecutó el comando dos veces en el candidato y una en la base: las tres fallaron" }));
+    { cause: t("Nilo ejecutó el comando dos veces en el candidato y una en la base: las tres fallaron") }));
   }
   let suite = [];
   // La que acaba de correr por su interfaz no corre dos veces.
@@ -435,7 +436,7 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
     if (diagnosis?.culprit === "preexisting" || suite.every((entry) => entry.exit_code === 0)) {
       const checked = await runContainerChecks(root, { checks: plan.containers, mount: ({ inside }) => mountBlockTree(root, { block: state.block, units: units.map((unit) => ({ unit, run: runs.get(unit).run })), environment: false, inside }) });
       suite.push(...checked.filter((entry) => entry.result.status !== "UNCHECKED").map(asSuiteEntry));
-      plan.skipped.push(...checked.filter((entry) => entry.result.status === "UNCHECKED").map(({ id, container, result }) => ({ id, scope: container.context ?? ".", reason: `no se pudo comprobar: ${result.why}` })));
+      plan.skipped.push(...checked.filter((entry) => entry.result.status === "UNCHECKED").map(({ id, container, result }) => ({ id, scope: container.context ?? ".", reason: t`no se pudo comprobar: ${result.why}` })));
     }
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
@@ -450,7 +451,7 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
     } else if (failed.length) {
       const target = judged.find((entry) => entry.unit === diagnosis.culprit);
       target.judgement = withSuiteFailures(runs.get(target.unit).run, target.judgement, failed,
-        `diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
+        t`diagnóstico del debugger ${diagnosis.agent_id}: ${diagnosis.diagnosis.proposed_change}`);
     }
   }
   return { judged, joint, suite, followUps, diagnosis, skipped: plan.skipped, architectureChecks: architectural.checks, interfaceChecks: joined.checks };
@@ -466,7 +467,7 @@ async function repeatedFailures(root) {
   const units = [...new Set(pending.map((entry) => entry.unit.unit))];
   if (units.length < REPEATED_FAILURE_UNITS || (await openBlockFollowUps(root)).some((entry) => entry.kind === "repeated-failures")) return [];
   return [{ kind: "repeated-failures", units, failures: pending.map((entry) => entry.failure),
-    detail: `${units.length} units reprobaron por defectos que ningún comando detectó: puede haber uno que se repite` }];
+    detail: t`${units.length} units reprobaron por defectos que ningún comando detectó: puede haber uno que se repite` }];
 }
 
 /** Con los veredictos: los commits, el registro de cada unit y del bloque, el despliegue y la memoria. */
@@ -481,7 +482,7 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   for (const { unit, judgement } of judged.filter((entry) => entry.closing)) {
     blockers.push(...await passBlockers(root, runs.get(unit).item, judgement.verifiedFindings.map((entry) => entry.finding)));
   }
-  if (blockers.length) throw new Error(`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
+  if (blockers.length) throw new Error(t`BLOCK-NOT-CLOSABLE: ${blockers.map((entry) => entry.message).join(" ")} No se commiteó ni se escribió nada.`);
   // Lo de cada unit que sigue sin commitear, medido una vez: dice en qué repos se commitea.
   const pending = new Map();
   const uncommitted = (unit) => uncommittedCandidatePaths(root, unit, runs.get(unit).run);
@@ -584,7 +585,7 @@ const failedOutput = (suite) => suite.map(({ id, category, command, exit_code: e
 async function jointFailure({ root, state, judge, suite, failed }) {
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, failed.map((entry) => ({ kind: "joint-failure", category: entry.category, validation: entry.id,
-    units: state.judged, detail: `la validación ${entry.id} (${entry.command}) falla con las units del bloque juntas, ya cerradas por separado` })));
+    units: state.judged, detail: t`la validación ${entry.id} (${entry.command}) falla con las units del bloque juntas, ya cerradas por separado` })));
   const record = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: judge.agentId, model: judge.model, verdict: "FAIL", culprits: [], joint: true,
     judged_by: "acceptance", session_id: judge.sessionId, units: [], findings: [], suite: failedOutput(suite), follow_ups: opened.map((entry) => entry.id) });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "FAIL", culprits: [], joint: true, units: [], findings: [],
@@ -607,7 +608,7 @@ async function blockedBySuite({ root, state, units, judge, suite, followUps, arc
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", culprits: [], joint: true,
     units: units.map((unit) => ({ unit, result: "PASS", held: true })), findings: [], suite: suiteSummary(suite), follow_ups: opened,
-    next: `el debugger nombra al culpable: nilo code:block:diagnose --block ${state.block}`, record: recordPath, audited_at: at };
+    next: t`el debugger nombra al culpable: nilo code:block:diagnose --block ${state.block}`, record: recordPath, audited_at: at };
 }
 
 /**
@@ -625,7 +626,7 @@ async function blockedByDependencies({ root, state, units: held, judge, drift, s
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:audit" });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", blocked_by: "dependencies", culprits: [],
     units, findings: [], suite: suiteSummary(suite), follow_ups: [], dependency_drift: drift,
-    next: `instala las dependencias (${drift.map((entry) => entry.command).join(" y ")}) y vuelve a auditar el bloque`, record: recordPath, audited_at: at };
+    next: t`instala las dependencias (${drift.map((entry) => entry.command).join(t(" y "))}) y vuelve a auditar el bloque`, record: recordPath, audited_at: at };
 }
 
 /**
@@ -640,11 +641,11 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
   if (cite !== undefined) return citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis, culprit });
   const state = await blockAuditState(root, ref);
   if (state.ready !== "debug") {
-    throw new Error(`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
+    throw new Error(t`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
   }
   if (culprit !== "preexisting" && !state.awaiting.includes(culprit)) {
-    throw new Error(`BLOCK-DIAGNOSIS-CULPRIT-INVALID: --culprit es una unit que espera auditoría en ${state.block} (${state.awaiting.join(", ")}) `
-      + "o preexisting si la suite ya fallaba sin el bloque");
+    throw new Error(t(p`BLOCK-DIAGNOSIS-CULPRIT-INVALID: --culprit es una unit que espera auditoría en ${state.block} (${state.awaiting.join(", ")}) `,
+      "o preexisting si la suite ya fallaba sin el bloque"));
   }
   const value = assertDiagnosis(diagnosis);
   const paths = harnessPaths(root);
@@ -657,7 +658,7 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
   await releaseBlockClaim({ project: root, block: state.block, claimId, owner: agentId, via: "code:block:diagnose" });
   await settleDelegation(root, delegationId, { evidence: [`code:block:diagnose ${state.block} ${culprit}`] });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit, diagnosis: value, record: recordPath, diagnosed_at: at,
-    next: `el auditor vuelve a auditar el bloque: nilo code:block:audit --block ${state.block}` };
+    next: t`el auditor vuelve a auditar el bloque: nilo code:block:audit --block ${state.block}` };
 }
 
 /**
@@ -670,20 +671,20 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
  */
 async function citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis, culprit }) {
   if (agentId !== undefined || diagnosis !== undefined || culprit !== undefined) {
-    throw new Error("BLOCK-DIAGNOSIS-CITE-EXCLUSIVE: --cite trae el diagnóstico y el culpable (preexisting) del bloque citado y lo firma la "
-      + "sesión con --session-id; sin --agent-id, --diagnosis ni --culprit");
+    throw new Error(t("BLOCK-DIAGNOSIS-CITE-EXCLUSIVE: --cite trae el diagnóstico y el culpable (preexisting) del bloque citado y lo firma la ",
+      "sesión con --session-id; sin --agent-id, --diagnosis ni --culprit"));
   }
   const { session } = await requirePlanningAuthority(root, { sessionId });
   const state = await blockAuditState(root, ref);
   if (state.ready !== "debug") {
-    throw new Error(`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
+    throw new Error(t`BLOCK-NOT-AWAITING-DIAGNOSIS: ${state.block} no espera diagnóstico; sólo se diagnostica un bloque cuya suite falló en su última auditoría`);
   }
   const { failures, candidates } = await preexistingCitations(root, state.block);
   const citation = candidates.find((entry) => entry.block === cite);
   if (!citation || !citation.diagnosis) {
-    throw new Error(`BLOCK-DIAGNOSIS-CITE-INVALID: ${cite} no tiene un diagnóstico preexisting con seguimiento abierto para `
-      + `${failures.map((entry) => entry.id).join(", ")}; ${candidates.length ? `se puede citar ${candidates.map((entry) => entry.block).join(", ")}` : "no hay nada que citar"}. `
-      + `Si la falla es otra, el debugger la diagnostica: nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role debugger --agent-id ID --objective TEXT`);
+    throw new Error(t(p`BLOCK-DIAGNOSIS-CITE-INVALID: ${cite} no tiene un diagnóstico preexisting con seguimiento abierto para `,
+      p`${failures.map((entry) => entry.id).join(", ")}; ${candidates.length ? t`se puede citar ${candidates.map((entry) => entry.block).join(", ")}` : t("no hay nada que citar")}. `,
+      p`Si la falla es otra, el debugger la diagnostica: nilo delegation:add --session-id ${session.session_id} --block ${state.block} --role debugger --agent-id ID --objective TEXT`));
   }
   const at = new Date().toISOString();
   const recordPath = await appendBlockEntry(root, state.block, { kind: "diagnosis", at, agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id,
@@ -691,6 +692,6 @@ async function citePreexisting({ root, ref, cite, sessionId, agentId, diagnosis,
     cited: { block: citation.block, follow_ups: citation.follow_ups, validations: failures.map((entry) => entry.id) } });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, culprit: "preexisting", diagnosis: citation.diagnosis,
     cited: { block: citation.block, follow_ups: citation.follow_ups }, record: recordPath, diagnosed_at: at,
-    next: `el bloque se vuelve a juzgar: ${state.units.every((entry) => entry.phase !== "awaiting" || entry.closer === "acceptance") ? `nilo code:block:accept --block ${state.block} --session-id ${session.session_id}`
+    next: t`el bloque se vuelve a juzgar: ${state.units.every((entry) => entry.phase !== "awaiting" || entry.closer === "acceptance") ? `nilo code:block:accept --block ${state.block} --session-id ${session.session_id}`
       : `nilo code:block:audit --block ${state.block}`}` };
 }

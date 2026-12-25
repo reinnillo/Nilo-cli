@@ -13,6 +13,7 @@ import { PROVIDER_IDS } from "#agents/roles";
 import { probeFailures, proveInstallation } from "#autonomy/install-probe";
 import { listUnattended, liveUnattended, sessionEnding } from "#autonomy/unattended-store";
 import { inspectionStatus } from "#autonomy/inspection-schedule";
+import { either, p, t } from "#core/texts";
 
 /**
  * `nilo autonomy:install|uninstall|status` (M1, 21.6.0): registrar un proyecto
@@ -31,11 +32,11 @@ const timerFor = (machine, { env, platform, home }) => autonomyTimer({ platform,
  * registro de activación: la autonomía sigue apagada hasta `autonomy:on`.
  */
 export async function installAutonomy({ project = ".", type, account, tokenCreated, env = process.env, platform = process.platform, home, run = systemRun, prove = proveInstallation, now = new Date() } = {}) {
-  assertAttended(env, "instalar la autonomía");
+  assertAttended(env, t("instalar la autonomía"));
   const root = await resolveProject(project);
   const current = await readRegistry(env);
   const machineType = type ?? current?.type;
-  if (!MACHINE_TYPES.includes(machineType)) throw new Error(`AUTONOMY-TYPE-REQUIRED: --type ${MACHINE_TYPES.join("|")}: un servidor siempre encendido o una PC, que sólo trabaja inactiva y enchufada`);
+  if (!MACHINE_TYPES.includes(machineType)) throw new Error(t`AUTONOMY-TYPE-REQUIRED: --type ${MACHINE_TYPES.join("|")}: un servidor siempre encendido o una PC, que sólo trabaja inactiva y enchufada`);
   const { key } = parseAccount(account ?? current?.projects.find((entry) => sameRoot(entry.root, root))?.account);
   // Sin linger el timer de usuario no corre sin sesión iniciada: se activa, o falla antes de escribir nada (U2, 22.4.1).
   const linger = platform === "linux" ? ensureLinger({ env, run }) : null;
@@ -54,12 +55,12 @@ export async function installAutonomy({ project = ".", type, account, tokenCreat
   const commands = await installTimer(timer, { run });
   const probe = await recordProof(machine, timer, { env, run, prove });
   return { status: probe.ok ? "installed" : "probe-failed", probe,
-    ...(probe.ok ? {} : { why: `el timer quedó instalado pero lo que lanza no trabajaría: ${probeFailures(probe)}. Corrígelo y repite la prueba con nilo autonomy:install o nilo doctor --probe` }), machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
+    ...(probe.ok ? {} : { why: t`el timer quedó instalado pero lo que lanza no trabajaría: ${probeFailures(probe)}. Corrígelo y repite la prueba con nilo autonomy:install o nilo doctor --probe` }), machine: { type: machineType, projects: machine.projects.map(({ root: path, account: name }) => ({ root: path, account: name })) },
     timer: { kind: timer.kind, files: timer.files.map((file) => file.path), commands, ...(installPath(env) ? { path: installPath(env) } : {}), ...(linger ? { linger } : {}),
       ...(timer.note ? { note: timer.note } : {}) },
-    autonomy: "apagada: instalar no la activa. Actívala con nilo autonomy:on --initiatives ID[,ID…]",
-    account_environment: key.endsWith(":default") ? "la cuenta default es la que la CLI tenga iniciada en esta máquina"
-      : `el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
+    autonomy: t("apagada: instalar no la activa. Actívala con nilo autonomy:on --initiatives ID[,ID…]"),
+    account_environment: key.endsWith(":default") ? t("la cuenta default es la que la CLI tenga iniciada en esta máquina")
+      : t`el token de ${key} va en ${machinePaths(env).accounts}: Nilo sólo lo lee al lanzar la sesión de esa cuenta` };
 }
 
 /**
@@ -87,16 +88,16 @@ export async function reproveAutonomy({ env = process.env, platform = process.pl
  * registro: la máquina queda como antes de instalar.
  */
 export async function uninstallAutonomy({ project = ".", env = process.env, platform = process.platform, home, run = systemRun } = {}) {
-  assertAttended(env, "desinstalar la autonomía");
+  assertAttended(env, t("desinstalar la autonomía"));
   const root = await resolveProject(project);
   const current = await readMachine(env);
-  if (!current) return { status: "not-installed", why: "esta máquina no tiene registro de autonomía" };
+  if (!current) return { status: "not-installed", why: t("esta máquina no tiene registro de autonomía") };
   const projects = current.projects.filter((entry) => !sameRoot(entry.root, root));
   if (projects.length) {
     const machine = { ...current, projects };
     delete machine.updated_at;
     await writeMachine(machine, env);
-    return { status: "project-removed", remaining: projects.map((entry) => entry.root), timer: "sigue: otros proyectos de la máquina lo usan" };
+    return { status: "project-removed", remaining: projects.map((entry) => entry.root), timer: t("sigue: otros proyectos de la máquina lo usan") };
   }
   const timer = timerFor(current, { env, platform, home });
   const commands = await uninstallTimer(timer, { run });
@@ -115,7 +116,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
   if (!machine) {
     const state = await projectAutonomy(".", { env });
     return { installed: false, autonomy: state, ...resume, ...(switched.disabled ? { disabled: switched } : {}),
-      install: "nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH" };
+      install: t("nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project PATH") };
   }
   const timer = timerFor(machine, { env, platform, home });
   const projects = [];
@@ -132,7 +133,7 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
     timer: { kind: timer.kind, installed: await timerInstalled(timer, { run }), interval_minutes: machine.interval_minutes,
       ...(platform === "linux" ? { linger: lingerState({ env, run }).linger } : {}) },
     limits: { max_session_minutes: machine.max_session_minutes, ...(machine.type === "pc" ? { idle_minutes: machine.idle_minutes } : {}) },
-    ...(switched.disabled ? { disabled: { ...switched, why: "el apagado de administrador está puesto: wake no lanza nada" } } : {}) };
+    ...(switched.disabled ? { disabled: { ...switched, why: t("el apagado de administrador está puesto: wake no lanza nada") } } : {}) };
 }
 
 /**
@@ -143,14 +144,14 @@ export async function autonomyStatus({ env = process.env, platform = process.pla
  * y la initiative de mantenimiento): eso es trabajo como cualquier otro.
  */
 export async function setInspection({ project = ".", enabled, env = process.env, now = new Date() } = {}) {
-  if (typeof enabled !== "boolean") throw new Error("AUTONOMY-INSPECT-INVALID: la inspección se enciende (on) o se apaga (off)");
-  assertAttended(env, `${enabled ? "encender" : "apagar"} la inspección`);
+  if (typeof enabled !== "boolean") throw new Error(t("AUTONOMY-INSPECT-INVALID: la inspección se enciende (on) o se apaga (off)"));
+  assertAttended(env, t`${either(enabled, "encender", "apagar")} la inspección`);
   const root = await resolveProject(project);
   const current = await readMachine(env);
   const entry = current?.projects.find((candidate) => sameRoot(candidate.root, root));
   if (!entry) {
-    throw new Error(`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina; regístralo antes con `
-      + `nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project ${root}`);
+    throw new Error(t(p`AUTONOMY-NOT-REGISTERED: ${root} no está registrado en esta máquina; regístralo antes con `,
+      p`nilo autonomy:install --type server|pc --account PROVEEDOR:CUENTA --project ${root}`));
   }
   const before = inspectionOf(entry);
   const changed = before.enabled !== enabled;
@@ -161,8 +162,8 @@ export async function setInspection({ project = ".", enabled, env = process.env,
   const described = await inspectionStatus({ ...entry, inspect }, { env, now });
   return { status: enabled ? "on" : "off", project: root, changed, inspection: described,
     why: enabled ? described.why
-      : "apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; "
-        + "los hallazgos y la initiative de mantenimiento ya creados se quedan" };
+      : t("apagada: wake no la lanza y la sesión de inspección en curso termina en el siguiente latido de su supervisor; ",
+        "los hallazgos y la initiative de mantenimiento ya creados se quedan") };
 }
 
 /**
@@ -175,17 +176,17 @@ export async function checkAccount(account, { env = process.env } = {}) {
   const { provider, name, key } = parseAccount(account);
   const agent = EXTERNAL_AGENTS[provider];
   try { await resolveExecutable(agent.command, env); } catch {
-    return { ok: false, why: `${agent.command} no está en el PATH de esta terminal: instálalo o corre setup desde una terminal donde funcione` };
+    return { ok: false, why: t`${agent.command} no está en el PATH de esta terminal: instálalo o corre setup desde una terminal donde funcione` };
   }
   if (name !== "default") {
     const path = accountEnvironmentPath(key, env);
-    if (!(await exists(path))) return { ok: false, why: `la cuenta ${key} no está conectada (falta ${path}): conéctala con nilo account:connect ${name}, o usa ${provider}:default, la sesión ya iniciada de la CLI` };
-    return { ok: true, checked: false, why: `el token de ${key} está en su fichero; el primer despertar comprobará que vale` };
+    if (!(await exists(path))) return { ok: false, why: t`la cuenta ${key} no está conectada (falta ${path}): conéctala con nilo account:connect ${name}, o usa ${provider}:default, la sesión ya iniciada de la CLI` };
+    return { ok: true, checked: false, why: t`el token de ${key} está en su fichero; el primer despertar comprobará que vale` };
   }
   const loggedIn = await observeSession(provider, { env });
-  if (loggedIn === false) return { ok: false, why: `la sesión de ${agent.name} no está iniciada en esta máquina: inicia sesión (${agent.auth?.login ?? agent.command}) y repite` };
-  return loggedIn === true ? { ok: true, checked: true, why: `la sesión de ${agent.name} está iniciada` }
-    : { ok: true, checked: false, why: `${agent.name} no dice sin interacción si su sesión está iniciada: el primer despertar lo verificará` };
+  if (loggedIn === false) return { ok: false, why: t`la sesión de ${agent.name} no está iniciada en esta máquina: inicia sesión (${agent.auth?.login ?? agent.command}) y repite` };
+  return loggedIn === true ? { ok: true, checked: true, why: t`la sesión de ${agent.name} está iniciada` }
+    : { ok: true, checked: false, why: t`${agent.name} no dice sin interacción si su sesión está iniciada: el primer despertar lo verificará` };
 }
 
 /**
@@ -200,21 +201,21 @@ export async function checkAccount(account, { env = process.env } = {}) {
  */
 export async function setupAutonomy({ project = ".", initiatives, daily = null, positionals = [], zone, type, account, env = process.env, platform = process.platform, home,
   run = systemRun, prove = proveInstallation, observeType = observeMachineType, verifyAccount = checkAccount, now = new Date() } = {}) {
-  assertAttended(env, "instalar la autonomía");
-  if (daily || zone !== undefined || positionals.length) throw new Error("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:setup --initiatives ID[,ID…]");
-  if (!initiatives || (Array.isArray(initiatives) && !initiatives.length)) throw new Error("AUTONOMY-INITIATIVES-INVALID: indica --initiatives ID[,ID…]");
-  const detected = type ? { type, why: "lo dijo el propietario" } : await observeType({ platform, env });
+  assertAttended(env, t("instalar la autonomía"));
+  if (daily || zone !== undefined || positionals.length) throw new Error(t("AUTONOMY-SCHEDULE-RETIRED: usa nilo autonomy:setup --initiatives ID[,ID…]"));
+  if (!initiatives || (Array.isArray(initiatives) && !initiatives.length)) throw new Error(t("AUTONOMY-INITIATIVES-INVALID: indica --initiatives ID[,ID…]"));
+  const detected = type ? { type, why: t("lo dijo el propietario") } : await observeType({ platform, env });
   const provider = account ? parseAccount(account).provider : env.NILO_PROVIDER;
-  if (!account && !PROVIDER_IDS.includes(provider)) throw new Error("AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI corre esta sesión: di la cuenta con --account claude:default o codex:default");
+  if (!account && !PROVIDER_IDS.includes(provider)) throw new Error(t("AUTONOMY-SETUP-ACCOUNT: no sé con qué CLI corre esta sesión: di la cuenta con --account claude:default o codex:default"));
   const key = account ?? `${provider}:${principalAccount(await readRegistry(env), provider) ?? "default"}`;
   const verified = await verifyAccount(key, { env });
-  if (!verified.ok) throw new Error(`AUTONOMY-SETUP-ACCOUNT: ${verified.why}; no se instaló nada`);
+  if (!verified.ok) throw new Error(t`AUTONOMY-SETUP-ACCOUNT: ${verified.why}; no se instaló nada`);
   const installed = await installAutonomy({ project, type: detected.type, account: key, env, platform, home, run, prove, now });
-  if (installed.status !== "installed") throw new Error(`AUTONOMY-SETUP-PROBE: ${installed.why}; la autonomía no se activó`);
+  if (installed.status !== "installed") throw new Error(t`AUTONOMY-SETUP-PROBE: ${installed.why}; la autonomía no se activó`);
   const activated = await activateAutonomy({ project, initiatives, env, now });
   return { status: "ready", type: { value: detected.type, why: detected.why }, account: { key, why: verified.why }, project: installed.machine.projects.at(-1)?.root ?? null,
     timer: installed.timer, probe: installed.probe, autonomy: activated.autonomy,
     commands: { status: "nilo autonomy:status", off: "nilo autonomy:off" },
-    why: `Autonomía lista en esta máquina (${detected.type}: ${detected.why}), con la cuenta ${key}. ${activated.why} `
-      + "Desde aquí sólo te quedan dos comandos: nilo autonomy:status para ver qué hace y nilo autonomy:off para apagarla; para reactivarla, pídeselo a la sesión." };
+    why: t(p`Autonomía lista en esta máquina (${detected.type}: ${detected.why}), con la cuenta ${key}. ${activated.why} `,
+      "Desde aquí sólo te quedan dos comandos: nilo autonomy:status para ver qué hace y nilo autonomy:off para apagarla; para reactivarla, pídeselo a la sesión.") };
 }

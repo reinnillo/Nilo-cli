@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { exists, resolveInstallTarget } from "#core/paths";
+import { t } from "#core/texts";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { NODE_REQUIREMENT, fixedCommandRunner, inspectEnvironment } from "#install/environment";
 import { AGENT_PROVIDERS, FIRST_REQUEST, guidedProviders, providerOfKind } from "#install/agent-providers";
@@ -93,15 +94,15 @@ export async function guidedCliSource({ env = process.env, version = VERSION } =
   const path = env[INSTALLER_PACKAGE_ENV];
   if (!path) return { kind: "registry", spec: `nilo-cli@${version}` };
   const expectedName = `nilo-cli-${version}.tgz`;
-  if (!isAbsolute(path) || basename(path) !== expectedName) throw invalidPackage(`${INSTALLER_PACKAGE_ENV} debe ser la ruta absoluta de ${expectedName}`);
-  if (/["%!\r\n]/.test(path)) throw invalidPackage(`${INSTALLER_PACKAGE_ENV} contiene caracteres no admitidos en la ruta`);
+  if (!isAbsolute(path) || basename(path) !== expectedName) throw invalidPackage(t`${INSTALLER_PACKAGE_ENV} debe ser la ruta absoluta de ${expectedName}`);
+  if (/["%!\r\n]/.test(path)) throw invalidPackage(t`${INSTALLER_PACKAGE_ENV} contiene caracteres no admitidos en la ruta`);
   let recorded;
   try { recorded = (await readFile(`${path}.sha256`, "utf8")).trim().split(/\s+/)[0]?.toLowerCase(); }
-  catch (error) { if (error.code === "ENOENT") throw invalidPackage(`Falta ${expectedName}.sha256 junto al paquete`); throw error; }
+  catch (error) { if (error.code === "ENOENT") throw invalidPackage(t`Falta ${expectedName}.sha256 junto al paquete`); throw error; }
   let actual;
   try { actual = await fileSha256(path); }
-  catch (error) { if (error.code === "ENOENT") throw invalidPackage(`No existe ${path}`); throw error; }
-  if (recorded !== actual) throw invalidPackage(`${expectedName} no coincide con su huella SHA-256`);
+  catch (error) { if (error.code === "ENOENT") throw invalidPackage(t`No existe ${path}`); throw error; }
+  if (recorded !== actual) throw invalidPackage(t`${expectedName} no coincide con su huella SHA-256`);
   return { kind: "tarball", spec: path, sha256: actual };
 }
 
@@ -111,7 +112,7 @@ const AGENT_PACKAGES = new Set(Object.values(AGENT_PROVIDERS).flatMap((provider)
 
 export function npmInstallCommand(source, { platform = process.platform, comSpec = process.env.ComSpec } = {}) {
   const agent = source.kind === "agent" && AGENT_PACKAGES.has(source.spec);
-  if (!agent && (source.kind === "registry" ? !/^nilo-cli@\d+\.\d+\.\d+$/.test(source.spec) : source.kind !== "tarball")) throw invalidPackage("Fuente de Nilo inválida");
+  if (!agent && (source.kind === "registry" ? !/^nilo-cli@\d+\.\d+\.\d+$/.test(source.spec) : source.kind !== "tarball")) throw invalidPackage(t("Fuente de Nilo inválida"));
   // Nilo no necesita scripts de instalación; los agentes sí (su guía oficial los ejecuta).
   const args = ["install", "--global", ...(agent ? [] : ["--ignore-scripts"]), "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org/", source.spec];
   if (platform !== "win32") return { command: "npm", args, options: {} };
@@ -124,7 +125,7 @@ async function runNpmInstall(source) {
   await new Promise((resolve, reject) => {
     const child = spawn(command, args, { ...options, windowsHide: true, stdio: "ignore", env: process.env });
     child.once("error", reject);
-    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`npm no pudo terminar la instalación (código ${code}); revisa tu conexión a internet y vuelve a intentarlo`)));
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(t`npm no pudo terminar la instalación (código ${code}); revisa tu conexión a internet y vuelve a intentarlo`)));
   });
 }
 
@@ -132,10 +133,10 @@ async function runNpmInstall(source) {
 export async function installGuidedCli({ source, env = process.env, runInstall = runNpmInstall, runner = guidedRunner } = {}) {
   const resolved = await guidedCliSource({ env });
   // La fuente confirmada tiene que seguir siendo la misma al instalar.
-  if (source && (source.kind !== resolved.kind || source.spec !== resolved.spec || source.sha256 !== resolved.sha256)) throw invalidPackage("El paquete de Nilo cambió desde la confirmación; vuelve a intentarlo");
+  if (source && (source.kind !== resolved.kind || source.spec !== resolved.spec || source.sha256 !== resolved.sha256)) throw invalidPackage(t("El paquete de Nilo cambió desde la confirmación; vuelve a intentarlo"));
   await runInstall(resolved);
   const found = await runner("nilo", ["--version"]);
-  if (!found.available || found.version !== VERSION) throw new Error("No se pudo verificar el comando Nilo recién instalado; revisa el PATH y vuelve a comprobar");
+  if (!found.available || found.version !== VERSION) throw new Error(t("No se pudo verificar el comando Nilo recién instalado; revisa el PATH y vuelve a comprobar"));
   return { version: found.version };
 }
 
@@ -144,7 +145,7 @@ export async function installAgentCli(id, { runInstall = runNpmInstall, runner =
   const provider = providerOfKind(id, "cli");
   await runInstall({ kind: "agent", spec: provider.npmPackage });
   const found = await runner(provider.command, ["--version"]);
-  if (!found.available) throw new Error(`No se pudo comprobar ${provider.label} recién instalado; pulsa «Comprobar de nuevo» o cierra y vuelve a abrir el instalador`);
+  if (!found.available) throw new Error(t`No se pudo comprobar ${provider.label} recién instalado; pulsa «Comprobar de nuevo» o cierra y vuelve a abrir el instalador`);
   return { version: found.version ?? null };
 }
 
@@ -157,13 +158,13 @@ async function assertCompatibleInstallation(root) {
   catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
   const product = manifest?.product;
   if (!product?.version) {
-    const error = new Error("El proyecto lo preparó otra versión de Nilo o no se puede verificar; debe revisarse y actualizarse antes de continuar");
+    const error = new Error(t("El proyecto lo preparó otra versión de Nilo o no se puede verificar; debe revisarse y actualizarse antes de continuar"));
     error.code = "NILO_EXISTING_VERSION";
     throw error;
   }
   const order = compareReleases(releaseOfProduct(product), { version: VERSION, line: RELEASE_LINE });
   if (order > 0) {
-    const error = new Error("El proyecto usa una versión de Nilo posterior a este instalador");
+    const error = new Error(t("El proyecto usa una versión de Nilo posterior a este instalador"));
     error.code = "NILO_EXISTING_VERSION";
     throw error;
   }
@@ -176,20 +177,20 @@ async function upgradeSnapshot(plan) {
   const root = await realpath(plan.project);
   const within = (path) => { const child = relative(root, path); return child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child); };
   const checkPath = async (path) => {
-    if (!within(path)) throw new Error(`La actualización apunta fuera del proyecto: ${path}`);
+    if (!within(path)) throw new Error(t`La actualización apunta fuera del proyecto: ${path}`);
     let current = path;
     while (true) {
       try { await lstat(current); break; }
       catch (error) { if (error.code !== "ENOENT") throw error; const parent = dirname(current); if (parent === current) throw error; current = parent; }
     }
-    if (!within(await realpath(current))) throw new Error(`Un enlace apunta fuera del proyecto: ${path}`);
+    if (!within(await realpath(current))) throw new Error(t`Un enlace apunta fuera del proyecto: ${path}`);
   };
   const file = async (path) => {
     await checkPath(path);
     let stat;
     try { stat = await lstat(path); } catch (error) { if (error.code === "ENOENT") { records.set(path, null); return; } throw error; }
-    if (stat.isSymbolicLink()) throw new Error(`No se puede revisar una actualización con enlaces en ${path}`);
-    if (!stat.isFile()) throw new Error(`No es un archivo verificable: ${path}`);
+    if (stat.isSymbolicLink()) throw new Error(t`No se puede revisar una actualización con enlaces en ${path}`);
+    if (!stat.isFile()) throw new Error(t`No es un archivo verificable: ${path}`);
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(path)) hash.update(chunk);
     records.set(path, hash.digest("hex"));
@@ -198,7 +199,7 @@ async function upgradeSnapshot(plan) {
     await checkPath(directory);
     let stat;
     try { stat = await lstat(directory); } catch (error) { if (error.code === "ENOENT") { records.set(directory, null); return; } throw error; }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`No es una carpeta verificable: ${directory}`);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(t`No es una carpeta verificable: ${directory}`);
     const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
     records.set(directory, entries.map((entry) => entry.name));
     for (const entry of entries) {
@@ -247,9 +248,9 @@ export function createGuidedInstall({ apply = applyInstallPlan, env = process.en
   let generation = 0;
   return {
     async preview({ project, scm } = {}) {
-      if (busy) throw new Error("Hay una preparación en curso");
+      if (busy) throw new Error(t("Hay una preparación en curso"));
       pending = null;
-      if (typeof project !== "string" || !project.trim()) throw new Error("Elige una carpeta de proyecto");
+      if (typeof project !== "string" || !project.trim()) throw new Error(t("Elige una carpeta de proyecto"));
       busy = true;
       const started = ++generation;
       try {
@@ -260,8 +261,8 @@ export function createGuidedInstall({ apply = applyInstallPlan, env = process.en
           const before = await upgradeSnapshot(first);
           const plan = await planUpgrade({ project: target.root, env });
           const after = await upgradeSnapshot(plan);
-          if (before !== after || upgradeShape(first) !== upgradeShape(plan)) throw new Error("El proyecto cambió; vuelve a revisar el plan");
-          if (started !== generation) throw new Error("La revisión del plan fue cancelada");
+          if (before !== after || upgradeShape(first) !== upgradeShape(plan)) throw new Error(t("El proyecto cambió; vuelve a revisar el plan"));
+          if (started !== generation) throw new Error(t("La revisión del plan fue cancelada"));
           pending = { operation, plan, signature: after };
           return { operation, root: plan.project, projectName: plan.project, scm: target.scm,
             actions: plan.actions.filter((action) => action.action !== "noop").map((action) => ({ path: relative(plan.project, join(action.root, action.path)).replaceAll("\\", "/"), action: action.action })),
@@ -269,7 +270,7 @@ export function createGuidedInstall({ apply = applyInstallPlan, env = process.en
         }
         const plan = await buildInstallPlan({ project: target.root, scm: target.scm });
         const signature = await fingerprint(plan);
-        if (started !== generation) throw new Error("La revisión del plan fue cancelada");
+        if (started !== generation) throw new Error(t("La revisión del plan fue cancelada"));
         pending = { operation, signature, options: { project: target.root, scm: target.scm } };
         return { operation, root: plan.root, projectName: plan.projectName, scm: plan.scm,
           actions: plan.actions.map(({ relativePath, action, expected_sha256 }) => ({ path: relativePath,
@@ -280,19 +281,19 @@ export function createGuidedInstall({ apply = applyInstallPlan, env = process.en
     },
     cancel() { generation++; pending = null; },
     async confirm() {
-      if (busy) throw new Error("Hay una preparación en curso");
-      if (!pending) throw new Error("Primero revisa un plan de instalación");
+      if (busy) throw new Error(t("Hay una preparación en curso"));
+      if (!pending) throw new Error(t("Primero revisa un plan de instalación"));
       const selected = pending;
       pending = null;
       busy = true;
       try {
         if (selected.operation === "upgrade") {
-          if (await upgradeSnapshot(selected.plan) !== selected.signature) throw new Error("El proyecto cambió; vuelve a revisar el plan");
+          if (await upgradeSnapshot(selected.plan) !== selected.signature) throw new Error(t("El proyecto cambió; vuelve a revisar el plan"));
           return { ...await applyUpgradePlan(selected.plan, { env }), operation: "upgrade" };
         }
         const target = await resolveInstallTarget(selected.options.project, selected.options.scm);
         const current = await buildInstallPlan({ project: target.root, scm: target.scm });
-        if (await fingerprint(current) !== selected.signature) throw new Error("El proyecto cambió; vuelve a revisar el plan");
+        if (await fingerprint(current) !== selected.signature) throw new Error(t("El proyecto cambió; vuelve a revisar el plan"));
         return await apply(current);
       } finally { busy = false; }
     },

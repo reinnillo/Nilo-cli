@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { scopedExists } from "#core/read-scope";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { t } from "#core/texts";
 
 /**
  * El límite de la instalación (L1, 11.0.0; U3, 16.0.0): una unit, su
@@ -38,8 +39,8 @@ export function projectRelative(root, path) {
 }
 
 /** El remedio de una escritura fuera de la instalación. */
-export const WRITE_OUTSIDE_REMEDY = "una unit sólo escribe dentro de su instalación, en cualquier repo bajo ella; "
-  + "otra instalación anidada trabaja lo suyo desde su raíz";
+export const WRITE_OUTSIDE_REMEDY = t("una unit sólo escribe dentro de su instalación, en cualquier repo bajo ella; ",
+  "otra instalación anidada trabaja lo suyo desde su raíz");
 
 /** Lo que marca otra instalación de Nilo. */
 export const INSTALLATION_MARKER = join(".Nilo", "config.json");
@@ -134,5 +135,5 @@ export async function writeOutsideProblem(root, label, paths = []) {
   const outside = [];
   for (const path of paths) if (outsideProject(root, path) || await nestedInstallationOf(root, path)) outside.push(path);
   if (!outside.length) return null;
-  return `WRITE-OUTSIDE-PROJECT: ${label} sale de la instalación: ${outside.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
+  return t`WRITE-OUTSIDE-PROJECT: ${label} sale de la instalación: ${outside.join(", ")}; ${WRITE_OUTSIDE_REMEDY}`;
 }

@@ -1,4 +1,5 @@
 import { IDENTITY_ID, UPPER_ID, canonicalJson, sha256 } from "#core/json";
+import { t } from "#core/texts";
 
 /**
  * La huella de un contrato del hub (H3, 22.0.0), aparte de su publicación: la
@@ -21,18 +22,18 @@ export const contractDigest = ({ id, project_id: projectId, revision, document }
 
 /** Lo que no cuadra de un contrato, o null si su forma y su huella son las suyas. */
 export function contractProblem(contract) {
-  if (!contract || typeof contract !== "object") return { code: "HUB-CONTRACT-INVALID", detail: "no es un objeto" };
+  if (!contract || typeof contract !== "object") return { code: "HUB-CONTRACT-INVALID", detail: t("no es un objeto") };
   if (!CONTRACT_ID.test(contract.id ?? "") || !CONTRACT_PROJECT_ID.test(contract.project_id ?? "") || typeof contract.revision !== "string") {
-    return { code: "HUB-CONTRACT-INVALID", detail: "no tiene id, project_id y revisión" };
+    return { code: "HUB-CONTRACT-INVALID", detail: t("no tiene id, project_id y revisión") };
   }
   if (contract.contract_sha256 !== contractDigest(contract)) {
-    return { code: "HUB-CONTRACT-TAMPERED", detail: `${contract.project_id}/${contract.id} no coincide con su huella: el contenido cambió después de publicarse` };
+    return { code: "HUB-CONTRACT-TAMPERED", detail: t`${contract.project_id}/${contract.id} no coincide con su huella: el contenido cambió después de publicarse` };
   }
   return null;
 }
 
 /** Un contrato tal como está, o el error que dice qué no cuadra. */
-export function assertHubContract(contract, label = "el contrato") {
+export function assertHubContract(contract, label = t("el contrato")) {
   const problem = contractProblem(contract);
   if (problem) throw contractError(problem.code, `${label} ${problem.detail}`);
   return contract;

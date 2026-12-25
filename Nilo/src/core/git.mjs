@@ -1,6 +1,7 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { infrastructureError } from "#core/error-class";
 import { scopedPeek, scopedRead } from "#core/read-scope";
+import { p, t } from "#core/texts";
 
 const repositoryRoots = new Set();
 
@@ -25,10 +26,10 @@ function assertRepositoryRoot(root) {
   try { prefix = run(["rev-parse", "--show-prefix"]); } catch { return; }
   if (prefix) {
     const toplevel = run(["rev-parse", "--show-toplevel"]);
-    throw new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} no es la raíz de su repositorio Git: está en ${prefix} `
-      + `dentro de ${toplevel}. Nilo mide candidato, alcance y evidencia con rutas relativas a la raíz del `
-      + "repositorio, y desde un subdirectorio contaría los cambios de todo el repositorio. Prepara para Nilo "
-      + `${toplevel}, haz de ${root} su propio repositorio (git init), o mídelo sin git con nilo scm:use none.`);
+    throw new Error(t(p`NILO_REPOSITORY_ROOT_REQUIRED: ${root} no es la raíz de su repositorio Git: está en ${prefix} `,
+      p`dentro de ${toplevel}. Nilo mide candidato, alcance y evidencia con rutas relativas a la raíz del `,
+      "repositorio, y desde un subdirectorio contaría los cambios de todo el repositorio. Prepara para Nilo ",
+      p`${toplevel}, haz de ${root} su propio repositorio (git init), o mídelo sin git con nilo scm:use none.`));
   }
   repositoryRoots.add(key);
 }
@@ -49,7 +50,7 @@ export function git(root, args, { optional = false } = {}) {
   } catch (error) {
     if (optional) return null;
     const detail = error?.stderr?.toString().trim() || error.message;
-    throw infrastructureError(`git ${args.join(" ")} fallo: ${detail}`);
+    throw infrastructureError(t`git ${args.join(" ")} fallo: ${detail}`);
   }
 }
 
@@ -64,7 +65,7 @@ export async function gitAsync(root, args, { optional = false } = {}) {
     execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) resolve(stdout.trimEnd());
       else if (optional) resolve(null);
-      else reject(infrastructureError(`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
+      else reject(infrastructureError(t`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`));
     });
   });
 }

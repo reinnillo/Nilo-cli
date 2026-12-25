@@ -1,6 +1,7 @@
 import { readJson } from "#core/json";
 import { harnessPaths } from "#core/paths";
 import { hostAlive } from "#core/process-owners";
+import { t } from "#core/texts";
 import { PROJECT_GATE } from "#work/human-gate";
 import { commandAuthorization } from "#execution/authorized-command";
 import { liveTargets, readDeployState } from "#execution/deploy";
@@ -20,14 +21,14 @@ export async function livePlan(root) {
 }
 
 export function checkedPlan({ command, base_url: address, cleanup_command: cleanup = null }) {
-  if (typeof command !== "string" || !command.trim()) throw failure("LIVE-CONFIG-INVALID", "falta --command, la prueba que recorre el sistema publicado");
+  if (typeof command !== "string" || !command.trim()) throw failure("LIVE-CONFIG-INVALID", t("falta --command, la prueba que recorre el sistema publicado"));
   const url = URL.canParse(String(address)) ? new URL(address) : null;
-  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) throw failure("LIVE-CONFIG-INVALID", "falta --url, la dirección del sistema publicado: http o https, sin usuario ni clave dentro");
-  if (cleanup !== null && typeof cleanup !== "string") throw failure("LIVE-CONFIG-INVALID", "--cleanup es la orden que quita lo que la prueba creó");
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) throw failure("LIVE-CONFIG-INVALID", t("falta --url, la dirección del sistema publicado: http o https, sin usuario ni clave dentro"));
+  if (cleanup !== null && typeof cleanup !== "string") throw failure("LIVE-CONFIG-INVALID", t("--cleanup es la orden que quita lo que la prueba creó"));
   return { command: command.trim(), base_url: String(address).trim(), cleanup_command: cleanup?.trim() || null };
 }
 
-export const planText = ({ command, base_url: address, cleanup_command: cleanup }) => `probar: ${command}\nen: ${address}${cleanup ? `\nlimpiar: ${cleanup}` : ""}`;
+export const planText = ({ command, base_url: address, cleanup_command: cleanup }) => t`probar: ${command}\nen: ${address}${cleanup ? t`\nlimpiar: ${cleanup}` : ""}`;
 export const authorizationOf = (root, plan) => commandAuthorization(root, { ...LIVE_AUTHORIZATION, command: plan && planText(plan) });
 
 /**
@@ -37,8 +38,8 @@ export const authorizationOf = (root, plan) => commandAuthorization(root, { ...L
 function leftoversBlocker(plan, { leftovers = [] }) {
   const left = leftovers.filter((entry) => !(entry.running && hostAlive({ pid: entry.running })));
   if (!left.length) return null;
-  const why = left.at(-1).running ? "la prueba se cortó antes de limpiar" : left.at(-1).reason;
-  return { code: "LIVE-LEFTOVERS", detail: `la prueba dejó datos en el sistema real sin limpiar (${left.length === 1 ? "de una vez" : `de ${left.length} veces`}): ${why}. Lo que creó está en ${left.map((entry) => entry.created).join(", ")}`,
+  const why = left.at(-1).running ? t("la prueba se cortó antes de limpiar") : left.at(-1).reason;
+  return { code: "LIVE-LEFTOVERS", detail: t`la prueba dejó datos en el sistema real sin limpiar (${left.length === 1 ? t("de una vez") : t`de ${left.length} veces`}): ${why}. Lo que creó está en ${left.map((entry) => entry.created).join(", ")}`,
     command: plan.cleanup_command ? "nilo verify:clean" : "nilo verify:config --cleanup TEXT" };
 }
 
@@ -58,12 +59,12 @@ async function walkStep(root, plan, state) {
   const { status } = await authorizationOf(root, plan);
   if (status === "denied") return null;
   if (status === "pending") {
-    return { blocker: { code: "LIVE-AUTHORIZATION-PENDING", detail: "lo publicado espera que se pruebe y el propietario no ha autorizado la prueba: pregúntalo en lote con el resto del Human-Gate", command: `nilo human-gate:list --initiative ${PROJECT_GATE}` } };
+    return { blocker: { code: "LIVE-AUTHORIZATION-PENDING", detail: t("lo publicado espera que se pruebe y el propietario no ha autorizado la prueba: pregúntalo en lote con el resto del Human-Gate"), command: `nilo human-gate:list --initiative ${PROJECT_GATE}` } };
   }
   const published = Date.parse(state.last?.passed ? state.last.at : state.unverified?.at(-1)?.at);
   if (state.live && !state.live.passed && Date.parse(state.live.at) >= published) {
-    return { blocker: { code: "LIVE-FAILED", detail: `la prueba del sistema publicado falló (código ${state.live.exit_code}): ${state.live.output.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}. Lo que dejó está en ${state.live.evidence}`, command: "nilo verify:live" } };
+    return { blocker: { code: "LIVE-FAILED", detail: t`la prueba del sistema publicado falló (código ${state.live.exit_code}): ${state.live.output.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}. Lo que dejó está en ${state.live.evidence}`, command: "nilo verify:live" } };
   }
-  return { step: { do: "Probar lo publicado como un usuario", command: "nilo verify:live",
-    why: "se publicó y nadie ha comprobado que funcione de verdad; el resultado queda en el registro de cada bloque publicado" } };
+  return { step: { do: t("Probar lo publicado como un usuario"), command: "nilo verify:live",
+    why: t("se publicó y nadie ha comprobado que funcione de verdad; el resultado queda en el registro de cada bloque publicado") } };
 }

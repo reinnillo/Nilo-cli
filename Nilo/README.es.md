@@ -31,6 +31,8 @@ ofrece hablarle desde el celular y te da la línea para empezar. El programa que
 sólo guarda una carpeta, `.Nilo`. Para otro proyecto, abre su carpeta y ejecuta `nilo setup`; para un script, `npm install -g nilo-cli` y
 `nilo init`, que no pregunta nada (`--dry-run` enseña qué cambiaría).
 
+Nilo te habla en el idioma de tu equipo, en inglés o en español; `nilo language es` o `nilo language en` lo cambia.
+
 Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprueba los hooks de Nilo en `/hooks`.
 
 ## Háblale como a tu equipo

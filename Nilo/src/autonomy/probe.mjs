@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { systemRun } from "#core/system";
+import { either, t } from "#core/texts";
 
 /**
  * Lo que una PC dice de sí misma antes de trabajar sola (W1, 21.6.0): cuántos
@@ -81,10 +82,10 @@ export async function probeMachine({ platform = process.platform, run = systemRu
  * corrija si se equivoca.
  */
 export function detectMachineType({ platform, supplies = [], env = {} }) {
-  if (platform === "win32" || platform === "darwin") return { type: "pc", why: `${platform === "win32" ? "Windows" : "macOS"}: una PC de escritorio o portátil` };
-  if (supplies.some((supply) => supply.type === "Battery")) return { type: "pc", why: "Linux con batería: un portátil" };
-  if (env.DISPLAY || env.WAYLAND_DISPLAY || ["x11", "wayland"].includes(env.XDG_SESSION_TYPE)) return { type: "pc", why: "Linux con sesión gráfica" };
-  return { type: "server", why: "Linux sin batería ni sesión gráfica: un servidor" };
+  if (platform === "win32" || platform === "darwin") return { type: "pc", why: t`${either(platform === "win32", "Windows", "macOS")}: una PC de escritorio o portátil` };
+  if (supplies.some((supply) => supply.type === "Battery")) return { type: "pc", why: t("Linux con batería: un portátil") };
+  if (env.DISPLAY || env.WAYLAND_DISPLAY || ["x11", "wayland"].includes(env.XDG_SESSION_TYPE)) return { type: "pc", why: t("Linux con sesión gráfica") };
+  return { type: "server", why: t("Linux sin batería ni sesión gráfica: un servidor") };
 }
 
 /** El tipo de esta máquina, observado. */

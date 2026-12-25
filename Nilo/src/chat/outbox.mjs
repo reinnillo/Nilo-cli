@@ -4,6 +4,7 @@ import { exists } from "#core/paths";
 import { cleanError, withoutSecrets } from "#chat/connection";
 import { chatPaths, messagesSince, readConversation } from "#chat/conversation";
 import { codeBlock } from "#chat/readable";
+import { either, t } from "#core/texts";
 
 /**
  * Lo que Nilo manda por un canal (CH4, 1.7.5). Todo pasa por aquí: el ritmo, los
@@ -116,8 +117,8 @@ export class Outbox {
 
   /** Lo que se lee cuando la pregunta se contesta escribiendo. */
   written(ask) {
-    if (ask.yesno) return `Responde **sí ${ask.numbers[0]}** para «${ask.options[0].label}» o **no ${ask.numbers[0]}** para «${ask.options[1].label}»${this.capabilities.reactions ? ", o reacciona a este mensaje con 👍 o 👎" : ""}.`;
-    return [...ask.options.map((option, index) => `**${ask.numbers[index]}** · ${option.label}${option.description ? ` — ${option.description}` : ""}`), ask.multi ? `Responde con los números que quieras, por ejemplo «${ask.numbers.slice(0, 2).join(", ")}».` : "Responde con el número."].join("\n");
+    if (ask.yesno) return t`Responde **sí ${ask.numbers[0]}** para «${ask.options[0].label}» o **no ${ask.numbers[0]}** para «${ask.options[1].label}»${either(this.capabilities.reactions, ", o reacciona a este mensaje con 👍 o 👎", "")}.`;
+    return [...ask.options.map((option, index) => `**${ask.numbers[index]}** · ${option.label}${option.description ? ` — ${option.description}` : ""}`), ask.multi ? t`Responde con los números que quieras, por ejemplo «${ask.numbers.slice(0, 2).join(", ")}».` : t("Responde con el número.")].join("\n");
   }
 
   /** Manda lo primero de la bandeja, trozo a trozo. */
@@ -133,7 +134,7 @@ export class Outbox {
     if (item.ask && !ask?.open) return;
     const buttons = ask && adapter.ask && !ask.multi && ask.options.length <= (this.capabilities.buttons ?? 0);
     const described = buttons && !ask.yesno ? ask.options.filter((option) => option.description).map((option) => `**${option.label}** — ${option.description}`).join("\n") : "";
-    const free = ask?.other ? `Para otra cosa, escribe «otra ${ask.numbers[0]}: lo que prefieras».` : "";
+    const free = ask?.other ? t`Para otra cosa, escribe «otra ${ask.numbers[0]}: lo que prefieras».` : "";
     const text = this.clean(ask ? [ask.text, buttons ? described : this.written(ask), free].filter(Boolean).join("\n\n") : item.text);
     const quiet = item.quiet === true;
     const parts = splitMessage(text, max);
@@ -201,7 +202,7 @@ export class Outbox {
     const approvals = new Map((conversation.approvals ?? []).map((approval) => [approval.id, approval]));
     for (const ask of this.state.asks) {
       const status = ask.open && ask.kind === "approval" && ask.conversation === conversation.id ? approvals.get(ask.id)?.status : "pending";
-      if (status !== "pending") this.close(ask, { allowed: "Permitido", denied: "No permitido" }[status] ?? "Ya no espera respuesta");
+      if (status !== "pending") this.close(ask, { allowed: t("Permitido"), denied: t("No permitido") }[status] ?? t("Ya no espera respuesta"));
     }
     await this.progress(conversation, seen);
     const fresh = messagesSince(conversation, seen.shown);
@@ -218,7 +219,7 @@ export class Outbox {
         if (!(ask && ask.message !== null && this.capabilities.edit)) { speak(); this.say(seen.thread, from + message.text); }
       } else if (message.role === "approval" && approvals.get(message.approval)?.status === "pending") {
         speak();
-        this.ask(seen.thread, { id: message.approval, kind: "approval", conversation: conversation.id, yesno: true, options: [{ label: "Permitir" }, { label: "No permitir" }],
+        this.ask(seen.thread, { id: message.approval, kind: "approval", conversation: conversation.id, yesno: true, options: [{ label: t("Permitir") }, { label: t("No permitir") }],
           text: `${from}**${message.title}**\n${codeBlock(message.text)}\n${(message.details ?? []).join("\n")}${(message.files ?? []).map((file) => `\n\n\`${file.name}\`:\n${codeBlock(file.text)}`).join("")}`.trim() });
       }
       seen.shown = message.seq;
@@ -236,7 +237,7 @@ export class Outbox {
       if (seen.progress?.message && !adapter.draft) {
         const { message, turn: ended } = seen.progress;
         const steps = conversation.messages.filter((entry) => entry.role === "step" && entry.seq > seen.progress.from).length;
-        await this.transmit(seen.thread, (to) => adapter.edit({ data, to, id: message, text: `${conversation.last_turn?.id === ended && conversation.last_turn.status !== "COMPLETED" ? "Detenido" : "Terminado"} · ${steps} ${steps === 1 ? "paso" : "pasos"}` }));
+        await this.transmit(seen.thread, (to) => adapter.edit({ data, to, id: message, text: `${conversation.last_turn?.id === ended && conversation.last_turn.status !== "COMPLETED" ? t("Detenido") : t("Terminado")} · ${steps} ${steps === 1 ? t("paso") : t("pasos")}` }));
       }
       if (seen.progress) { seen.progress = null; await this.save(); }
       return;
@@ -244,12 +245,12 @@ export class Outbox {
     if (seen.progress?.turn !== turn.id) seen.progress = { turn: turn.id, from: seen.shown, message: null, text: null, at: 0 };
     const { progress } = seen;
     if (!adapter.draft && !capabilities.edit) {
-      if (!progress.text) { progress.text = "Trabajando en ello. Te escribo al terminar; /parar lo detiene."; this.say(seen.thread, progress.text); await this.save(); }
+      if (!progress.text) { progress.text = t("Trabajando en ello. Te escribo al terminar; /parar lo detiene."); this.say(seen.thread, progress.text); await this.save(); }
       return;
     }
     if (now - progress.at < (capabilities.progress_ms ?? PROGRESS_MS)) return;
     const steps = conversation.messages.filter((message) => message.role === "step" && message.seq > progress.from);
-    const text = this.clean([turn.status === "RUNNING" ? "Trabajando…" : "Recibido…", ...steps.slice(-STEPS_SHOWN).map((step) => `· ${step.text.slice(0, STEP_CHARS)}`), ...(steps.length > STEPS_SHOWN ? [`${steps.length} pasos`] : [])].join("\n"));
+    const text = this.clean([turn.status === "RUNNING" ? t("Trabajando…") : t("Recibido…"), ...steps.slice(-STEPS_SHOWN).map((step) => `· ${step.text.slice(0, STEP_CHARS)}`), ...(steps.length > STEPS_SHOWN ? [t`${steps.length} pasos`] : [])].join("\n"));
     if (text === progress.text && !(capabilities.refresh_ms && now - progress.at >= capabilities.refresh_ms)) return;
     if (adapter.draft) await this.transmit(seen.thread, (to) => adapter.draft({ data, to, id: turn.id, text }));
     else if (progress.message) await this.transmit(seen.thread, (to) => adapter.edit({ data, to, id: progress.message, text }));

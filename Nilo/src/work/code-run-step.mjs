@@ -1,4 +1,5 @@
 import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles";
+import { p, t } from "#core/texts";
 import { debugOpening, debugOutcomes } from "#execution/code-run-status";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { placementFile } from "#work/unit-placement";
@@ -40,14 +41,14 @@ export function claimActor(claim) {
 function handoffStep(run, unitId, claim, item) {
   const expected = roleOfState(run.state, item);
   if (!expected || !claim || claim.expired || claim.role === expected) return null;
-  return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${expected} reclame la unit`,
+  return { do: t`Soltar el claim de ${claim.owner} (${claim.role}) para que ${expected} reclame la unit`,
     command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`,
-    why: `code:run está en ${run.state}, que es trabajo del ${expected}, y el claim vivo de ${claim.role} lo bloquea; `
-      + `después: nilo claim --id ${unitId} --owner OWNER --role ${expected}` };
+    why: t(p`code:run está en ${run.state}, que es trabajo del ${expected}, y el claim vivo de ${claim.role} lo bloquea; `,
+      p`después: nilo claim --id ${unitId} --owner OWNER --role ${expected}`) };
 }
 
 function debuggerAlternative(unitId) {
-  return `Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
+  return t`Si la decisión mantiene el contrato, sigue la vía del debugger: nilo claim --id ${unitId} --owner OWNER --role debugger`;
 }
 
 /** ¿Se enmendó el contrato de la unit con este run? */
@@ -79,14 +80,14 @@ export function cycleClaim(item) {
 /** La sesión aplica la decisión al contrato; el run abierto se cierra con el cambio y el ciclo vuelve a empezar. */
 export function amendStep(unitId, amendment, because, otherwise) {
   const accepted = amendment.accepted.length
-    ? `; el propietario aceptó la limitación ${amendment.accepted.join(", ")} durante este run y el contrato la sigue exigiendo` : "";
-  return { do: "Aplicar la decisión al contrato: cambias la unit",
+    ? t`; el propietario aceptó la limitación ${amendment.accepted.join(", ")} durante este run y el contrato la sigue exigiendo` : "";
+  return { do: t("Aplicar la decisión al contrato: cambias la unit"),
     command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${amendment.route.identity}`,
     ...(amendment.route.prerequisites.length ? { prerequisites: amendment.route.prerequisites } : {}),
-    why: `${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `
-      + `(PATH trae {"code_unit": ...}). Si sólo amplía el alcance, el run sigue con su ronda y la entrega reprobada por el alcance `
-      + `vuelve a juzgarse con su bloque; cualquier otro cambio cierra el run y, al volver a delegarla, se abre el ciclo con el contrato `
-      + `enmendado. ${otherwise}` };
+    why: t(p`${because}${accepted}. El run audita el contrato con que se abrió y otra vuelta lo repetiría: work:update lo sustituye `,
+      `(PATH trae {"code_unit": ...}). Si sólo amplía el alcance, el run sigue con su ronda y la entrega reprobada por el alcance `,
+      `vuelve a juzgarse con su bloque; cualquier otro cambio cierra el run y, al volver a delegarla, se abre el ciclo con el contrato `,
+      p`enmendado. ${otherwise}`) };
 }
 
 /**
@@ -98,10 +99,10 @@ export function amendStep(unitId, amendment, because, otherwise) {
  */
 export function decisionStep(unitId, sessions, { subject, because, then, ...evidence }) {
   const { identity, prerequisites } = sessionRoute(sessions);
-  return { do: `Decidir ${subject} y registrarlo`,
+  return { do: t`Decidir ${subject} y registrarlo`,
     command: `nilo decision:record --id ${unitId} ${identity} --decision TEXT`,
     ...(prerequisites.length ? { prerequisites } : {}),
-    why: `${because}; lo decides tú, con motivo. ${then}`, cause: waitCause("unit-blocked", { unit: unitId, ...evidence }) };
+    why: t`${because}; lo decides tú, con motivo. ${then}`, cause: waitCause("unit-blocked", { unit: unitId, ...evidence }) };
 }
 
 /**
@@ -121,21 +122,21 @@ function recoveryStep(run, unitId, claim, item, amendment = null, sessions = [])
   const decided = decisionRecorded(item, run.escalation.created_at);
   // La decisión ya existe y cambia lo que la unit entrega (#70): se aplica al contrato, no la reaudita el debugger.
   if (decidesContract(recovery) && decided && amendment && !amendment.amended && !(live && claim.role === "debugger")) {
-    return amendStep(unitId, amendment, `${because}; la decisión ya está registrada`, debuggerAlternative(unitId));
+    return amendStep(unitId, amendment, t`${because}; la decisión ya está registrada`, debuggerAlternative(unitId));
   }
   // La decisión no es del propietario (F1, 8.0.0): la toma la sesión sin claim de la unit.
   if (policy && !decided) {
-    const after = decidesContract(recovery) ? "la aplicas al contrato con work:update o, si lo mantienes, " : "";
-    return decisionStep(unitId, sessions, { subject: "la escalación", because, since: run.escalation.created_at, run: run.run_id, failure_class: recovery.class,
-      then: `No es trabajo del debugger: code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que esté `
-        + `registrada. Con la decisión, ${after}el debugger abre la depuración` });
+    const after = decidesContract(recovery) ? t("la aplicas al contrato con work:update o, si lo mantienes, ") : "";
+    return decisionStep(unitId, sessions, { subject: t("la escalación"), because, since: run.escalation.created_at, run: run.run_id, failure_class: recovery.class,
+      then: t(p`No es trabajo del debugger: code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que esté `,
+        p`registrada. Con la decisión, ${after}el debugger abre la depuración`) });
   }
   // El diagnóstico ya sabe qué instalar (H3, 9.0.0). Sin un comando concreto no
   // hay configuración que anunciar: sigue el debugger, que diagnostica.
   if (recovery.gate === "configuration" && recovery.commands?.length && !(live && claim.role === "debugger")) {
-    return { do: "Resolver la configuración o la autoridad de ejecución antes de volver a auditar",
+    return { do: t("Resolver la configuración o la autoridad de ejecución antes de volver a auditar"),
       command: recovery.commands[0],
-      why: `${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
+      why: t`${because}; el arnés no puede juzgar el candidato hasta entonces. Después: nilo claim --id ${unitId} --owner OWNER --role debugger` };
   }
   return null;
 }
@@ -148,20 +149,20 @@ export function codeRunStep(run, unitId, claim, item = null, { amendment = null,
   const live = claim && !claim.expired;
   if (run.state === "DEVELOPING") {
     if (!live) {
-      return { do: `Reclamar la unit como ${codeRoleOf(item)} para la ronda abierta`, ...claimOf(unitId, codeRoleOf(item)),
-        why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de ${codeRoleOf(item)}` };
+      return { do: t`Reclamar la unit como ${codeRoleOf(item)} para la ronda abierta`, ...claimOf(unitId, codeRoleOf(item)),
+        why: t`code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}, y no hay claim vivo de ${codeRoleOf(item)}` };
     }
-    return { do: `Delegar la ronda de ${codeRoleOf(item)} y registrarla`,
+    return { do: t`Delegar la ronda de ${codeRoleOf(item)} y registrarla`,
       command: unitDeliveryCommand({ unit_id: unitId, round: run.round }, "response", identity), ...claimActor(claim),
-      why: `code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
+      why: t`code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
   // Una entrega se audita con su bloque (`blockStep`, U1, 9.0.0): aquí sólo llega
   // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
   if (run.state === "AUDITING") {
-    return { do: "Ubicar la unit en un bloque: una unit de código se audita con el suyo",
+    return { do: t("Ubicar la unit en un bloque: una unit de código se audita con el suyo"),
       command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${sessionRoute(sessions).identity}`,
-      why: `code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite; `
-        + `PATH trae ${placementFile({ initiative: "SLUG", phase: "P-000", block: "B-000" })}` };
+      why: t(p`code:run está en AUDITING, ronda ${run.round}/${run.max_rounds}, y ${unitId} no está en ningún bloque que la audite; `,
+        p`PATH trae ${placementFile({ initiative: "SLUG", phase: "P-000", block: "B-000" })}`) };
   }
   if (run.state === "ESCALATED" || run.state === "DEBUGGING") {
     const recovered = run.state === "ESCALATED" && item ? recoveryStep(run, unitId, claim, item, amendment, sessions) : null;
@@ -170,46 +171,46 @@ export function codeRunStep(run, unitId, claim, item = null, { amendment = null,
     // Una limitación que el propietario aceptó durante el run es su decisión sobre lo que la unit entrega (#70):
     // el debugger reauditaría el contrato que la sigue exigiendo.
     if (run.state === "ESCALATED" && amendment?.accepted.length && !amendment.amended && !(claim && !claim.expired && claim.role === "debugger")) {
-      return amendStep(unitId, amendment, `code:run está en ESCALATED por ${recovery?.class ?? "un fallo"}`, debuggerAlternative(unitId));
+      return amendStep(unitId, amendment, t`code:run está en ESCALATED por ${recovery?.class ?? t("un fallo")}`, debuggerAlternative(unitId));
     }
     // Una sesión pedida a demanda (N2, 9.0.0) dice quién la pidió y por qué; una escalación, su política.
     const opening = run.state === "DEBUGGING" ? debugOpening(run) : null;
-    const motivo = opening && opening.from !== "ESCALATED" ? `; la pidió ${opening.requested_by ?? opening.actor} desde ${opening.from}: ${opening.reason}`
-      : recovery ? `; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
+    const motivo = opening && opening.from !== "ESCALATED" ? t`; la pidió ${opening.requested_by ?? opening.actor} desde ${opening.from}: ${opening.reason}`
+      : recovery ? t`; motivo: ${recovery.class} (${recovery.route}): ${recovery.reason}` : "";
     // El debugger trabaja con su propio claim: el del auditor no le sirve, y
     // decir "abre la depuración" sin decir eso deja al orquestador delegando
     // una tarea que el siguiente comando va a rechazar por binding.
     if (live && claim.role !== "debugger") {
-      return releaseFor(unitId, claim, "el debugger", `code:run está en ${run.state} y sólo el debugger continúa el ciclo${motivo}`);
+      return releaseFor(unitId, claim, t("el debugger"), t`code:run está en ${run.state} y sólo el debugger continúa el ciclo${motivo}`);
     }
     // Abrir va antes de reclamar: deja la unit en BLOCKED, donde el debugger la toma.
     if (run.state === "ESCALATED") {
-      return { do: "Abrir la tarea de depuración",
+      return { do: t("Abrir la tarea de depuración"),
         command: `nilo code:run:debug:open --id ${unitId}`,
-        why: `code:run está en ESCALATED: abrirla pasa la unit al debugger, que la reclama después${motivo}` };
+        why: t`code:run está en ESCALATED: abrirla pasa la unit al debugger, que la reclama después${motivo}` };
     }
     if (!live) {
-      return { do: "Reclamar la unit como debugger antes de delegar el diagnóstico", ...claimOf(unitId, "debugger"),
-        why: `code:run está en DEBUGGING con la tarea abierta: sólo el debugger continúa el ciclo${motivo}` };
+      return { do: t("Reclamar la unit como debugger antes de delegar el diagnóstico"), ...claimOf(unitId, "debugger"),
+        why: t`code:run está en DEBUGGING con la tarea abierta: sólo el debugger continúa el ciclo${motivo}` };
     }
     const outcomes = debugOutcomes(run);
-    return { do: "Delegar el diagnóstico y registrarlo",
+    return { do: t("Delegar el diagnóstico y registrarlo"),
       command: unitDeliveryCommand({ unit_id: unitId, round: run.round }, "diagnosis", identity, outcomes), ...claimActor(claim),
       why: outcomes[0] === "DEVELOPING"
-        ? "code:run está en DEBUGGING, pedido desde el desarrollo; el diagnóstico vuelve al developer en la misma ronda (DEVELOPING)"
-        : "code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)" };
+        ? t("code:run está en DEBUGGING, pedido desde el desarrollo; el diagnóstico vuelve al developer en la misma ronda (DEVELOPING)")
+        : t("code:run está en DEBUGGING con la tarea abierta; lo que corrija vuelve al auditor (AUDITING)") };
   }
   return null;
 }
 
 export function releaseFor(unitId, claim, next, why) {
-  return { do: `Soltar el claim de ${claim.owner} (${claim.role}) para que ${next} continúe`,
+  return { do: t`Soltar el claim de ${claim.owner} (${claim.role}) para que ${next} continúe`,
     command: `nilo release --id ${unitId} --claim-id UUID --owner ${claim.owner}`, why };
 }
 
 /** Abrir la sesión del orchestrator: la abre el hook de SessionStart de la integración. */
-export const OPEN_SESSION = Object.freeze({ do: "Identificar la sesión del orchestrator", command: "nilo next --session-id SESSION",
-  why: "usa el id que entregó SessionStart; si no llegó, verifica integración y confianza de hooks y abre una sesión nueva" });
+export const OPEN_SESSION = Object.freeze({ do: t("Identificar la sesión del orchestrator"), command: "nilo next --session-id SESSION",
+  why: t("usa el id que entregó SessionStart; si no llegó, verifica integración y confianza de hooks y abre una sesión nueva") });
 
 /**
  * Lo que un comando de planificación exige: la sesión del orchestrator, que es

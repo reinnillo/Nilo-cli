@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
+import { either, p, written } from "#core/text-format";
 
 class Element {
   constructor(tag = "div") { this.tag = tag; this.children = []; this.textContent = ""; this.classList = { toggle() {} }; }
@@ -17,12 +18,12 @@ function find(element, label) {
 async function screen(api) {
   const nodes = Object.fromEntries(["#content", "#message", "#next", "#back", "#cancel"].map((name) => [name, new Element()]));
   const document = { querySelector: (name) => nodes[name], querySelectorAll: (name) => Array.from({ length: name.includes("progress") ? 4 : 3 }, () => new Element()), createElement: (tag) => new Element(tag) };
-  const source = await readFile(new URL("../desktop/renderer.js", import.meta.url), "utf8");
+  const source = (await readFile(new URL("../desktop/renderer.js", import.meta.url), "utf8")).replace(/^import .*\r?\n/, "");
   const transport = Object.fromEntries(Object.entries({ improve: async () => null, ...api }).map(([name, fn]) => [name, async (...args) => {
     try { return { ok: true, value: await fn(...args) }; }
     catch (error) { return { ok: false, message: error.message, code: error.code }; }
   }]));
-  runInNewContext(source, { document, window: { nilo: transport } });
+  runInNewContext(source, { document, window: { nilo: transport }, either, p, t: (...args) => written(args, null) });
   return nodes;
 }
 

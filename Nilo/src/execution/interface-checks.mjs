@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { t } from "#core/texts";
 import { runAuditSuite, withInterfaceCheck } from "#execution/code-run";
 import { deliveredPaths } from "#quality/candidate-plan";
 import { contractValidationId, saveContractValidation } from "#quality/quality-validations";
@@ -58,19 +59,19 @@ async function joinedBy(root, block, units) {
 const tail = (result) => String(result.stderr || result.stdout || "").trim().split("\n").slice(-8).join("\n").slice(0, 1200);
 
 function checkFailure(entry, result) {
-  const sides = `${entry.consumes.join(", ")} con ${entry.provides}`;
-  return { check: `prueba de la interfaz ${entry.id}: ${sides}`, cause: "interface-check",
-    expected: `${entry.check} termina con exit 0: lo que envía un lado es lo que acepta el otro`,
-    observed: `exit ${result.exit_code}: ${tail(result) || "sin salida"}`,
-    evidence: "la prueba corrió con el código real de los dos lados, en el árbol del bloque",
-    constraint: `request: ${fieldLines(entry.request).join("; ") || "sin campos"} · response: ${fieldLines(entry.response).join("; ") || "sin campos"}`,
-    recommendation: `ajusta tu lado a esos campos; si ya los cumple y quien falla es ${entry.provides}, dilo en tu entrega con la salida que lo demuestra y pide un diagnóstico` };
+  const sides = t`${entry.consumes.join(", ")} con ${entry.provides}`;
+  return { check: t`prueba de la interfaz ${entry.id}: ${sides}`, cause: "interface-check",
+    expected: t`${entry.check} termina con exit 0: lo que envía un lado es lo que acepta el otro`,
+    observed: `exit ${result.exit_code}: ${tail(result) || t("sin salida")}`,
+    evidence: t("la prueba corrió con el código real de los dos lados, en el árbol del bloque"),
+    constraint: `request: ${fieldLines(entry.request).join("; ") || t("sin campos")} · response: ${fieldLines(entry.response).join("; ") || t("sin campos")}`,
+    recommendation: t`ajusta tu lado a esos campos; si ya los cumple y quien falla es ${entry.provides}, dilo en tu entrega con la salida que lo demuestra y pide un diagnóstico` };
 }
 
 function missingSide(entry, absent) {
-  return { check: `prueba de la interfaz ${entry.id}`, cause: "interface-side-missing", expected: `los dos lados de ${entry.id} están en esta máquina`,
-    observed: `no está aquí lo que hizo ${absent.join(", ")}: ${entry.check} no se puede correr`,
-    recommendation: `trae a esta máquina el repositorio de ${absent.join(", ")} y vuelve a juzgar; sin él no se sabe si los dos lados se entienden` };
+  return { check: t`prueba de la interfaz ${entry.id}`, cause: "interface-side-missing", expected: t`los dos lados de ${entry.id} están en esta máquina`,
+    observed: t`no está aquí lo que hizo ${absent.join(", ")}: ${entry.check} no se puede correr`,
+    recommendation: t`trae a esta máquina el repositorio de ${absent.join(", ")} y vuelve a juzgar; sin él no se sabe si los dos lados se entienden` };
 }
 
 /**
@@ -89,7 +90,7 @@ export async function withInterfaceVerdicts({ root, block, units, runs, judged, 
     const [result] = absent.length ? [null] : await runAuditSuite({ root, unitId: answers[0], runCommand, claimId, owner, tree,
       validations: [{ id: contractValidationId(initiative, entry.id), category: "contrato", command: entry.check, cwd: ".", units: interfaceSides(entry) }] });
     checks.push({ initiative, interface: entry.id, command: entry.check, units: interfaceSides(entry), exit_code: result?.exit_code ?? null,
-      ...(absent.length ? { not_run: `no está en esta máquina lo que hizo ${absent.join(", ")}` } : {}) });
+      ...(absent.length ? { not_run: t`no está en esta máquina lo que hizo ${absent.join(", ")}` } : {}) });
     if (result?.exit_code === 0) continue;
     for (const unit of answers) {
       verdicts.set(unit, withInterfaceCheck(runs.get(unit).run, verdicts.get(unit), result ? [result] : [],

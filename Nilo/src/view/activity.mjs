@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths, listDelegations } from "#agents/delegation-store";
+import { either, t } from "#core/texts";
 import { codeRunPath, findCodeRun } from "#execution/code-run";
 import { readRuns, runsPath } from "#knowledge/exploration-runs";
 import { blockRecordPath, readBlockRecord, recordedBlocks } from "#work/block-record";
@@ -35,26 +36,26 @@ import { initiativeTrees } from "#work/work-plan";
 export const ACTIVITY_KINDS = Object.freeze(["plan", "run", "delegation", "audit", "diagnosis", "deploy", "live", "question", "answer", "exploration"]);
 
 const PLANNER_EVENTS = Object.freeze({
-  "work-add": "Se planificó",
-  "work-plan-write": "Se escribió el plan de",
-  "work-update": "Se replanificó",
-  "work-remove": "Se retiró",
-  "work-archive": "Se archivó",
+  "work-add": t("Se planificó"),
+  "work-plan-write": t("Se escribió el plan de"),
+  "work-update": t("Se replanificó"),
+  "work-remove": t("Se retiró"),
+  "work-archive": t("Se archivó"),
 });
 
 export const RUN_TITLES = Object.freeze({
-  PENDING: (unit) => `Se abrió el ciclo de código de ${unit}`,
-  DEVELOPING: (unit, round) => `El developer trabaja en ${unit} (ronda ${round})`,
-  AUDITING: (unit) => `${unit} entregada: espera al auditor`,
-  COMPLETED: (unit) => `${unit} pasó la auditoría`,
-  ESCALATED: (unit) => `${unit} escaló al debugger`,
-  DEBUGGING: (unit) => `El debugger investiga ${unit}`,
-  FAILED: (unit) => `${unit} espera una decisión`,
+  PENDING: (unit) => t`Se abrió el ciclo de código de ${unit}`,
+  DEVELOPING: (unit, round) => t`El developer trabaja en ${unit} (ronda ${round})`,
+  AUDITING: (unit) => t`${unit} entregada: espera al auditor`,
+  COMPLETED: (unit) => t`${unit} pasó la auditoría`,
+  ESCALATED: (unit) => t`${unit} escaló al debugger`,
+  DEBUGGING: (unit) => t`El debugger investiga ${unit}`,
+  FAILED: (unit) => t`${unit} espera una decisión`,
 });
 
-const VERDICTS = Object.freeze({ PASS: "dio PASS a", FAIL: "dio FAIL a", BLOCKED: "no pudo juzgar" });
+const VERDICTS = Object.freeze({ PASS: t("dio PASS a"), FAIL: t("dio FAIL a"), BLOCKED: t("no pudo juzgar") });
 /** Qué juzgó: parte de un bloque que sigue en marcha (VF2, 1.7.0) o el bloque. */
-const judgedPart = (entry) => (entry.joint === false && entry.units?.length ? `${entry.units.map((unit) => unit.unit).join(", ")} del bloque` : "el bloque");
+const judgedPart = (entry) => (entry.joint === false && entry.units?.length ? t`${entry.units.map((unit) => unit.unit).join(", ")} del bloque` : t("el bloque"));
 
 /** Los campos que cambia cada fuente, para quien reproduce los efectos. */
 export const EFFECT_FIELDS = Object.freeze({
@@ -110,7 +111,7 @@ async function plannerEvents(root, since) {
     const candidates = file ? [unit?.path] : ["queue", "history"].map((area) => join(work, area, initiative, "initiative.json"));
     let source = join(work, "journal", `${WORK_STORE.journalOf(entry.path)}.jsonl`);
     for (const candidate of candidates.filter(Boolean)) if (await exists(candidate)) { source = candidate; break; }
-    events.push(event(entry.at, "plan", entry.actor, ref, `${PLANNER_EVENTS[entry.event]} ${file ? `la unit ${ref}` : `la initiative ${initiative}`}`,
+    events.push(event(entry.at, "plan", entry.actor, ref, `${PLANNER_EVENTS[entry.event]} ${file ? t`la unit ${ref}` : t`la initiative ${initiative}`}`,
       shown(root, source), effectOf(ref, ...PLANNER_EFFECTS[entry.event](previousSha, entry.sha256))));
   }
   return events;
@@ -135,15 +136,15 @@ async function runEvents(root, units) {
 async function delegationEvents(root) {
   const events = [];
   for (const delegation of await listDelegations(root)) {
-    const target = delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? "el proyecto";
+    const target = delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? t("el proyecto");
     const source = shown(root, join(agentPaths(root).delegations, `${delegation.delegation_id}.json`));
     if (delegation.dispatched_at) {
-      events.push(event(delegation.dispatched_at, "delegation", delegation.agent_id, target, `Se delegó ${target} al ${delegation.to_role}`, source,
+      events.push(event(delegation.dispatched_at, "delegation", delegation.agent_id, target, t`Se delegó ${target} al ${delegation.to_role}`, source,
         effectOf(delegation.delegation_id, "status", delegation.prepared_at ? "PREPARED" : null, "DISPATCHED")));
     }
     if (delegation.completed_at) {
-      const how = delegation.status === "COMPLETED" ? "terminó" : delegation.status === "BLOCKED" ? "se bloqueó en" : "falló en";
-      events.push(event(delegation.completed_at, "delegation", delegation.agent_id, target, `El ${delegation.to_role} ${how} ${target}`, source,
+      const how = delegation.status === "COMPLETED" ? t("terminó") : delegation.status === "BLOCKED" ? t("se bloqueó en") : t("falló en");
+      events.push(event(delegation.completed_at, "delegation", delegation.agent_id, target, t`El ${delegation.to_role} ${how} ${target}`, source,
         effectOf(delegation.delegation_id, "status", delegation.dispatched_at ? "DISPATCHED" : delegation.prepared_at ? "PREPARED" : null, delegation.status)));
     }
   }
@@ -158,21 +159,21 @@ async function blockEvents(root) {
     const last = { audit: null, diagnosis: null, deploy: null, live: null };
     for (const entry of (await readBlockRecord(root, ref)).entries) {
       if (entry.kind === "audit") {
-        events.push(event(entry.at, "audit", entry.auditor, ref, `${entry.judged_by === "acceptance" ? "La aceptación" : "El auditor"} ${VERDICTS[entry.verdict] ?? entry.verdict} ${judgedPart(entry)} ${ref}`, source,
+        events.push(event(entry.at, "audit", entry.auditor, ref, `${entry.judged_by === "acceptance" ? t("La aceptación") : t("El auditor")} ${VERDICTS[entry.verdict] ?? entry.verdict} ${judgedPart(entry)} ${ref}`, source,
           effectOf(ref, "audit.verdict", last.audit, entry.verdict)));
         last.audit = entry.verdict;
       } else if (entry.kind === "diagnosis") {
-        events.push(event(entry.at, "diagnosis", entry.agent_id, ref, `El debugger señaló a ${entry.culprit} en el bloque ${ref}`, source,
+        events.push(event(entry.at, "diagnosis", entry.agent_id, ref, t`El debugger señaló a ${entry.culprit} en el bloque ${ref}`, source,
           effectOf(ref, "diagnosis.culprit", last.diagnosis, entry.culprit)));
         last.diagnosis = entry.culprit;
       } else if (entry.kind === "deploy") {
         const outcome = entry.passed ? "DEPLOYED" : "FAILED";
-        events.push(event(entry.at, "deploy", null, ref, `${entry.passed ? "Desplegado" : "Falló el despliegue de"} el bloque ${ref}`, source,
+        events.push(event(entry.at, "deploy", null, ref, t`${either(entry.passed, "Desplegado", "Falló el despliegue de")} el bloque ${ref}`, source,
           effectOf(ref, "deploy", last.deploy, outcome)));
         last.deploy = outcome;
       } else if (entry.kind === "live") {
         const outcome = entry.passed ? "PASS" : "FAIL";
-        events.push(event(entry.at, "live", null, ref, `${entry.passed ? "Funciona de verdad" : "No pasó la prueba real"} lo publicado del bloque ${ref}`, source,
+        events.push(event(entry.at, "live", null, ref, t`${either(entry.passed, "Funciona de verdad", "No pasó la prueba real")} lo publicado del bloque ${ref}`, source,
           effectOf(ref, "live", last.live, outcome)));
         last.live = outcome;
       }
@@ -190,12 +191,12 @@ async function gateEvents(root, initiatives) {
       // La pregunta es `gate/id`: el mismo id se repite en gates distintos.
       const ref = `${id}/${question.id}`;
       if (question.opened_at) {
-        events.push(event(question.opened_at, "question", question.opened_by?.agent_id, id, `Pregunta al propietario: ${question.header}`, source,
+        events.push(event(question.opened_at, "question", question.opened_by?.agent_id, id, t`Pregunta al propietario: ${question.header}`, source,
           effectOf(ref, "status", null, "PENDING")));
       }
       if (question.answer?.answered_at) {
         const choice = question.answer.choice?.other ?? [question.answer.choice].flat().join(", ");
-        events.push(event(question.answer.answered_at, "answer", null, id, `El propietario respondió ${question.header}: ${choice}`, source,
+        events.push(event(question.answer.answered_at, "answer", null, id, t`El propietario respondió ${question.header}: ${choice}`, source,
           effectOf(ref, "status", "PENDING", "ANSWERED")));
       }
     }
@@ -208,10 +209,10 @@ async function explorationEvents(root) {
   return (await readRuns(root)).flatMap((run) => {
     // Los hitos de una corrida, en su orden: cada uno parte del anterior que ocurrió.
     const stages = [
-      [run.started_at, "started", "Empezó la exploración del proyecto", source],
-      [run.classified_at, "classified", "Se clasificaron los hallazgos de la exploración", source],
-      [run.applied_at, "applied", "Se aplicó la limpieza autorizada", source],
-      [run.report?.generated_at, "reported", "Se escribió EXPLORACION.md", "EXPLORACION.md"],
+      [run.started_at, "started", t("Empezó la exploración del proyecto"), source],
+      [run.classified_at, "classified", t("Se clasificaron los hallazgos de la exploración"), source],
+      [run.applied_at, "applied", t("Se aplicó la limpieza autorizada"), source],
+      [run.report?.generated_at, "reported", t("Se escribió EXPLORACION.md"), "EXPLORACION.md"],
     ].filter(([at]) => at);
     return stages.map(([at, stage, title, file], index) => event(at, "exploration", null, run.id, title, file,
       effectOf(run.id, "stage", stages[index - 1]?.[1] ?? null, stage)));

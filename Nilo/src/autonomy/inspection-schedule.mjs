@@ -1,5 +1,6 @@
 import { inspectionOf, machineProject } from "#autonomy/machine";
 import { lastLaunch } from "#autonomy/wake-records";
+import { t } from "#core/texts";
 
 /**
  * Cuándo se inspecciona un proyecto (E1 e I3, 21.7.0).
@@ -28,10 +29,10 @@ export async function inspectionDue(root, { env = process.env, now = new Date() 
 export function describeInspection(project, due = null) {
   const { enabled, changed_at: changedAt } = inspectionOf(project);
   const base = { enabled, ...(changedAt ? { changed_at: changedAt } : {}), ...(due?.last_at ? { last_at: due.last_at } : {}) };
-  if (!enabled) return { ...base, why: "apagada: wake no inspecciona este proyecto (nilo autonomy:inspect:on la enciende)" };
+  if (!enabled) return { ...base, why: t("apagada: wake no inspecciona este proyecto (nilo autonomy:inspect:on la enciende)") };
   const next = due && !due.due ? due.next_at : null;
-  return { ...base, next_at: next ?? "en el próximo despertar sin trabajo de initiatives",
-    why: `encendida: vigila el proyecto una vez al día, sin escribir código, aunque la autonomía de initiatives esté apagada; ${next ? `la próxima vence el ${next}` : "ya toca"}` };
+  return { ...base, next_at: next ?? t("en el próximo despertar sin trabajo de initiatives"),
+    why: t`encendida: vigila el proyecto una vez al día, sin escribir código, aunque la autonomía de initiatives esté apagada; ${next ? t`la próxima vence el ${next}` : t("ya toca")}` };
 }
 
 /** La inspección de un proyecto registrado: lo que llevan `autonomy:status` y el parte. */
@@ -42,6 +43,6 @@ export async function inspectionStatus(project, { env = process.env, now = new D
 /** La inspección del proyecto `root`, registrado o no: lo que lleva el parte. */
 export async function projectInspectionStatus(root, { env = process.env, now = new Date() } = {}) {
   const project = await machineProject(root, env);
-  if (!project) return { enabled: false, registered: false, why: "el proyecto no está registrado en esta máquina: no se inspecciona" };
+  if (!project) return { enabled: false, registered: false, why: t("el proyecto no está registrado en esta máquina: no se inspecciona") };
   return { registered: true, ...await inspectionStatus(project, { env, now }) };
 }

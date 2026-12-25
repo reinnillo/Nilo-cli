@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths } from "#core/paths";
+import { t } from "#core/texts";
 import { addTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 
 /**
@@ -49,13 +50,13 @@ export function measurementKey(measurement) {
 
 /** La medición tal como se guarda: tokens neutrales o null con su motivo, y su clave. */
 export function normalizeMeasurement(measurement, now = new Date()) {
-  if (!USAGE_SOURCES.includes(measurement?.source)) throw new Error(`USAGE-SOURCE: ${JSON.stringify(measurement?.source)} no es una fuente de consumo (${USAGE_SOURCES.join(", ")})`);
-  if (typeof measurement.provider !== "string" || !measurement.provider) throw new Error("USAGE-PROVIDER: una medición nombra su proveedor");
+  if (!USAGE_SOURCES.includes(measurement?.source)) throw new Error(t`USAGE-SOURCE: ${JSON.stringify(measurement?.source)} no es una fuente de consumo (${USAGE_SOURCES.join(", ")})`);
+  if (typeof measurement.provider !== "string" || !measurement.provider) throw new Error(t("USAGE-PROVIDER: una medición nombra su proveedor"));
   const measured = measurement.tokens && typeof measurement.tokens === "object";
   const line = { ...measurement, key: measurementKey(measurement), model: measurement.model ?? null,
     profile: measurement.profile ?? null, effort: measurement.effort ?? null, executor: measurement.executor ?? null,
     tokens: measured ? addTokens(emptyTokens(), measurement.tokens) : null,
-    unmeasured: measured ? null : measurement.unmeasured ?? "el proveedor no informó su uso",
+    unmeasured: measured ? null : measurement.unmeasured ?? t("el proveedor no informó su uso"),
     cost_usd: Number.isFinite(measurement.cost_usd) ? measurement.cost_usd : null,
     recorded_at: measurement.recorded_at ?? now.toISOString() };
   return line;
@@ -94,7 +95,7 @@ export const usageAccount = (entry) => `${entry.provider ?? "sin-proveedor"}:${e
 
 export async function readUsage(root, { source, since, until, provider, model, role, initiative, session, profile, executor, account } = {}) {
   for (const [name, value] of [["since", since], ["until", until]]) {
-    if (value !== undefined && value !== null && Number.isNaN(Date.parse(value))) throw new Error(`--${name} debe ser una fecha ISO`);
+    if (value !== undefined && value !== null && Number.isNaN(Date.parse(value))) throw new Error(t`--${name} debe ser una fecha ISO`);
   }
   const executions = new Map();
   for (const [index, event] of (await readUsageEvents(root)).entries()) {
@@ -158,7 +159,7 @@ export async function legacySubagentImport(root) {
     try { const entry = JSON.parse(line); return entry && typeof entry === "object" && !Array.isArray(entry) ? [entry] : []; } catch { return []; }
   });
   const imported = legacy.map((entry) => {
-    const measurement = { ...entry, source: "subagent", provider: "claude", tokens: legacyTokens(entry.tokens), unmeasured: entry.tokens ? null : "la línea de subagents.jsonl no tenía tokens" };
+    const measurement = { ...entry, source: "subagent", provider: "claude", tokens: legacyTokens(entry.tokens), unmeasured: entry.tokens ? null : t("la línea de subagents.jsonl no tenía tokens") };
     return JSON.stringify(normalizeMeasurement(measurement, new Date(entry.recorded_at ?? Date.now())));
   });
   const current = (await exists(usageLedgerPath(root))) ? await readFile(usageLedgerPath(root), "utf8") : "";

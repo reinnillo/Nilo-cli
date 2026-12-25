@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { ownerHome } from "#core/paths";
 import { pidExists, processIdentity } from "#core/process-table";
+import { t } from "#core/texts";
 
 /**
  * Las fichas de lo que Nilo tiene en marcha en esta máquina, en
@@ -33,7 +34,7 @@ export async function track(record) {
     return { release: () => rm(path, { force: true }) };
   } catch (error) {
     if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
-    return { problem: `sin ficha en ${dirname(path)}: ${error.message}`, release: async () => {} };
+    return { problem: t`sin ficha en ${dirname(path)}: ${error.message}`, release: async () => {} };
   }
 }
 

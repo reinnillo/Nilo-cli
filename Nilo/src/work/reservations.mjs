@@ -1,3 +1,4 @@
+import { p, t } from "#core/texts";
 import { readLiveClaims } from "#work/claim-liveness";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
@@ -216,8 +217,8 @@ async function explorerUnits(root, agentId) {
 }
 
 const holderOf = (reservation) => (reservation.holder
-  ? `${reservation.holder.owner}${reservation.holder.agent_id ? ` (agente ${reservation.holder.agent_id})` : ""}, ${reservation.holder.role}`
-  : `nadie ahora: está ${reservation.status} con su entrega en el árbol`);
+  ? `${reservation.holder.owner}${reservation.holder.agent_id ? t` (agente ${reservation.holder.agent_id})` : ""}, ${reservation.holder.role}`
+  : t`nadie ahora: está ${reservation.status} con su entrega en el árbol`);
 
 /** Suma `path` a las extensiones de la unit, con quién y cuándo. Idempotente por ruta. */
 async function extendReservation(root, unitId, path, { agentId, claimId = null, owner = null }) {
@@ -252,8 +253,8 @@ export async function explainExtensions(root, unitId, candidatePaths, provided =
     const reasons = new Map(provided.map((entry) => [entry.path, entry.reason]));
     const missing = pending.filter((entry) => !reasons.has(entry.path)).map((entry) => entry.path);
     if (missing.length) {
-      throw new Error(`CODE-DELIVERY-EXTENSION-REASON-REQUIRED: la entrega toca fuera del write-set de ${unitId} sin decir por qué: `
-        + `${missing.join(", ")}; añade a la entrega extensions: [{ "path": "...", "reason": "..." }] con cada una`);
+      throw new Error(t(p`CODE-DELIVERY-EXTENSION-REASON-REQUIRED: la entrega toca fuera del write-set de ${unitId} sin decir por qué: `,
+        p`${missing.join(", ")}; añade a la entrega extensions: [{ "path": "...", "reason": "..." }] con cada una`));
     }
     const at = new Date().toISOString();
     for (const entry of pending) Object.assign(entry, { reason: reasons.get(entry.path), reason_at: at, reason_by: agentId });
@@ -288,7 +289,7 @@ export async function dropReservation(root, unitId) {
  * developer que descubría un fichero necesario quedaba parado hasta una enmienda.
  */
 export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false } = {}) {
-  if (!relativePath) return { decision: "deny", reason: "no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto" };
+  if (!relativePath) return { decision: "deny", reason: t("no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto") };
   // Quién escribe cada área de `.Nilo/` lo dice una sola tabla (I1, 21.1.0): lo
   // que redacta un agente se permite y lo que sólo cambia la CLI se deniega con
   // su comando. Se consulta con la ruta tal como llega, porque el perfil global
@@ -300,30 +301,30 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
   // Fuera del proyecto no hay reserva que valga (L2, 11.0.0): la ruta de otro
   // repo llega absoluta o con `..`, y antes caía en «sin reserva viva» y se
   // permitía, o se sumaba a la reserva del developer. Se decide antes que las reservas.
-  const outside = await writeOutsideProblem(root, "la escritura", [relativePath]);
+  const outside = await writeOutsideProblem(root, t("la escritura"), [relativePath]);
   if (outside) return { decision: "deny", reason: outside };
   const path = posix.normalize(projectRelative(root, relativePath));
   const area = harnessArea(path, root);
   // Un explorador sólo escribe lo que redacta un agente en `.Nilo/`: evidencia y hallazgos (E2, 18.0.0).
   const exploring = await explorerUnits(root, agentId);
   if (exploring.length && !area) {
-    return { decision: "deny", unit: exploring[0], reason: `${exploring.join(", ")} es de la fase de exploración, que es de sólo lectura: no escribe fuera de .Nilo/. `
-      + "Lo que encuentres va como hallazgo (nilo explore:finding --from FILE, con el fichero en .Nilo/exploration/drafts/), y lo que haya que cambiar lo autoriza el propietario en el Human-Gate" };
+    return { decision: "deny", unit: exploring[0], reason: t(p`${exploring.join(", ")} es de la fase de exploración, que es de sólo lectura: no escribe fuera de .Nilo/. `,
+      "Lo que encuentres va como hallazgo (nilo explore:finding --from FILE, con el fichero en .Nilo/exploration/drafts/), y lo que haya que cambiar lo autoriza el propietario en el Human-Gate") };
   }
   // Una consulta (SES1, 1.4.0) escribe como un explorador: sólo lo que redacta un agente en `.Nilo/`.
   if (sessionId && !area && (await sessionPurpose(root, sessionId)).purpose === "consult") {
-    return { decision: "deny", reason: "esta sesión es de consulta: no escribe fuera de .Nilo/. Lo que encuentres puede quedar en una nota "
-      + `(nilo note:add); para cambiarlo, el propietario lo vuelve trabajo con nilo session:purpose work --session-id ${sessionId} [--stream FRENTE]` };
+    return { decision: "deny", reason: t("esta sesión es de consulta: no escribe fuera de .Nilo/. Lo que encuentres puede quedar en una nota ",
+      p`(nilo note:add); para cambiarlo, el propietario lo vuelve trabajo con nilo session:purpose work --session-id ${sessionId} [--stream FRENTE]`) };
   }
   // El estado del arnés no es producto: no se reserva, lo decide su área.
   if (area) return areaDecision(area, path);
   // Los ajustes, permisos y hooks que vigilan a los agentes (PX2, 1.8.0): sólo los edita la sesión principal.
   if (agentId && isHostProtection(path)) {
-    return { decision: "deny", reason: `AGENT-PROTECTION: ${path} dice qué puede hacer un agente en este proyecto (permisos y hooks del anfitrión o de Git), y ningún agente cambia sus propias protecciones. `
-      + "Si tu tarea lo necesita, dilo en tu entrega: lo hace la sesión del propietario" };
+    return { decision: "deny", reason: t(p`AGENT-PROTECTION: ${path} dice qué puede hacer un agente en este proyecto (permisos y hooks del anfitrión o de Git), y ningún agente cambia sus propias protecciones. `,
+      "Si tu tarea lo necesita, dilo en tu entrega: lo hace la sesión del propietario") };
   }
   if (record && isHostProtection(path)) await noteSessionEdit(root, path, sessionId);
-  if (path.startsWith(".claude/")) return { decision: "allow", reason: "configuración del host" };
+  if (path.startsWith(".claude/")) return { decision: "allow", reason: t("configuración del host") };
 
   const units = await agentUnits(root, agentId);
   // Lo que protege un contrato de arquitectura (A4, 22.8.0): la configuración de su herramienta y su registro. Sólo lo
@@ -333,8 +334,8 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
     const initiatives = await Promise.all(units.map(async (unit) => (await unitLocation(root, unit.id))?.initiative_id ?? null));
     const blocked = guarded.find(({ contract }) => !initiatives.some((initiativeId) => protectedWriter(contract, { initiativeId })));
     if (blocked) {
-      return { decision: "deny", reason: `${path} lo protege el contrato de arquitectura de la app ${blocked.contract.app}, que eligió el propietario `
-        + `(${blocked.contract.architecture}): sólo lo cambia la unit de su adopción o de su migración. Si la tarea lo necesita, escálala; no se resuelve editándolo` };
+      return { decision: "deny", reason: t(p`${path} lo protege el contrato de arquitectura de la app ${blocked.contract.app}, que eligió el propietario `,
+        p`(${blocked.contract.architecture}): sólo lo cambia la unit de su adopción o de su migración. Si la tarea lo necesita, escálala; no se resuelve editándolo`) };
     }
   }
   // La misma clasificación que work:add/update, también al extender la reserva.
@@ -350,26 +351,26 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
   const own = mine.length === 1 ? reservations.find((entry) => entry.unit_id === mine[0]) ?? null : null;
   if (own && reservationCovers(own, path)) {
     if (own.forbidden_paths.some((pattern) => pathMatchesPattern(path, pattern))) {
-      return { decision: "deny", unit: own.unit_id, reason: `${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
+      return { decision: "deny", unit: own.unit_id, reason: t`${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
     }
-    return { decision: "allow", unit: own.unit_id, reason: `dentro de la reserva de ${own.unit_id}` };
+    return { decision: "allow", unit: own.unit_id, reason: t`dentro de la reserva de ${own.unit_id}` };
   }
   const other = reservations.find((entry) => entry.unit_id !== own?.unit_id && reservationCovers(entry, path));
   if (other) {
     return { decision: "deny", unit: other.unit_id,
-      reason: `${path} está en la reserva de ${other.unit_id} (${holderOf(other)}): espera a que se cierre o coordina con el planner` };
+      reason: t`${path} está en la reserva de ${other.unit_id} (${holderOf(other)}): espera a que se cierre o coordina con el planner` };
   }
   if (!own) {
     return { decision: "allow", reason: mine.length > 1
-      ? `${path} no está en ninguna reserva viva; ${agentId} trabaja varias units (${mine.join(", ")}) y no se extiende ninguna`
-      : `${path} no está en ninguna reserva viva: la escritura queda sin unit` };
+      ? t`${path} no está en ninguna reserva viva; ${agentId} trabaja varias units (${mine.join(", ")}) y no se extiende ninguna`
+      : t`${path} no está en ninguna reserva viva: la escritura queda sin unit` };
   }
   if (own.forbidden_paths.some((pattern) => pathMatchesPattern(path, pattern))) {
-    return { decision: "deny", unit: own.unit_id, reason: `${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
+    return { decision: "deny", unit: own.unit_id, reason: t`${path} está en forbidden_paths de ${own.unit_id}: su contrato lo prohíbe` };
   }
   if (record) await extendReservation(root, own.unit_id, path, { agentId, claimId: own.holder?.claim_id, owner: own.holder?.owner });
   return { decision: "allow", unit: own.unit_id, extension: true,
-    reason: `${path} no está en ninguna reserva viva: se suma a la reserva de ${own.unit_id}; di en tu entrega por qué lo tocaste` };
+    reason: t`${path} no está en ninguna reserva viva: se suma a la reserva de ${own.unit_id}; di en tu entrega por qué lo tocaste` };
 }
 
 /**

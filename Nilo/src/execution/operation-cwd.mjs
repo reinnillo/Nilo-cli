@@ -1,6 +1,7 @@
 import { exists, safeRelativePath, underRoot } from "#core/paths";
 import { readJson } from "#core/json";
 import { join } from "node:path";
+import { t } from "#core/texts";
 import { parseCommand } from "#execution/command-line";
 import { resolveScopePackage } from "#execution/workspace-graph";
 
@@ -76,7 +77,7 @@ export function commandNames(command, path) {
 export async function resolveOperationCwd(root, workspaceGraph, { id, scope, cwd: declared, command }) {
   if (typeof declared === "string" && declared.trim()) {
     const path = safeRelativePath(declared.trim(), "cwd") || ".";
-    if (path !== "." && !(await exists(underRoot(root, path)))) throw new OperationCwdError(`${id}: cwd declarado no existe (${declared})`);
+    if (path !== "." && !(await exists(underRoot(root, path)))) throw new OperationCwdError(t`${id}: cwd declarado no existe (${declared})`);
     return path;
   }
   const scoped = resolveScopePackage(workspaceGraph, scope);

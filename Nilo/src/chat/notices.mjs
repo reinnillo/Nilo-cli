@@ -13,6 +13,7 @@ import { isAlive, listUnattended } from "#autonomy/unattended-store";
 import { chatPaths, listConversations, readConversation } from "#chat/conversation";
 import { openChatProjects } from "#chat/projects";
 import { accountLabel, sendMessage, turnAlive } from "#chat/turn";
+import { either, locale, t, toOwner } from "#core/texts";
 import { PROJECT_GATE, answerQuestions, listHumanGates, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { riskyApprovals } from "#work/risky-approvals";
 
@@ -54,7 +55,7 @@ export async function configureNotices({ only = null, brief = null, env = proces
   const current = await noticeSettings(env);
   if (only === null && brief === null) return current;
   const unknown = (only ?? []).filter((kind) => !NOTICE_KINDS.includes(kind));
-  if (unknown.length) throw new Error(`CHAT-NOTIFY: ${unknown.join(", ")} no es un aviso; hay ${NOTICE_KINDS.join(", ")}`);
+  if (unknown.length) throw new Error(t`CHAT-NOTIFY: ${unknown.join(", ")} no es un aviso; hay ${NOTICE_KINDS.join(", ")}`);
   const chosen = { ...current, ...(only ? Object.fromEntries(NOTICE_KINDS.map((kind) => [kind, only.includes(kind)])) : {}), ...(brief === null ? {} : { brief }), changed_at: now.toISOString() };
   await writeJsonAtomic(settingsPath(env), { schema_version: "1.0.0", notify: chosen });
   return chosen;
@@ -62,7 +63,7 @@ export async function configureNotices({ only = null, brief = null, env = proces
 
 const short = (text) => createHash("sha256").update(text).digest("hex").slice(0, 14);
 const excerpt = (text) => { const clean = String(text ?? "").trim(); return clean.length > EXCERPT_CHARS ? `${clean.slice(0, EXCERPT_CHARS).trimEnd()}…` : clean; };
-const clock = (iso) => new Date(iso).toLocaleString("es", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const clock = (iso) => new Date(iso).toLocaleString(locale(), { weekday: "long", hour: "2-digit", minute: "2-digit" });
 const lasted = (ms) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`; };
 const count = (total, one, many) => `${total} ${total === 1 ? one : many}`;
 const choiceText = (choice) => (choice?.other !== undefined ? choice.other : [choice].flat().join(", "));
@@ -70,12 +71,12 @@ const choiceText = (choice) => (choice?.other !== undefined ? choice.other : [ch
 function riskyText(approved, brief) {
   if (!approved.length) return "";
   const apart = approved.every((entry) => entry.own_process);
-  const head = `Se ${approved.length === 1 ? "aprobó un cambio delicado" : `aprobaron ${approved.length} cambios delicados`}${apart ? `, ${approved.length === 1 ? "revisado" : "revisados"} por un agente aparte` : ""}`;
-  return brief ? `${head}.` : `${head}: ${approved.slice(0, TOGETHER).map((entry) => `«${excerpt(entry.goal)}»`).join(", ")}${approved.length > TOGETHER ? ` y ${approved.length - TOGETHER} más` : ""}.`;
+  const head = `${approved.length === 1 ? t("Se aprobó un cambio delicado") : t`Se aprobaron ${approved.length} cambios delicados`}${apart ? t`, ${either(approved.length === 1, "revisado", "revisados")} por un agente aparte` : ""}`;
+  return brief ? `${head}.` : `${head}: ${approved.slice(0, TOGETHER).map((entry) => t`«${excerpt(entry.goal)}»`).join(", ")}${approved.length > TOGETHER ? t` y ${approved.length - TOGETHER} más` : ""}.`;
 }
 const newest = (dates) => Math.max(0, ...dates.map((date) => Date.parse(date ?? "") || 0));
 
-const WHY = Object.freeze({ EXHAUSTED: "la cuenta se quedó sin cupo", AUTH: "la cuenta perdió la sesión", INTERRUPTED: "se detuvo antes de acabar", TIMED_OUT: "llegó a su límite de tiempo", FAILED: "falló" });
+const WHY = toOwner(() => Object.freeze({ EXHAUSTED: t("la cuenta se quedó sin cupo"), AUTH: t("la cuenta perdió la sesión"), INTERRUPTED: t("se detuvo antes de acabar"), TIMED_OUT: t("llegó a su límite de tiempo"), FAILED: t("falló") }));
 
 export class Notices {
   constructor({ env = process.env, now = Date.now, options = {} } = {}) {
@@ -155,18 +156,19 @@ export class Notices {
     for (const root of new Set(questions.map((question) => question.root))) {
       const own = questions.filter((question) => question.root === root);
       if (!brief && own.length <= TOGETHER) { for (const question of own) { this.ask(outbox, question, { quiet: silent }); silent = true; } continue; }
-      outbox.ask(null, { id: `v-${short(own.map((question) => question.key).join())}`, kind: "reveal", quiet: silent, options: [{ label: "Ver" }], items: own.map(({ entry, ...item }) => item),
-        text: own.length === 1 ? `Te espera una pregunta en **${basename(root)}**.` : `Te esperan ${own.length} preguntas en **${basename(root)}**.` });
+      outbox.ask(null, { id: `v-${short(own.map((question) => question.key).join())}`, kind: "reveal", quiet: silent, options: [{ label: t("Ver") }], items: own.map(({ entry, ...item }) => item),
+        text: own.length === 1 ? t`Te espera una pregunta en **${basename(root)}**.` : t`Te esperan ${own.length} preguntas en **${basename(root)}**.` });
       silent = true;
     }
   }
 
   ask(outbox, { key, root, initiative, thread, entry }, { quiet = false } = {}) {
     const about = initiative === PROJECT_GATE ? basename(root) : `${basename(root)} · ${initiative}`;
-    const held = entry.retains === false ? "" : `Mientras no contestes ${entry.affects.length ? `${entry.affects.length === 1 ? "espera" : "esperan"} ${entry.affects.join(", ")}` : "espera todo ese trabajo"}; lo demás sigue.`;
+    const held = entry.retains === false ? "" : entry.affects.length ? t`Mientras no contestes ${either(entry.affects.length === 1, "espera", "esperan")} ${entry.affects.join(", ")}; lo demás sigue.`
+      : t("Mientras no contestes espera todo ese trabajo; lo demás sigue.");
     const yesno = entry.kind === "authorization";
     outbox.ask(thread, { id: `g-${short(key)}`, kind: "gate", key, root, initiative, question: entry.id, quiet, yesno, multi: entry.multi_select === true, other: !yesno, options: entry.options,
-      text: [`**${about}**`, entry.question, [entry.recommended ? `Recomendada: **${entry.recommended}**.` : "", held].filter(Boolean).join(" ")].filter(Boolean).join("\n\n") });
+      text: [`**${about}**`, entry.question, [entry.recommended ? t`Recomendada: **${entry.recommended}**.` : "", held].filter(Boolean).join(" ")].filter(Boolean).join("\n\n") });
   }
 
   /** Cierra en el chat lo que ya se contestó en otro sitio, o lo que ya no se puede contestar. */
@@ -176,21 +178,21 @@ export class Notices {
       if (outcome) outbox.close(ask, outcome);
     }
     for (const ask of outbox.state.asks.filter((entry) => entry.open && entry.kind === "reveal" && mine(entry.items[0].root))) {
-      if ((await Promise.all(ask.items.map((item) => this.outcome(item, roots)))).every(Boolean)) outbox.close(ask, "Ya no esperan respuesta");
+      if ((await Promise.all(ask.items.map((item) => this.outcome(item, roots)))).every(Boolean)) outbox.close(ask, t("Ya no esperan respuesta"));
     }
   }
 
   /** Cómo quedó una pregunta que ya no espera, o null si sigue esperando. */
   async outcome({ root, initiative, question }, roots) {
-    if (!roots.includes(root)) return "El proyecto ya no está abierto al chat";
+    if (!roots.includes(root)) return t("El proyecto ya no está abierto al chat");
     const entry = (await readHumanGate(root, initiative)).questions.find((other) => other.id === question);
-    if (!entry) return "Ya no espera respuesta";
-    return entry.answer ? `Ya estaba contestada: ${choiceText(entry.answer.choice)}` : null;
+    if (!entry) return t("Ya no espera respuesta");
+    return entry.answer ? t`Ya estaba contestada: ${choiceText(entry.answer.choice)}` : null;
   }
 
   async reveal(ask, option, { desk: { outbox } }) {
     const roots = await openChatProjects(this.env);
-    outbox.close(ask, "Abierta");
+    outbox.close(ask, t("Abierta"));
     let shown = 0;
     for (const item of ask.items) {
       if (await this.outcome(item, roots)) continue;
@@ -198,7 +200,7 @@ export class Notices {
       this.ask(outbox, { ...item, entry }, { quiet: true });
       shown += 1;
     }
-    if (!shown) outbox.say(ask.thread, "Ya no espera ninguna: se contestaron en otro sitio.");
+    if (!shown) outbox.say(ask.thread, t("Ya no espera ninguna: se contestaron en otro sitio."));
   }
 
   /** Lo que él contesta: queda en el Human-Gate, como si lo dijera en la terminal, y el trabajo sigue por donde pueda. */
@@ -222,7 +224,7 @@ export class Notices {
     }
     const said = choiceText(chosen.other === undefined ? chosen.choice : chosen);
     outbox.close(ask, said);
-    outbox.say(ask.thread, `Guardado: **${said}**. ${await this.follow(gate, ask, desk)}`);
+    outbox.say(ask.thread, t`Guardado: **${said}**. ${await this.follow(gate, ask, desk)}`);
   }
 
   /** Quién sigue con lo contestado: la conversación que preguntó, la lista desatendida o, si nadie, lo que falta para que siga. */
@@ -233,15 +235,15 @@ export class Notices {
     if (id) {
       const own = gate.questions.filter((entry) => entry.opened_by?.conversation === id);
       const waiting = own.filter((entry) => !entry.answer).length;
-      if (waiting) return `${waiting === 1 ? "Falta" : "Faltan"} ${count(waiting, "pregunta", "preguntas")} de esta conversación.`;
+      if (waiting) return t`${either(waiting === 1, "Falta", "Faltan")} ${count(waiting, t("pregunta"), t("preguntas"))} de esta conversación.`;
       const conversation = await readConversation(id, this.env);
       const answered = own.filter((entry) => entry.id === question || Date.parse(entry.answer.answered_at) > (Date.parse(conversation.last_turn?.finished_at ?? "") || 0));
-      await sendMessage(id, { key: `gate-${short(ask.key)}`, text: [`Ya contesté en el Human-Gate de ${initiative}:`, ...answered.map((entry) => `- ${entry.id}, ${entry.question} → ${choiceText(entry.answer.choice)}`), "Sigue con el trabajo."].join("\n") }, this.options);
-      return "Sigo con ello.";
+      await sendMessage(id, { key: `gate-${short(ask.key)}`, text: [t`Ya contesté en el Human-Gate de ${initiative}:`, ...answered.map((entry) => `- ${entry.id}, ${entry.question} → ${choiceText(entry.answer.choice)}`), t("Sigue con el trabajo.")].join("\n") }, this.options);
+      return t("Sigo con ello.");
     }
     const autonomy = await projectAutonomy(root, { env: this.env });
-    if (autonomy.active && (initiative === PROJECT_GATE || autonomy.initiatives.includes(initiative))) return "Nilo lo retoma solo en unos minutos.";
-    return `Nadie trabaja en ello desde aquí. Si lo dejaste abierto en la terminal, sigue allí; si no, escríbeme «sigue${initiative === PROJECT_GATE ? "" : ` con ${initiative}`}».`;
+    if (autonomy.active && (initiative === PROJECT_GATE || autonomy.initiatives.includes(initiative))) return t("Nilo lo retoma solo en unos minutos.");
+    return t`Nadie trabaja en ello desde aquí. Si lo dejaste abierto en la terminal, sigue allí; si no, escríbeme «sigue${initiative === PROJECT_GATE ? "" : t` con ${initiative}`}».`;
   }
 
   /** Lo que acabó sin él delante y ya nadie sigue. */
@@ -260,15 +262,15 @@ export class Notices {
       if (!active || this.now() - endOf(last) >= NEXT_WAKE_MS) {
         const spent = ended.reduce((sum, session) => sum + Math.max(0, endOf(session) - Date.parse(session.started_at)), 0);
         const risky = riskyText(await riskyApprovals(root, ended.map((session) => session.started_at).sort()[0]), brief);
-        const why = last.status === "COMPLETED" ? "" : ` La última vez no acabó bien: ${WHY[last.status === "RUNNING" ? "INTERRUPTED" : last.status] ?? "no terminó"}.`;
-        found.push({ keys: ended.map(keyOf), text: [`Nilo trabajó solo en ${name} ${lasted(spent)}${ended.length > 1 ? `, en ${ended.length} sesiones` : ""}, y ya paró.${state === "completed" ? " Terminó la lista que le dejaste." : ""}${why}`, risky, brief ? "" : excerpt(last.last_message)].filter(Boolean).join("\n") });
+        const why = last.status === "COMPLETED" ? "" : t` La última vez no acabó bien: ${WHY[last.status === "RUNNING" ? "INTERRUPTED" : last.status] ?? t("no terminó")}.`;
+        found.push({ keys: ended.map(keyOf), text: [t`Nilo trabajó solo en ${name} ${lasted(spent)}${ended.length > 1 ? t`, en ${ended.length} sesiones` : ""}, y ya paró.${either(state === "completed", " Terminó la lista que le dejaste.", "")}${why}`, risky, brief ? "" : excerpt(last.last_message)].filter(Boolean).join("\n") });
       }
     }
     for (const [session, entry] of Object.entries(owner.sessions)) {
       const when = Date.parse(entry.ended_at ?? "");
       // Lo que tardó menos lo vio él mismo: seguía ahí.
       if (entry.chat || !(when > from) || owner.last > Date.parse(entry.last_prompt_at) || !owner.missed(when)) continue;
-      found.push({ keys: [`turn:${root}:${session}:${entry.ended_at}`], text: [`Lo que dejaste en la terminal en ${name} terminó, tras ${lasted(when - Date.parse(entry.last_prompt_at))}, y te espera.`, brief ? "" : excerpt(entry.last_message)].filter(Boolean).join("\n") });
+      found.push({ keys: [`turn:${root}:${session}:${entry.ended_at}`], text: [t`Lo que dejaste en la terminal en ${name} terminó, tras ${lasted(when - Date.parse(entry.last_prompt_at))}, y te espera.`, brief ? "" : excerpt(entry.last_message)].filter(Boolean).join("\n") });
     }
     return [...found, ...await this.loose(root, { name, owner, sessions, live, inTime, told })];
   }
@@ -284,8 +286,8 @@ export class Notices {
     const picked = newest([...sessions.map((session) => session.finished_at ?? session.heartbeat_at), ...Object.values(owner.sessions).map((entry) => entry.ended_at), ...conversations.map((conversation) => conversation.last_turn?.finished_at)]);
     const alone = ended.filter((run) => Date.parse(run.finished_at) > picked);
     if (!alone.length) return [];
-    const lines = alone.map((run) => `- ${run.role_run?.role ?? "agente"}${run.work_item_id ? ` en ${run.work_item_id}` : ""}: ${run.status === "COMPLETED" ? "terminado" : WHY[run.status] ?? "no terminó"}`);
-    return [{ keys: alone.map(keyOf), text: [`Terminó el trabajo que quedaba en marcha en ${name}, y nadie lo ha recogido:`, ...lines, "Escríbeme «sigue» para continuar."].join("\n") }];
+    const lines = alone.map((run) => `- ${run.role_run?.role ?? t("agente")}${run.work_item_id ? t` en ${run.work_item_id}` : ""}: ${run.status === "COMPLETED" ? t("terminado") : WHY[run.status] ?? t("no terminó")}`);
+    return [{ keys: alone.map(keyOf), text: [t`Terminó el trabajo que quedaba en marcha en ${name}, y nadie lo ha recogido:`, ...lines, t("Escríbeme «sigue» para continuar.")].join("\n") }];
   }
 
   /** Las cuentas que se quedaron sin cupo o sin sesión. Las de un turno de chat ya se dijeron en él. */
@@ -296,11 +298,11 @@ export class Notices {
       if (!(when > from) || !owner.missed(when)) continue;
       if (session && (await listConversations(this.env)).some((conversation) => conversation.provider_session === session || conversation.id === session)) continue;
       const agent = EXTERNAL_AGENTS[provider];
-      const label = `La cuenta ${accountLabel(key)}${account === "default" ? "" : ` de ${agent.name}`}`;
+      const label = t`La cuenta ${accountLabel(key)}${account === "default" ? "" : t` de ${agent.name}`}`;
       const resumes = (await readResume(this.env)).appointments.some((entry) => entry.session_id === session);
       found.push({ keys: [`pause:${key}:${since}`], text: reason === "AUTH"
-        ? `${label} perdió la sesión. En ese equipo: ${account === "default" ? agent.auth.login : `nilo account:connect ${account}${provider === "claude" ? "" : ` --provider ${provider}`}`}`
-        : `${label} se quedó sin cupo${until ? `; vuelve el ${clock(until)}` : ""}.${resumes ? " Entonces Nilo sigue solo donde quedó." : ""}` });
+        ? t`${label} perdió la sesión. En ese equipo: ${account === "default" ? agent.auth.login : `nilo account:connect ${account}${provider === "claude" ? "" : ` --provider ${provider}`}`}`
+        : t`${label} se quedó sin cupo${until ? t`; vuelve el ${clock(until)}` : ""}.${either(resumes, " Entonces Nilo sigue solo donde quedó.", "")}` });
     }
     return found;
   }

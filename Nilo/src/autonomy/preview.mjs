@@ -1,3 +1,4 @@
+import { t } from "#core/texts";
 import { nextAction } from "#work/next";
 import { getWorkItem } from "#work/work-items";
 import { admissionCapacity } from "#agents/admission";
@@ -52,12 +53,12 @@ export async function autonomyPreview(root, { initiatives, provider }) {
     if (role && !means.has(role)) means.set(role, await meanTokensPerDoneUnit(root, role, statuses));
     const mean = role ? means.get(role) : null;
     units.push({ unit: entry.unit, initiative: payload.launch.initiative, role, risk: item.risk, model: profile?.model ?? null, effort: profile?.thinking ?? null,
-      mean_tokens_per_done_unit: mean ? mean.tokens : "sin datos", ...(mean ? { measured_units: mean.units } : {}) });
+      mean_tokens_per_done_unit: mean ? mean.tokens : t("sin datos"), ...(mean ? { measured_units: mean.units } : {}) });
   }
   const waiting = [...(payload.launch?.waiting ?? []), ...batch.slice(launched.length).map((entry) => ({ unit: entry.unit, reason: "capacity" }))]
     .map(({ unit, reason }) => ({ unit, reason }));
   return { provider, units, ...(waiting.length ? { waiting } : {}),
     ...(units.length ? {} : { next: payload.next ? { do: payload.next.do, ...(payload.next.owner_decision ? { owner_decision: true } : {}) } : null }),
     ...(capacity.budget?.[provider]?.reached ? { budget: { reached: true, reopens_at: capacity.budget[provider].reopens_at } } : {}),
-    note: "es una foto de ahora: si el plan cambia antes del despertar, lanza otra cosa. Los tokens son la media de las units terminadas de ese rol en este proyecto" };
+    note: t("es una foto de ahora: si el plan cambia antes del despertar, lanza otra cosa. Los tokens son la media de las units terminadas de ese rol en este proyecto") };
 }

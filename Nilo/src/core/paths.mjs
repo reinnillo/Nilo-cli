@@ -5,11 +5,9 @@ import { scopedRead } from "#core/read-scope";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { p, t } from "#core/texts";
 
-/** La carpeta de Nilo en esta máquina: lo que es del propietario o de la máquina, y no de un proyecto. */
-export function ownerHome(environment = process.env) {
-  return resolve(environment.NILO_HOME?.trim() || join(homedir(), ".nilo"));
-}
+export { ownerHome } from "#core/language";
 
 export async function exists(path) {
   try {
@@ -24,7 +22,7 @@ export async function exists(path) {
 export async function resolveProject(project = ".") {
   const root = resolve(project);
   return scopedRead(`project:${root}`, async () => {
-    if (!(await exists(root))) throw new Error(`El proyecto no existe: ${root}`);
+    if (!(await exists(root))) throw new Error(t`El proyecto no existe: ${root}`);
     return realpath(root);
   });
 }
@@ -67,49 +65,49 @@ export async function enclosingRepository(root) {
  * raíz o se pide `none` a sabiendas.
  */
 export async function resolveInstallTarget(project = ".", scm = undefined) {
-  if (scm !== undefined && !["git", "none"].includes(scm)) throw new Error(`--scm debe ser git o none, no ${scm}`);
+  if (scm !== undefined && !["git", "none"].includes(scm)) throw new Error(t`--scm debe ser git o none, no ${scm}`);
   const root = await resolveProject(project);
   const configPath = join(root, ".Nilo", "config.json");
   const installed = (await exists(configPath)) ? (await readJson(configPath)).scm?.provider ?? "git" : null;
   if (installed && scm && scm !== installed) {
-    throw new Error(`SCM-PROVIDER-CHANGE: ${root} ya está instalado con scm.provider ${installed}; para cambiarlo, nilo scm:use --provider ${scm}`);
+    throw new Error(t`SCM-PROVIDER-CHANGE: ${root} ya está instalado con scm.provider ${installed}; para cambiarlo, nilo scm:use --provider ${scm}`);
   }
   const provider = installed ?? scm;
   if (provider === "none") return { root, scm: "none" };
   const repository = await enclosingRepository(root);
   if (repository === root) return { root, scm: "git" };
   if (repository) {
-    const error = new Error(`NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él. `
-      + `Prepara para Nilo ${repository}, o mide ${root} sin git con --scm none`);
+    const error = new Error(t(p`NILO_REPOSITORY_ROOT_REQUIRED: ${root} está dentro del repositorio ${repository}, que no empieza en él. `,
+      p`Prepara para Nilo ${repository}, o mide ${root} sin git con --scm none`));
     error.code = "NILO_REPOSITORY_ROOT_REQUIRED";
     throw error;
   }
   if (provider === "git") {
-    throw new Error(`NILO_REPOSITORY_REQUIRED: ${root} no es un repositorio Git y se pidió scm git; haz git init, o instala con --scm none`);
+    throw new Error(t`NILO_REPOSITORY_REQUIRED: ${root} no es un repositorio Git y se pidió scm git; haz git init, o instala con --scm none`);
   }
   return { root, scm: "none" };
 }
 
-export function safeRelativePath(path, label = "ruta") {
-  if (typeof path !== "string" || !path.trim()) throw usageError(`${label} debe ser una ruta relativa no vacia`);
+export function safeRelativePath(path, label = t("ruta")) {
+  if (typeof path !== "string" || !path.trim()) throw usageError(t`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
     // La ruta absoluta puede estar perfectamente dentro del proyecto: lo que se
     // rechaza es la forma, no la ubicación. Decir "fuera del proyecto" mandaba a
     // buscar un problema que no existe.
-    throw usageError(`${label} debe ser relativa a la raíz del proyecto, no absoluta: ${path}`);
+    throw usageError(t`${label} debe ser relativa a la raíz del proyecto, no absoluta: ${path}`);
   }
   const resolved = resolve("/project", normalized);
   const child = relative("/project", resolved);
-  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`${label} sale del proyecto: ${path}`);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(t`${label} sale del proyecto: ${path}`);
   return child.split(sep).join("/");
 }
 
-export function scopedRelativePath(path, label = "ruta") {
-  if (typeof path !== "string" || !path.trim()) throw usageError(`${label} debe ser una ruta relativa no vacia`);
+export function scopedRelativePath(path, label = t("ruta")) {
+  if (typeof path !== "string" || !path.trim()) throw usageError(t`${label} debe ser una ruta relativa no vacia`);
   const normalized = path.replaceAll("\\", "/");
   if (normalized.includes("\0") || normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized)) {
-    throw usageError(`${label} debe ser relativa al proyecto o a su ecosistema, no absoluta: ${path}`);
+    throw usageError(t`${label} debe ser relativa al proyecto o a su ecosistema, no absoluta: ${path}`);
   }
   return normalized;
 }
@@ -118,7 +116,7 @@ export function underRoot(root, relativePath) {
   const safe = safeRelativePath(relativePath);
   const absolute = resolve(root, safe);
   const child = relative(root, absolute);
-  if (child.startsWith("..") || isAbsolute(child)) throw new Error(`Ruta fuera del proyecto: ${relativePath}`);
+  if (child.startsWith("..") || isAbsolute(child)) throw new Error(t`Ruta fuera del proyecto: ${relativePath}`);
   return absolute;
 }
 
@@ -143,17 +141,17 @@ export async function confinedPath(root, path) {
  * capa de código sus ficheros de entrada de la entrega. Las rutas de alcance
  * (write-set, forbidden…) no son ficheros de entrada y siguen relativas a la raíz.
  */
-export async function cliInputPath(root, path, label = "ruta", { base = process.cwd() } = {}) {
-  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw usageError(`${label} debe ser una ruta no vacía`);
+export async function cliInputPath(root, path, label = t("ruta"), { base = process.cwd() } = {}) {
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw usageError(t`${label} debe ser una ruta no vacía`);
   const canonicalRoot = await realpath(root);
   const lexical = resolve(base, path);
   const outside = (child) => child === ".." || child.startsWith(`..${sep}`) || isAbsolute(child);
   if (outside(relative(resolve(root), lexical)) && outside(relative(canonicalRoot, lexical))) {
-    throw new Error(`${label} está fuera de la instalación (${root}): ${path}`);
+    throw new Error(t`${label} está fuera de la instalación (${root}): ${path}`);
   }
   const absolute = await realpath(lexical);
   const child = relative(canonicalRoot, absolute);
-  if (outside(child)) throw new Error(`SYMLINK-ESCAPE: ${label} ${path} sale de la instalación`);
+  if (outside(child)) throw new Error(t`SYMLINK-ESCAPE: ${label} ${path} sale de la instalación`);
   return { absolute, relativePath: child.split(sep).join("/") };
 }
 

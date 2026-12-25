@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { t } from "#core/texts";
 
 export const NODE_REQUIREMENT = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).engines.node;
 const minimumNode = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(NODE_REQUIREMENT)?.slice(1).map(Number);
-if (!minimumNode) throw new Error(`Requisito de Node no compatible: ${NODE_REQUIREMENT}`);
+if (!minimumNode) throw new Error(t`Requisito de Node no compatible: ${NODE_REQUIREMENT}`);
 
 /**
  * Lo que el entorno trae y le falta a Nilo (R10, 13.0.0). Hasta 12.x lo
@@ -19,12 +20,12 @@ if (!minimumNode) throw new Error(`Requisito de Node no compatible: ${NODE_REQUI
  */
 
 const TOOLS = Object.freeze({
-  node: { command: ["node", ["--version"]], why: `ejecuta Nilo (Node ${NODE_REQUIREMENT})`,
-    remedy: `instala Node.js ${NODE_REQUIREMENT} (https://nodejs.org) y vuelve a abrir la terminal` },
-  git: { command: ["git", ["--version"]], why: "versiona el proyecto y deja un commit por unit (sin git, Nilo usa instantáneas propias)",
-    remedy: "instala git (https://git-scm.com) o instala con --scm none" },
-  gh: { command: ["gh", ["--version"]], why: "sube cada repositorio con su cuenta de GitHub y te avisa allí si algo urgente pasa mientras no estás. Si no usas GitHub no la necesitas: lo demás funciona igual",
-    remedy: "instala GitHub CLI (https://cli.github.com) y ejecuta ! gh auth login" },
+  node: { command: ["node", ["--version"]], why: t`ejecuta Nilo (Node ${NODE_REQUIREMENT})`,
+    remedy: t`instala Node.js ${NODE_REQUIREMENT} (https://nodejs.org) y vuelve a abrir la terminal` },
+  git: { command: ["git", ["--version"]], why: t("versiona el proyecto y deja un commit por unit (sin git, Nilo usa instantáneas propias)"),
+    remedy: t("instala git (https://git-scm.com) o instala con --scm none") },
+  gh: { command: ["gh", ["--version"]], why: t("sube cada repositorio con su cuenta de GitHub y te avisa allí si algo urgente pasa mientras no estás. Si no usas GitHub no la necesitas: lo demás funciona igual"),
+    remedy: t("instala GitHub CLI (https://cli.github.com) y ejecuta ! gh auth login") },
 });
 
 export const ENVIRONMENT_TOOLS = Object.freeze(Object.keys(TOOLS));

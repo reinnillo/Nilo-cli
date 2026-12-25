@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { safeRelativePath } from "#core/paths";
+import { t } from "#core/texts";
 
 /**
  * ¿Lo instalado es lo que fija el lockfile? (H3, 9.0.0)
@@ -91,15 +92,15 @@ function upwards(cwd) {
 
 function describe({ manager, directory, lockfile, found }) {
   const where = directory === "." ? lockfile : `${directory}/${lockfile}`;
-  if (found.not_installed) return `${where} fija dependencias y ${directory === "." ? "el proyecto" : directory} no tiene ninguna instalada`;
-  if (found.lockfile_newer_than) return `${where} cambió después de la última instalación (${found.lockfile_newer_than})`;
+  if (found.not_installed) return t`${where} fija dependencias y ${directory === "." ? t("el proyecto") : directory} no tiene ninguna instalada`;
+  if (found.lockfile_newer_than) return t`${where} cambió después de la última instalación (${found.lockfile_newer_than})`;
   const parts = [];
-  if (found.missing.length) parts.push(`sin instalar: ${found.missing.slice(0, 8).join(", ")}${found.missing.length > 8 ? ` y ${found.missing.length - 8} más` : ""}`);
+  if (found.missing.length) parts.push(t`sin instalar: ${found.missing.slice(0, 8).join(", ")}${found.missing.length > 8 ? t` y ${found.missing.length - 8} más` : ""}`);
   if (found.changed.length) {
-    parts.push(`con otra versión: ${found.changed.slice(0, 8).map((entry) => `${entry.name} ${entry.installed} (fija ${entry.locked})`).join(", ")}`
-      + (found.changed.length > 8 ? ` y ${found.changed.length - 8} más` : ""));
+    parts.push(t`con otra versión: ${found.changed.slice(0, 8).map((entry) => t`${entry.name} ${entry.installed} (fija ${entry.locked})`).join(", ")}`
+      + (found.changed.length > 8 ? t` y ${found.changed.length - 8} más` : ""));
   }
-  return `lo instalado no es lo que fija ${where} (${manager}): ${parts.join("; ")}`;
+  return t`lo instalado no es lo que fija ${where} (${manager}): ${parts.join("; ")}`;
 }
 
 /**
@@ -119,7 +120,7 @@ export async function dependencyDrift(root, cwd = ".") {
         ...(found.missing ? { missing: found.missing, changed: found.changed } : {}),
         ...(found.not_installed ? { not_installed: true } : {}),
         command: installCommand(entry.manager, directory),
-        detail: `${describe(diagnosis)}; se instala con ${installCommand(entry.manager, directory)}` }];
+        detail: t`${describe(diagnosis)}; se instala con ${installCommand(entry.manager, directory)}` }];
     }
   }
   return [];

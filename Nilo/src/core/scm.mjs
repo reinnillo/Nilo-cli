@@ -6,6 +6,7 @@ import { scopedRead } from "#core/read-scope";
 import { blobAt, candidate, changedPaths, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
 import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
+import { p, t } from "#core/texts";
 
 /**
  * El control de versiones del proyecto, por un solo sitio (R1, 12.1.0). El flujo
@@ -30,13 +31,13 @@ function requireRepository(root) {
   repositories.add(root);
 }
 
-const missingRepository = (root) => `SCM-REPOSITORY-MISSING: ${root} no es un repositorio git y su configuración dice scm.provider git. `
-  + "Si el proyecto no va a tener repositorio, nilo scm:use none (Nilo mide y congela con instantáneas propias); "
-  + "si va a tenerlo, git init.";
+const missingRepository = (root) => t(p`SCM-REPOSITORY-MISSING: ${root} no es un repositorio git y su configuración dice scm.provider git. `,
+  "Si el proyecto no va a tener repositorio, nilo scm:use none (Nilo mide y congela con instantáneas propias); ",
+  "si va a tenerlo, git init.");
 
 /** La orden que da su primera revisión a un repositorio, también en una carpeta vacía. */
-export const FIRST_COMMIT = 'git add -A && git commit --allow-empty -m "Primer commit"';
-export const SET_IDENTITY = 'git config user.name "NOMBRE" && git config user.email CORREO';
+export const FIRST_COMMIT = t('git add -A && git commit --allow-empty -m "Primer commit"');
+export const SET_IDENTITY = t('git config user.name "NOMBRE" && git config user.email CORREO');
 
 async function untrackedPaths(root) {
   return gitPaths(root, ["ls-files", "--others", "--exclude-standard"], { optional: true });
@@ -108,7 +109,7 @@ function gitProvider(root, { known = false } = {}) {
       if (!paths.length) return "";
       const tracked = await gitAsync(root, ["diff", "--stat", ...(base ? [base] : []), "--", ...paths], { optional: true }) ?? "";
       const created = (await gitPaths(root, ["ls-files", "--others", "--exclude-standard", "--", ...paths], { optional: true }))
-        .map((path) => ` ${path} | nuevo`);
+        .map((path) => t` ${path} | nuevo`);
       return [tracked, ...created].filter(Boolean).join("\n");
     },
     /** Lo sucio del árbol, fichero a fichero (una promesa: varios repos se leen a la vez). */
@@ -149,12 +150,12 @@ function gitProvider(root, { known = false } = {}) {
     /** Cómo se vuelve `path` a su contenido en `base` (o en HEAD). */
     restoreHint: (path, base = null) => `git checkout ${base ? `${base} ` : ""}-- ${path}`,
     /** Cómo se congela un candidato. */
-    freezeHint: "haz commit del candidato dentro del write-set de la unit",
+    freezeHint: t("haz commit del candidato dentro del write-set de la unit"),
     /** Publica la rama en su upstream, o en el primer remoto. `{ pushed, applicable, error }`. */
     publish: (branch) => {
       const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { optional: true });
       const remote = upstream ? null : (git(root, ["remote"], { optional: true }) ?? "").split(/\r?\n/).filter(Boolean)[0];
-      if (!upstream && !remote) return { pushed: false, applicable: true, error: "el repositorio no tiene remoto" };
+      if (!upstream && !remote) return { pushed: false, applicable: true, error: t("el repositorio no tiene remoto") };
       try { git(root, upstream ? ["push"] : ["push", "-u", remote, branch]); return { pushed: true, applicable: true, error: null }; }
       catch (error) { return { pushed: false, applicable: true, error: error.message }; }
     },
@@ -182,8 +183,8 @@ function noneProvider(root) {
   const snapshot = (revision) => {
     const found = resolveSnapshot(root, revision);
     if (!found) {
-      throw new Error(`SCM-REVISION-UNKNOWN: ${revision} no es una instantánea de ${root}`
-        + (revision === "HEAD" ? " (no tiene instantánea base: nilo scm:use none la crea)" : ""));
+      throw new Error(t`SCM-REVISION-UNKNOWN: ${revision} no es una instantánea de ${root}`
+        + (revision === "HEAD" ? t(" (no tiene instantánea base: nilo scm:use none la crea)") : ""));
     }
     return found;
   };
@@ -226,8 +227,8 @@ function noneProvider(root) {
         writeFileSync(join(directory, path), bytes);
       }
       if (missing.length) {
-        throw new Error(`SCM-REVISION-CONTENT-MISSING: la instantánea ${found.id.slice(0, 12)} no guarda el contenido de `
-          + `${missing.slice(0, 10).join(", ")}${missing.length > 10 ? ` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`);
+        throw new Error(t(p`SCM-REVISION-CONTENT-MISSING: la instantánea ${found.id.slice(0, 12)} no guarda el contenido de `,
+          p`${missing.slice(0, 10).join(", ")}${missing.length > 10 ? t` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`));
       }
     },
     dematerialize: async (directory) => rmSync(directory, { recursive: true, force: true }),
@@ -237,7 +238,7 @@ function noneProvider(root) {
       const before = filesAt(base);
       return paths.map((path) => {
         const now = workingHash(root, path);
-        return ` ${path} | ${!(path in before) ? "nuevo" : now === null ? "borrado" : "cambiado"}`;
+        return ` ${path} | ${!(path in before) ? t("nuevo") : now === null ? t("borrado") : t("cambiado")}`;
       }).join("\n");
     },
     workingTreePaths: async ({ persist = false } = {}) => changedSince(headId(root), { persist }),
@@ -266,8 +267,8 @@ function noneProvider(root) {
       return { exit_code: 0, stdout: "", stderr: "", sha: frozen.id, command: "nilo scm:commit" };
     },
     branch: () => null,
-    restoreHint: (path) => `sin git, Nilo sólo guarda el contenido de lo que congeló: deshaz el cambio de ${path} a mano o desde una copia`,
-    freezeHint: "congela el candidato dentro del write-set de la unit con nilo scm:commit --path RUTA --summary TEXTO",
+    restoreHint: (path) => t`sin git, Nilo sólo guarda el contenido de lo que congeló: deshaz el cambio de ${path} a mano o desde una copia`,
+    freezeHint: t("congela el candidato dentro del write-set de la unit con nilo scm:commit --path RUTA --summary TEXTO"),
     /** Sin git no hay a dónde publicar: congelar es el cierre. */
     publish: () => ({ pushed: false, error: null, applicable: false }),
   };
@@ -296,7 +297,7 @@ export function scmProviderName(root) {
 function rootProvider(root) {
   const name = scmProviderName(root);
   const provider = PROVIDERS[name];
-  if (!provider) throw new Error(`SCM-PROVIDER-INVALID: ${root}/.Nilo/config.json dice scm.provider ${JSON.stringify(name)}; los válidos son ${Object.keys(PROVIDERS).join(", ")}`);
+  if (!provider) throw new Error(t`SCM-PROVIDER-INVALID: ${root}/.Nilo/config.json dice scm.provider ${JSON.stringify(name)}; los válidos son ${Object.keys(PROVIDERS).join(", ")}`);
   return provider(root);
 }
 
@@ -521,11 +522,11 @@ function workspaceProvider(root, repositories) {
       const inRoot = !paths || grouped(paths).some(([repository]) => !repository.prefix);
       if (!born && (single || inRoot)) {
         return { ok: false, code: "SCM-FIRST-COMMIT-MISSING", command: FIRST_COMMIT,
-          detail: "el repositorio aún no tiene ningún commit, y sin él Nilo no puede medir ni guardar lo que se haga. Revisa que .gitignore deje fuera las claves y lo que se genera, y guarda lo que ya hay" };
+          detail: t("el repositorio aún no tiene ningún commit, y sin él Nilo no puede medir ni guardar lo que se haga. Revisa que .gitignore deje fuera las claves y lo que se genera, y guarda lo que ya hay") };
       }
       const identity = await canCommit(paths);
       return identity.ok ? { ok: true } : { ok: false, code: "SCM-IDENTITY-MISSING", command: SET_IDENTITY, owner_decision: true,
-        detail: `git no sabe con qué nombre y correo guardar los cambios (${identity.detail}). Son los del propietario: pregúntaselos` };
+        detail: t`git no sabe con qué nombre y correo guardar los cambios (${identity.detail}). Son los del propietario: pregúntaselos` };
     },
     /**
      * Congela `paths`: un commit por repo, en el orden de los repos, cada uno con
@@ -549,7 +550,7 @@ function workspaceProvider(root, repositories) {
     branch: () => own.provider.branch(),
     restoreHint: (path, base = null) => routed(path, (repository, local) => {
       const hint = repository.provider.restoreHint(local, revisionOf(base, repository));
-      return repository.prefix ? `en ${repository.prefix}: ${hint}` : hint;
+      return repository.prefix ? t`en ${repository.prefix}: ${hint}` : hint;
     }),
     freezeHint: own.provider.freezeHint,
     publish: (branch) => own.provider.publish(branch),

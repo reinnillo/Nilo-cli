@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { catalog, locale, t } from "#core/texts";
 import { escapeHtml } from "#view/markdown";
 import { vendorFile } from "#view/vendor";
 
@@ -29,11 +30,22 @@ async function concatenated(directory, names) {
   return parts.join("\n");
 }
 
+/** Cómo escribe la página sus textos: lo mismo que el programa (`core/text-format.mjs`) con las traducciones de la página, si no va en español. */
+export async function pageTexts() {
+  const format = (await readFile(new URL("../core/text-format.mjs", import.meta.url), "utf8")).replace(/^export /gm, "");
+  const language = locale().slice(0, 2);
+  const entries = language === "es" ? null : embeddableJson([...catalog(language, "view")]);
+  return `/* texts */\n${format}
+const translations = ${entries ? `new Map(${entries})` : "null"};
+const t = (...args) => written(args, translations);
+const pageLocale = globalThis.navigator?.language?.startsWith("${language}") ? undefined : "${locale()}";`;
+}
+
 /** El CSS y el JS del frontend, cada uno en una pieza, y las librerías de terceros comprobadas contra su sha256. */
 export async function uiBundle() {
   const [styles, scripts, vendor] = await Promise.all([concatenated("styles", UI_STYLES), concatenated("js", UI_SCRIPTS),
     Promise.all(UI_VENDOR.map(async (file) => ({ file, content: await vendorFile(file) })))]);
-  return { styles, script: `(() => {\n"use strict";\n${scripts}\n})();\n`, vendor };
+  return { styles, script: `(() => {\n"use strict";\n${await pageTexts()}\n${scripts}\n})();\n`, vendor };
 }
 
 /** Un script incrustado: un `</script` del código no lo cierra antes de tiempo. */
@@ -58,7 +70,7 @@ export function renderShell({ title, inline = null }) {
     ? `<script id="nilo-data" type="application/json">${embeddableJson(inline.data)}</script>${(inline.vendor ?? []).map((library) => inlineScript(library.content)).join("")}${inlineScript(inline.script)}`
     : `${UI_VENDOR.map((file) => `<script src="/vendor/${file}" defer></script>`).join("")}<script src="/app.js" defer></script>`;
   return `<!doctype html>
-<html lang="es">
+<html lang="${locale().slice(0, 2)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -67,7 +79,7 @@ export function renderShell({ title, inline = null }) {
 ${head}
 </head>
 <body>
-<div id="app" aria-busy="true"><p class="boot">Cargando el estado de Nilo…</p></div>
+<div id="app" aria-busy="true"><p class="boot">${t("Cargando el estado de Nilo…")}</p></div>
 ${body}
 </body>
 </html>

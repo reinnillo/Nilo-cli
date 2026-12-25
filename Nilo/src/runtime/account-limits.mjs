@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { machinePaths } from "#autonomy/machine";
+import { t } from "#core/texts";
 
 /**
  * Cuánto cupo lleva gastado cada cuenta (MC5, 1.7.3): la última lectura que dio
@@ -17,7 +18,7 @@ import { machinePaths } from "#autonomy/machine";
  */
 
 /** De dónde sale una lectura, con las palabras que ve el propietario. */
-export const LIMIT_SOURCES = Object.freeze({ statusline: "la barra de estado", asked: "preguntado a la cuenta", "session-log": "el registro de la sesión" });
+export const LIMIT_SOURCES = Object.freeze({ statusline: t("la barra de estado"), asked: t("preguntado a la cuenta"), "session-log": t("el registro de la sesión") });
 
 const directory = (env) => join(machinePaths(env).home, "limits");
 const limitsPath = (provider, account, env) => join(directory(env), `${provider}@${account}.json`);

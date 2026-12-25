@@ -6,6 +6,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { hostAlive } from "#core/process-owners";
 import { onTermination } from "#core/processes";
 import { runOwned } from "#core/owned-command";
+import { t } from "#core/texts";
 import { PROJECT_GATE } from "#work/human-gate";
 import { redactSecrets } from "#execution/code-run";
 import { machineDockerEnvironment } from "#execution/docker-access";
@@ -33,12 +34,12 @@ export async function testPersona(root) {
   const declared = (await readJson(harnessPaths(root).config).catch(() => null))?.test_persona;
   if (!declared) return null;
   const persona = { label: text(declared.label), scope: text(declared.scope), session_command: text(declared.session_command) };
-  if (Object.values(persona).some((value) => !value)) throw failure("PERSONA-CONFIG-INVALID", "config.test_persona necesita label, scope y session_command (nilo persona:config)");
+  if (Object.values(persona).some((value) => !value)) throw failure("PERSONA-CONFIG-INVALID", t("config.test_persona necesita label, scope y session_command (nilo persona:config)"));
   return persona;
 }
 
-const planText = ({ label, scope, session_command: command }) => `cuenta de prueba: ${label}\nsirve para: ${scope}\nsu sesión sale de: ${command}`;
-const asked = ({ label, scope }) => ({ header: "Cuenta", question: `¿Autorizas que Nilo entre en tu sistema real con la cuenta de prueba «${label}», que sirve para ${scope}, y lo pruebe como un usuario?` });
+const planText = ({ label, scope, session_command: command }) => t`cuenta de prueba: ${label}\nsirve para: ${scope}\nsu sesión sale de: ${command}`;
+const asked = ({ label, scope }) => ({ header: () => t("Cuenta"), question: () => t`¿Autorizas que Nilo entre en tu sistema real con la cuenta de prueba «${label}», que sirve para ${scope}, y lo pruebe como un usuario?` });
 const authorizationOf = (root, persona) => commandAuthorization(root, { ...AUTHORIZATION, command: persona && planText(persona) });
 
 /** `nilo persona:config [--label TEXT --scope TEXT --command TEXT]`: sin opciones, la persona y su permiso; con ellas, la cambia y lo pregunta. */
@@ -47,9 +48,9 @@ export async function configurePersona({ project = ".", label, scope, command } 
   const current = await testPersona(root);
   if ([label, scope, command].every((value) => value === undefined)) return { persona: current, authorization: await authorizationOf(root, current) };
   const persona = { label: text(label ?? current?.label), scope: text(scope ?? current?.scope), session_command: text(command ?? current?.session_command) };
-  const missing = [["label", "--label, cómo se llama la cuenta"], ["scope", "--scope, para qué sirve"], ["session_command", "--command, la orden que escribe su sesión"]].filter(([key]) => !persona[key]);
-  if (missing.length) throw failure("PERSONA-CONFIG-INVALID", `falta ${missing.map(([, what]) => what).join("; ")}`);
-  if (redactSecrets(persona.session_command) !== persona.session_command) throw failure("PERSONA-SECRET-WRITTEN", "la orden lleva una clave escrita y la leería cualquier agente: que la tome de donde el sistema la guarda");
+  const missing = [["label", t("--label, cómo se llama la cuenta")], ["scope", t("--scope, para qué sirve")], ["session_command", t("--command, la orden que escribe su sesión")]].filter(([key]) => !persona[key]);
+  if (missing.length) throw failure("PERSONA-CONFIG-INVALID", t`falta ${missing.map(([, what]) => what).join("; ")}`);
+  if (redactSecrets(persona.session_command) !== persona.session_command) throw failure("PERSONA-SECRET-WRITTEN", t("la orden lleva una clave escrita y la leería cualquier agente: que la tome de donde el sistema la guarda"));
   // Primero la pregunta: si algo de lo escrito no se le puede enseñar, no se cambia nada.
   if ((await authorizationOf(root, persona)).status === "unasked") await askCommandAuthorization(root, { scope: AUTHORIZATION.scope, command: planText(persona), ...asked(persona) });
   const file = harnessPaths(root).config;
@@ -78,7 +79,7 @@ function secretValues(session) {
 /** Lo que tapa una sesión en cualquier texto; `within` dice si unos bytes la llevan. */
 export function sessionCover(session) {
   const values = secretValues(session);
-  return { hide: (said) => redactSecrets(values.reduce((clean, value) => clean.replaceAll(value, "[SESIÓN]"), String(said ?? ""))), within: (bytes) => values.some((value) => bytes.includes(value)) };
+  return { hide: (said) => redactSecrets(values.reduce((clean, value) => clean.replaceAll(value, t("[SESIÓN]")), String(said ?? ""))), within: (bytes) => values.some((value) => bytes.includes(value)) };
 }
 
 /** Lo que dijo una orden que no llegó a dar sesión: sin nada que lo parezca. */
@@ -88,9 +89,9 @@ async function openSession(root, persona, env) {
   // El sistema real corre en el Docker del equipo, no en el del proyecto.
   const { code, stdout, stderr, error, timedOut } = await runOwned({ command: persona.session_command, shell: true, cwd: root, root, env: machineDockerEnvironment(env), timeoutMs: SESSION_MS });
   const session = stdout.trim();
-  if (timedOut) throw failure("PERSONA-SESSION-FAILED", `la orden que saca la sesión no terminó en ${SESSION_MS / 1000} s`);
-  if (code !== 0) throw failure("PERSONA-SESSION-FAILED", `la orden que saca la sesión falló (código ${code ?? "ninguno"})${error || stderr.trim() ? `: ${withoutLongWords(error ?? stderr)}` : ""}`);
-  if (session.length < SHORTEST) throw failure("PERSONA-SESSION-EMPTY", "la orden terminó bien y no escribió ninguna sesión en su salida");
+  if (timedOut) throw failure("PERSONA-SESSION-FAILED", t`la orden que saca la sesión no terminó en ${SESSION_MS / 1000} s`);
+  if (code !== 0) throw failure("PERSONA-SESSION-FAILED", t`la orden que saca la sesión falló (código ${code ?? t("ninguno")})${error || stderr.trim() ? `: ${withoutLongWords(error ?? stderr)}` : ""}`);
+  if (session.length < SHORTEST) throw failure("PERSONA-SESSION-EMPTY", t("la orden terminó bien y no escribió ninguna sesión en su salida"));
   return session;
 }
 
@@ -110,8 +111,8 @@ async function removeLeftBehind(root) {
  */
 export async function withPersonaSession(root, use, { env = process.env } = {}) {
   const persona = await testPersona(root);
-  if (!persona) throw failure("PERSONA-NOT-CONFIGURED", "el proyecto no declara una cuenta de prueba (nilo persona:config --label TEXT --scope TEXT --command TEXT)");
-  await requireCommandAuthorization(root, { ...AUTHORIZATION, command: planText(persona), what: "entrar en el sistema real con la cuenta de prueba", env, ...asked(persona) });
+  if (!persona) throw failure("PERSONA-NOT-CONFIGURED", t("el proyecto no declara una cuenta de prueba (nilo persona:config --label TEXT --scope TEXT --command TEXT)"));
+  await requireCommandAuthorization(root, { ...AUTHORIZATION, command: planText(persona), what: t("entrar en el sistema real con la cuenta de prueba"), env, ...asked(persona) });
   await removeLeftBehind(root);
   const session = await openSession(root, persona, env);
   const { hide, within } = sessionCover(session);
@@ -135,5 +136,5 @@ export async function withPersonaSession(root, use, { env = process.env } = {}) 
 /** `nilo persona:check`: saca la sesión, dice que funciona y la borra. No la enseña ni la prueba contra el sistema. */
 export async function checkPersona({ project = ".", env = process.env } = {}) {
   const root = await resolveProject(project);
-  return withPersonaSession(root, async ({ persona: { label, scope } }) => ({ status: "PASS", persona: { label, scope }, note: "La orden dio una sesión y ya se borró. Que el sistema la acepte lo dice el recorrido." }), { env });
+  return withPersonaSession(root, async ({ persona: { label, scope } }) => ({ status: "PASS", persona: { label, scope }, note: t("La orden dio una sesión y ya se borró. Que el sistema la acepte lo dice el recorrido.") }), { env });
 }

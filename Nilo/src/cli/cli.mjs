@@ -1,14 +1,16 @@
+import { LANGUAGES, chooseLanguage, ownerLanguage, settleLanguage } from "#core/language";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { usageError } from "#core/error-class";
+import { p, speakTo, t } from "#core/texts";
 import { VERSION } from "#core/version";
 import { readJson } from "#core/json";
 import { cliInputPath, containingProject, exists, resolveInstallTarget, resolveProject } from "#core/paths";
 import { agentMode, isRetired, parseArgs, retired } from "#cli/arguments";
 import { insideWall } from "#core/wall";
 import { EXIT_CODES, reportCliError } from "#cli/errors";
-import { acceptedFlags, help, usageEntries } from "#cli/usage";
+import { acceptedFlags, helpText, usageEntries } from "#cli/usage";
 import { helpFor, shortHelp, unknownCommand } from "#cli/help";
 import { ask, askSecret, humanReads, render, terminal } from "#core/terminal";
 
@@ -42,6 +44,8 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "chat:connect", "chat:disconnect", "chat:open", "chat:turn", "chat:project", "chat:notify", "chat:listen", "chat:status",
   // Lo que se envía para mejorar Nilo es de la máquina (TL1, 1.8.0).
   "improve",
+  // Y el idioma en que se habla a su dueño (EN1, 1.8.0).
+  "language",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -54,8 +58,8 @@ async function commandProject(command, project) {
   const path = await resolveProject(project ?? ".");
   // La raíz de un ecosistema de antes de 16.0.0 no es una instalación, pero upgrade dice cómo lo será (M1).
   if (command === "upgrade" && await exists(join(path, ECOSYSTEM_LOCATOR))) return path;
-  const error = new Error(`NILO-NOT-INSTALLED: ${path} no está en ningún proyecto de Nilo (ni ella ni las carpetas que la contienen, `
-    + `tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`);
+  const error = new Error(t(p`NILO-NOT-INSTALLED: ${path} no está en ningún proyecto de Nilo (ni ella ni las carpetas que la contienen, `,
+    p`tienen .Nilo/config.json); pasa --project con la raíz del proyecto, o instálalo con nilo init --project ${path}`));
   error.code = "NILO-NOT-INSTALLED";
   throw error;
 }
@@ -137,30 +141,30 @@ async function readProjectJsonInput(project, path, label, { fromRoot = false } =
 
 function printInstall(plan, result, environment, ready, { chat = false } = {}) {
   if (output.human) { console.log(output.human({ plan, result, environment, ready, chat }, { detail: false })); return; }
-  const verb = result.dryRun ? "CREARIA" : "CREADO";
+  const verb = result.dryRun ? t("CREARIA") : t("CREADO");
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
-  console.log(`PRESERVADO: ${result.preserved.length}`);
+  console.log(t`PRESERVADO: ${result.preserved.length}`);
   for (const path of result.preserved) console.log(`  = ${path}`);
-  console.log(`REEMPLAZADO: ${result.replaced?.length ?? 0}`);
+  console.log(t`REEMPLAZADO: ${result.replaced?.length ?? 0}`);
   for (const path of result.replaced ?? []) console.log(`  ~ ${path}`);
-  console.log(`GITIGNORE ACTUALIZADO: ${result.updated?.length ?? 0}`);
+  console.log(t`GITIGNORE ACTUALIZADO: ${result.updated?.length ?? 0}`);
   for (const path of result.updated ?? []) console.log(`  ~ ${path}`);
-  console.log(`INSTRUCCIONES PRESERVADAS: ${result.preservedInstructions?.length ?? 0}`);
+  console.log(t`INSTRUCCIONES PRESERVADAS: ${result.preservedInstructions?.length ?? 0}`);
   for (const entry of result.preservedInstructions ?? []) console.log(`  + ${entry.path}${entry.preserved_at ? ` -> ${entry.preserved_at}` : ""}`);
-  console.log(`Proyecto: ${plan.root}`);
+  console.log(t`Proyecto: ${plan.root}`);
   if (plan.scm === "none") {
-    console.log(`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
-      + (result.scm ? `; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
+    console.log(t`Control de versiones: ninguno (scm.provider none). Nilo mide y congela con instantáneas propias en .Nilo/scm/`
+      + (result.scm ? t`; base ${result.scm.head.slice(0, 12)} con ${result.scm.files} ficheros` : "") + ".");
   }
   // Se propone, no se impone (EI1, 1.8.0).
-  if (result.inventory) console.log("EXPLORACIÓN: opcional. Si quieres que Nilo conozca el proyecto antes de trabajar, pídesela a tu agente; si no, te la propone al terminar lo primero que le pidas");
-  if (ready?.ok === false) console.log(`ANTES DE TRABAJAR: ${ready.detail}. ${ready.command}`);
+  if (result.inventory) console.log(t("EXPLORACIÓN: opcional. Si quieres que Nilo conozca el proyecto antes de trabajar, pídesela a tu agente; si no, te la propone al terminar lo primero que le pidas"));
+  if (ready?.ok === false) console.log(t`ANTES DE TRABAJAR: ${ready.detail}. ${ready.command}`);
   // Lo que falta del entorno lo dice init (R10, 13.0.0).
   if (!environment) return;
   const { missing } = environment;
-  console.log(`ENTORNO: ${missing.length ? `falta ${missing.length}` : "completo"}`);
-  for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? "versión no soportada" : "no está"}): ${entry.why}; ${entry.remedy}`);
+  console.log(t`ENTORNO: ${missing.length ? t`falta ${missing.length}` : t("completo")}`);
+  for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? t("versión no soportada") : t("no está")}): ${entry.why}; ${entry.remedy}`);
 }
 
 export async function runCli(args) {
@@ -169,6 +173,7 @@ export async function runCli(args) {
     return;
   }
 
+  settleLanguage();
   // `nilo` a solas, delante de una persona, enseña su proyecto o cómo empezar (TR4, 1.7.3); sin ella, la ayuda corta.
   if (!args.length && humanReads(process.stdout)) {
     const root = await containingProject(".");
@@ -191,7 +196,7 @@ export async function runCli(args) {
     // `nilo help next`, `nilo next --help` y, sin comando, la corta (TR2, 1.7.3).
     const topic = command === "help" ? options.positional : command;
     if (topic && isRetired(topic)) throw retired(topic);
-    const text = command === "help" && options.all ? help : topic ? helpFor(topic) : shortHelp();
+    const text = command === "help" && options.all ? helpText() : topic ? helpFor(topic) : shortHelp();
     if (text === null) throw unknownCommand(topic);
     console.log(text);
     return;
@@ -221,7 +226,7 @@ export async function runCli(args) {
 
   if (command === "setup") {
     const ui = dialog();
-    if (!ui) throw new Error("SETUP-NEEDS-TERMINAL: nilo setup pregunta a una persona en su terminal; desde un programa o un agente, nilo init instala sin preguntar");
+    if (!ui) throw new Error(t("SETUP-NEEDS-TERMINAL: nilo setup pregunta a una persona en su terminal; desde un programa o un agente, nilo init instala sin preguntar"));
     const { guidedSetup } = await import("#cli/setup");
     const result = await guidedSetup({ project: options.project, ui });
     if (result.ok === false) process.exitCode = 1;
@@ -369,7 +374,7 @@ export async function runCli(args) {
     results.push(...await Promise.allSettled([stopping
       ? recordSubagentMetrics({ project: options.project, input, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
     // Lo que el agente cambiara por la terminal en sus permisos o hooks, el gate no lo vio (PX2, 1.8.0).
-    if (stopping) results.push(...await Promise.allSettled([checkProtection(await resolveProject(options.project), { seen: `al terminar ${[input.agent_type, input.agent_id].filter(Boolean).join(" ")}` })]));
+    if (stopping) results.push(...await Promise.allSettled([checkProtection(await resolveProject(options.project), { seen: t`al terminar ${[input.agent_type, input.agent_id].filter(Boolean).join(" ")}` })]));
     if (looked) results.push(looked);
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
@@ -449,7 +454,7 @@ export async function runCli(args) {
     return;
   }
   if (command === "view:allow") {
-    if (!dialog()) throw new Error("VIEW-NEEDS-TERMINAL: el código que autoriza un navegador sólo sale en una terminal con una persona delante; un agente no autoriza por el propietario. Pídele que ejecute nilo view:allow en la suya");
+    if (!dialog()) throw new Error(t("VIEW-NEEDS-TERMINAL: el código que autoriza un navegador sólo sale en una terminal con una persona delante; un agente no autoriza por el propietario. Pídele que ejecute nilo view:allow en la suya"));
     const { issueCode } = await import("#autonomy/browsers");
     const { openView } = await import("#runtime/view-registry");
     const root = await resolveProject(options.project ?? ".");
@@ -473,7 +478,7 @@ export async function runCli(args) {
   }
   if (command === "top") {
     // Lo usa el propietario delante de su terminal: contestar es decisión suya, no de un run ni de una sesión sin él (TR4, 1.7.3).
-    if (!humanReads(process.stdout) || !process.stdin.isTTY) throw new Error("TOP-NEEDS-TERMINAL: nilo top es una pantalla para una persona delante de su terminal; para leer lo mismo desde un programa, nilo view --json");
+    if (!humanReads(process.stdout) || !process.stdin.isTTY) throw new Error(t("TOP-NEEDS-TERMINAL: nilo top es una pantalla para una persona delante de su terminal; para leer lo mismo desde un programa, nilo view --json"));
     const { runTop } = await import("#cli/top");
     await runTop(await resolveProject(options.project ?? "."), { ui: terminal(process.stdout) });
     return;
@@ -618,10 +623,10 @@ export async function runCli(args) {
   }
   if (command === "chat:project") {
     const { configureChatProject, openAllProjects } = await import("#chat/projects");
-    if (options.allow && options.deny) throw new Error("CHAT-PROJECT: elige --allow o --deny");
-    if (options.secrets && options.noSecrets) throw new Error("CHAT-PROJECT: elige --secrets o --no-secrets");
+    if (options.allow && options.deny) throw new Error(t("CHAT-PROJECT: elige --allow o --deny"));
+    if (options.secrets && options.noSecrets) throw new Error(t("CHAT-PROJECT: elige --secrets o --no-secrets"));
     if (options.all) {
-      if (!options.allow || options.secrets || options.noSecrets || options.show || options.hide) throw new Error("CHAT-PROJECT: --all abre todos los de este equipo y sólo va con --allow; lo demás se decide en cada uno");
+      if (!options.allow || options.secrets || options.noSecrets || options.show || options.hide) throw new Error(t("CHAT-PROJECT: --all abre todos los de este equipo y sólo va con --allow; lo demás se decide en cada uno"));
       printJson(await openAllProjects({ project: options.project, ui: dialog(), yes: options.yes === true }));
       return;
     }
@@ -630,7 +635,7 @@ export async function runCli(args) {
   }
   if (command === "chat:notify") {
     const { NOTICE_KINDS, configureNotices } = await import("#chat/notices");
-    if ([options.only !== undefined, options.all, options.off].filter(Boolean).length > 1 || (options.brief && options.full)) throw new Error("CHAT-NOTIFY: elige uno de --only, --all y --off, y uno de --brief y --full");
+    if ([options.only !== undefined, options.all, options.off].filter(Boolean).length > 1 || (options.brief && options.full)) throw new Error(t("CHAT-NOTIFY: elige uno de --only, --all y --off, y uno de --brief y --full"));
     printJson(await configureNotices({ only: options.all ? NOTICE_KINDS : options.off ? [] : options.only?.split(",").map((kind) => kind.trim()).filter(Boolean) ?? null, brief: options.brief ? true : options.full ? false : null }));
     return;
   }
@@ -760,7 +765,7 @@ export async function runCli(args) {
   if (command === "note:close") {
     const { closeNote } = await import("#knowledge/notes");
     const as = [options.resolved && "resuelta", options.discarded && "descartada", options.duplicateOf && "duplicada"].filter(Boolean);
-    if (as.length > 1) throw new Error("NOTE-CLOSE-INVALID: una nota se cierra de una sola forma: --resolved, --discarded o --duplicate-of");
+    if (as.length > 1) throw new Error(t("NOTE-CLOSE-INVALID: una nota se cierra de una sola forma: --resolved, --discarded o --duplicate-of"));
     printJson(await closeNote({ project: options.project, id: options.positional, as: as[0] ?? null, evidence: options.evidence?.join("\n") || null,
       reason: options.reason ?? null, duplicateOf: options.duplicateOf ?? null, paths: options.paths, by: options.by ?? "propietario" }));
     return;
@@ -881,7 +886,7 @@ export async function runCli(args) {
     const { annotateExplorationFinding, readExplorationFinding, recordExplorationFinding } = await import("#knowledge/findings-ledger");
     if (options.from === undefined) {
       if (options.id === undefined || (options.request === undefined && options.rollback === undefined)) {
-        throw new Error("FINDING-INVALID: explore:finding exige --from FILE, o --id H-NNN con --request SLUG o --rollback TEXT");
+        throw new Error(t("FINDING-INVALID: explore:finding exige --from FILE, o --id H-NNN con --request SLUG o --rollback TEXT"));
       }
       const root = await resolveProject(options.project);
       await readExplorationFinding(root, options.id);
@@ -905,8 +910,8 @@ export async function runCli(args) {
   }
   if (command === "inspect:decide") {
     const { decideInspection } = await import("#knowledge/inspection-triage");
-    if ([options.authorize, options.decline, options.later].filter(Boolean).length > 1) throw new Error("INSPECT-DECISION-INVALID: --authorize, --decline o --later, sólo uno");
-    if ((options.findings ?? []).length !== 1) throw new Error("INSPECT-DECISION-INVALID: un hallazgo por decisión: --finding H-NNN");
+    if ([options.authorize, options.decline, options.later].filter(Boolean).length > 1) throw new Error(t("INSPECT-DECISION-INVALID: --authorize, --decline o --later, sólo uno"));
+    if ((options.findings ?? []).length !== 1) throw new Error(t("INSPECT-DECISION-INVALID: un hallazgo por decisión: --finding H-NNN"));
     printJson(await decideInspection({ project: options.project, sessionId: options.sessionId, finding: options.findings[0],
       decision: options.authorize ? "authorize" : options.decline ? "decline" : options.later ? "later" : null, initiative: options.initiativeId })); return;
   }
@@ -927,7 +932,7 @@ export async function runCli(args) {
     const params = parseProbeParams(options.params);
     for (const name of ["query", "url"]) {
       if (options[name] === undefined) continue;
-      if (params[name] !== undefined && params[name] !== options[name]) throw new Error(`PROBE-PARAM-INVALID: ${name} repetida con valores distintos`);
+      if (params[name] !== undefined && params[name] !== options[name]) throw new Error(t`PROBE-PARAM-INVALID: ${name} repetida con valores distintos`);
       params[name] = options[name];
     }
     printJson(options.type === undefined ? { types: probeCatalog() }
@@ -1025,7 +1030,7 @@ export async function runCli(args) {
     // El hook de Claude lee el veredicto; los de Git sólo miran el código de salida.
     if (options.hook === "claude") printJson(verdict);
     if (!verdict.ok) {
-      process.stderr.write(`ERROR: ${verdict.code ?? "GIT-IDENTITY-MISMATCH"}: ${verdict.reasons.join("; ")}. Arréglalo con ${verdict.fix}\n`);
+      process.stderr.write(t`ERROR: ${verdict.code ?? "GIT-IDENTITY-MISMATCH"}: ${verdict.reasons.join("; ")}. Arréglalo con ${verdict.fix}\n`);
       process.exitCode = EXIT_CODES.gate;
     }
     return;
@@ -1147,7 +1152,7 @@ export async function runCli(args) {
   if (command === "work:update") {
     const { updateWorkUnit } = await import("#work/work-update");
     const { generateCurrent } = await import("#work/handoff");
-    if (options.from === undefined) throw new Error("WORK-UPDATE-INVALID: work:update exige --from FILE con los campos que cambian");
+    if (options.from === undefined) throw new Error(t("WORK-UPDATE-INVALID: work:update exige --from FILE con los campos que cambian"));
     const spec = await readProjectJson(options.project, options.from, "--from");
     // Como en work:add --from, el code_unit puede venir como ruta a su JSON.
     if (typeof spec?.code_unit === "string") spec.code_unit = await readProjectJson(options.project, spec.code_unit, "code_unit", { fromRoot: true });
@@ -1169,7 +1174,7 @@ export async function runCli(args) {
   if (command === "work:interface") {
     const { declareInterface, removeInterface } = await import("#work/interfaces");
     const shared = { project: options.project, initiative: options.initiativeId, reason: options.reason, sessionId: options.sessionId };
-    if (Boolean(options.remove) === (options.from !== undefined)) throw new Error("INTERFACE-INVALID: work:interface lleva --from FILE (declararla o cambiarla) o --remove ID (quitarla)");
+    if (Boolean(options.remove) === (options.from !== undefined)) throw new Error(t("INTERFACE-INVALID: work:interface lleva --from FILE (declararla o cambiarla) o --remove ID (quitarla)"));
     printJson(options.remove ? await removeInterface({ ...shared, id: options.positional })
       : await declareInterface({ ...shared, spec: await readProjectJson(options.project, options.from, "--from") }));
     return;
@@ -1261,12 +1266,12 @@ export async function runCli(args) {
   }
   if (command === "work:archive") {
     const { archiveDoneWork } = await import("#work/work-plan");
-    if (!options.apply) throw usageError("work:archive requiere --apply"); printJson(await archiveDoneWork(options));
+    if (!options.apply) throw usageError(t("work:archive requiere --apply")); printJson(await archiveDoneWork(options));
     return;
   }
   if (command === "work:index:rebuild") {
     const { rebuildWorkIndex } = await import("#work/work-plan");
-    if (!options.apply) throw usageError("work:index:rebuild requiere --apply"); printJson(await rebuildWorkIndex(options.project));
+    if (!options.apply) throw usageError(t("work:index:rebuild requiere --apply")); printJson(await rebuildWorkIndex(options.project));
     return;
   }
 
@@ -1314,7 +1319,7 @@ export async function runCli(args) {
 
   if (command === "human-gate:add") {
     const { declareQuestions } = await import("#work/human-gate");
-    if (options.from === undefined) throw new Error("HUMAN-GATE-QUESTION-INVALID: human-gate:add exige --from FILE con las preguntas");
+    if (options.from === undefined) throw new Error(t("HUMAN-GATE-QUESTION-INVALID: human-gate:add exige --from FILE con las preguntas"));
     const input = await readProjectJson(options.project, options.from, "--from");
     printJson(await declareQuestions({ project: options.project, initiative: options.initiativeId, id: options.id,
       questions: Array.isArray(input) ? input : input?.questions, sessionId: options.sessionId, agentId: options.agentId, claimId: options.claimId,
@@ -1531,7 +1536,7 @@ export async function runCli(args) {
   if (command === "processes:clean") {
     const { cleanLeftovers } = await import("#execution/leftovers");
     const pids = options.pid ? listOption(options.pid).map(Number) : null;
-    if (pids?.some((pid) => !Number.isInteger(pid) || pid <= 1)) throw new Error("PROCESS-PID-INVALID: --pid son números de proceso separados por comas; los da nilo processes:list");
+    if (pids?.some((pid) => !Number.isInteger(pid) || pid <= 1)) throw new Error(t("PROCESS-PID-INVALID: --pid son números de proceso separados por comas; los da nilo processes:list"));
     const result = await cleanLeftovers({ apply: Boolean(options.apply), pids, session: options.sessionId ?? null });
     printJson(result);
     if (result.status === "PARTIAL") process.exitCode = 1;
@@ -1577,7 +1582,7 @@ export async function runCli(args) {
     // La cuenta elegida se mira ahora, no en su primera delegación (CU4, 1.7.4).
     const checked = options.executor !== undefined && !options.clear ? await (await import("#agents/agent-accounts")).checkAgentAccounts(root, { role: options.role }) : [];
     printJson({ ...configured, ...(checked.length ? { checked } : {}), integration: integration ? { native_profiles: integration.native_profiles, session: integration.session }
-      : "la integración de agente no está instalada: el perfil se aplicará cuando la instales (nilo agents:integration --apply)" }); return;
+      : t("la integración de agente no está instalada: el perfil se aplicará cuando la instales (nilo agents:integration --apply)") }); return;
   }
   if (command === "roles:doctor") {
     const { roleMatrixDoctor } = await import("#agents/agents");
@@ -1613,6 +1618,14 @@ export async function runCli(args) {
     }
     const { runUpdate } = await import("#runtime/self-update");
     printJson(await runUpdate({ apply: options.apply, save: options.save, project: options.project }));
+    return;
+  }
+  if (command === "language") {
+    const chosen = options.positional;
+    if (chosen !== undefined && !Object.hasOwn(LANGUAGES, chosen)) throw usageError(t`LANGUAGE-UNKNOWN: ${chosen}; Nilo habla ${Object.entries(LANGUAGES).map(([id, name]) => `${id} (${name})`).join(t(" o "))}`);
+    if (chosen) { chooseLanguage(chosen); speakTo(null); }
+    const { language, source } = ownerLanguage();
+    printJson({ language, name: LANGUAGES[language], source, available: Object.keys(LANGUAGES), ...(chosen ? { changed: true } : {}) });
     return;
   }
   if (command === "improve") {
@@ -1838,7 +1851,7 @@ export async function runCli(args) {
       const root = await resolveProject(options.project);
       const target = resolve(root, String(options.out));
       const inside = relative(root, target);
-      if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw new Error(`--out está fuera del proyecto (${root}): ${options.out}`);
+      if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw new Error(t`--out está fuera del proyecto (${root}): ${options.out}`);
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, `${JSON.stringify(template.check_results, null, 2)}
 `, "utf8");

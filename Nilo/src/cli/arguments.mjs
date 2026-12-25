@@ -1,5 +1,6 @@
 import { contractGaps, usageContracts } from "#cli/usage";
 import { unknownArgument, unknownCommand } from "#cli/help";
+import { t } from "#core/texts";
 
 /**
  * Los argumentos de la CLI (TR1, 1.7.3): qué acepta, qué retiró cada versión y
@@ -24,7 +25,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["help", "guide", "work:interface", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "chat:connect", "chat:disconnect", "chat:open", "view:revoke", "completion"]);
+const POSITIONAL_COMMANDS = new Set(["help", "language", "guide", "work:interface", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "chat:connect", "chat:disconnect", "chat:open", "view:revoke", "completion"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);
@@ -33,129 +34,129 @@ const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "mem
  * Lo que se retiró, por la versión que lo hizo, y su sustituto. Un script o un prompt viejo recibe la vía
  * nueva en el error, no un "desconocido" que obligue a adivinar.
  */
-const UNIT_LANE = "corren sin propuesta ni aprobación, por el carril de la unit: el host";
+const UNIT_LANE = t("corren sin propuesta ni aprobación, por el carril de la unit: el host");
 
-const HOST_DEFAULT = "las pruebas corren en el host, sin firma ni aprobación";
-const HOST_ONLY = "las pruebas corren en el host: no hay runner Docker que configurar, aprovisionar ni diagnosticar";
-const CATEGORY_GAP = "una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que la sesión la registre con nilo quality:validation:add";
-const PROJECT_VALIDATIONS = "las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit";
-const NATIVE_SKILLS = "las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala";
-const NATIVE_MEMORY = "el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: "
-  + "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor";
-const WORK_UPDATE = "una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --session-id ID";
+const HOST_DEFAULT = t("las pruebas corren en el host, sin firma ni aprobación");
+const HOST_ONLY = t("las pruebas corren en el host: no hay runner Docker que configurar, aprovisionar ni diagnosticar");
+const CATEGORY_GAP = t("una categoría sin validación no se exime: no detiene la unit, y la auditoría del bloque abre un seguimiento para que la sesión la registre con nilo quality:validation:add");
+const PROJECT_VALIDATIONS = t("las validaciones que el proyecto registró (nilo quality:validation:add) las corre la auditoría del bloque, una vez y según el riesgo de sus units: nilo code:block:audit");
+const NATIVE_SKILLS = t("las skills son del proveedor (las de Claude Code o Codex, en sus carpetas) y Nilo no las registra, aprueba ni instala");
+const NATIVE_MEMORY = t("el catálogo de conocimiento era un registro paralelo a la memoria nativa del proveedor y ningún paso del flujo lo leía: ",
+  "lo durable del proyecto va en su documentación (.Nilo/docs) y en la memoria del proveedor");
+const WORK_UPDATE = t("una unit se cambia, campo a campo y con una sola constancia, con nilo work:update --id ID --from FILE --reason TEXT --session-id ID");
 
 const RETIRED_USES = Object.freeze({
   // 8.0.0
-  "await:owner": "lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
-  "await:owner:resolve": "la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE",
-  "--human-gate": "las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE",
+  "await:owner": t("lo que sólo decide el propietario es una pregunta del Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE"),
+  "await:owner:resolve": t("la respuesta del propietario se registra con nilo human-gate:answer --initiative ID --answers FILE"),
+  "--human-gate": t("las decisiones del propietario van al Human-Gate de la initiative: nilo human-gate:add --initiative ID --from FILE"),
   "quality:runner:repair": HOST_ONLY,
-  "owner:key:init": "Nilo ya no usa clave del propietario: ninguna decisión del flujo se firma",
+  "owner:key:init": t("Nilo ya no usa clave del propietario: ninguna decisión del flujo se firma"),
   "owner:sign": HOST_DEFAULT,
-  "owner:revoke": "no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor",
+  "owner:revoke": t("no hay grants del propietario que revocar: las excepciones y atestaciones son registros del auditor"),
   "--without-runner": HOST_DEFAULT,
   "owner:waive": CATEGORY_GAP,
-  "owner:attest-evidence": "una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó (nilo finding:verify la nombra)",
+  "owner:attest-evidence": t("una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó (nilo finding:verify la nombra)"),
   // 9.0.0
-  "execution:plan": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
-  "execution:approve": `no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
-  "execution:rebind": `no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
-  "execution:run": `la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
-  "quality:approve": `no hay aprobaciones: ${PROJECT_VALIDATIONS}`,
-  "test:postgres:provision": "el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose)",
-  "test:postgres:release": "el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando",
-  "audit:create": "no hay recibos: el PASS de code:block:audit lleva sus units a DONE; en una unit general, nilo history:record --role auditor --outcome PASS",
-  "audit:verify": "no hay recibos que verificar: la trazabilidad es el commit de la unit y el registro de su auditoría (nilo code:run:show --id ID)",
-  "close:prepare": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
-  "close": "no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría",
-  "candidate:isolate": "sin certificación no hay candidato que aislar para firmarlo: el auditor juzga la entrega en el árbol del proyecto",
-  "candidate:list": "sin certificación no hay árboles aislados de candidatos",
-  "candidate:release": "sin certificación no hay árboles aislados de candidatos que liberar",
+  "execution:plan": t`la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
+  "execution:approve": t`no hay aprobaciones de ejecución: la aceptación y las validaciones ${UNIT_LANE}`,
+  "execution:rebind": t`no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones ${UNIT_LANE}`,
+  "execution:run": t`la aceptación (code:run:develop, code:block:audit) y las validaciones del proyecto (code:block:audit) ${UNIT_LANE}`,
+  "quality:approve": t`no hay aprobaciones: ${PROJECT_VALIDATIONS}`,
+  "test:postgres:provision": t("el servicio de prueba lo levanta la prueba o el proyecto en su propio comando (p. ej. docker compose)"),
+  "test:postgres:release": t("el servicio de prueba lo levanta y lo para la prueba o el proyecto en su propio comando"),
+  "audit:create": t("no hay recibos: el PASS de code:block:audit lleva sus units a DONE; en una unit general, nilo history:record --role auditor --outcome PASS"),
+  "audit:verify": t("no hay recibos que verificar: la trazabilidad es el commit de la unit y el registro de su auditoría (nilo code:run:show --id ID)"),
+  "close:prepare": t("no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría"),
+  "close": t("no hay cierre aparte: la unit llega a DONE con el PASS del auditor o con la entrega que no exige auditoría"),
+  "candidate:isolate": t("sin certificación no hay candidato que aislar para firmarlo: el auditor juzga la entrega en el árbol del proyecto"),
+  "candidate:list": t("sin certificación no hay árboles aislados de candidatos"),
+  "candidate:release": t("sin certificación no hay árboles aislados de candidatos que liberar"),
   "quality:waive": CATEGORY_GAP,
-  heartbeat: "un claim no se renueva: vive mientras su titular siga vivo en el registro o en un run con latido, incluso pasado el TTL de 4 h; el fin del titular lo suelta, y next avisa del vencido sin titular vivo antes de recuperarlo",
-  "code:run:audit": "una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH",
-  "--block-audit": "cada entrega se juzga al llegar y el bloque junto con la última: no hay nada que declarar al crearlo",
-  "code:run:reopen": "no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra",
+  heartbeat: t("un claim no se renueva: vive mientras su titular siga vivo en el registro o en un run con latido, incluso pasado el TTL de 4 h; el fin del titular lo suelta, y next avisa del vencido sin titular vivo antes de recuperarlo"),
+  "code:run:audit": t("una unit de código se audita con su bloque: nilo code:block:audit --block INITIATIVE/B-000 --agent-id ID --claim-id UUID --delegation-id UUID --check-results PATH"),
+  "--block-audit": t("cada entrega se juzga al llegar y el bloque junto con la última: no hay nada que declarar al crearlo"),
+  "code:run:reopen": t("no hay rondas que devolver: lo que entrega una unit es lo que cubre su reserva, así que ninguna reprueba por lo que escribe otra"),
   // 10.0.0
-  "work:amend": `${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
-  "work:risk": `${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
-  "work:profile": `${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
-  "work:place": `${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
-  "work:plan:status": "el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) "
-    + "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units",
+  "work:amend": t`${WORK_UPDATE}; FILE trae el contrato nuevo ({"code_unit": ...} o, en kind=general, goal, read_set, write_set, acceptance o tests)`,
+  "work:risk": t`${WORK_UPDATE}; FILE trae {"risk": "LEVEL"} y la constancia queda en changes[]`,
+  "work:profile": t`${WORK_UPDATE}; FILE trae {"execution_profile": {"deterministic", "ambiguity", "architecture_dependency", "justification"}}`,
+  "work:place": t`${WORK_UPDATE}; FILE trae {"placement": {"initiative": "SLUG", "phase": "P-000", "block": "B-000"}}, con la forma de work:add --from`,
+  "work:plan:status": t("el estado de una unit no lo escribe la planificación: lo mueven su run (nilo code:run:*), sus claims (nilo claim, nilo release) ",
+    "y su historia (nilo history:record), y el de una fase, un bloque o una initiative se deriva del de sus units"),
   // 11.0.0
-  "--diff-project": "la auditoría juzga el diff de la instalación, con los repos que hay bajo ella",
+  "--diff-project": t("la auditoría juzga el diff de la instalación, con los repos que hay bajo ella"),
   // 12.0.0
-  "relay:watch": "no queda presencia que vigilar: no hay relevo, y la sesión sigue con la compactación del proveedor",
+  "relay:watch": t("no queda presencia que vigilar: no hay relevo, y la sesión sigue con la compactación del proveedor"),
   // 13.0.0
-  "quality:plan": `no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
-  "quality:run": `no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
+  "quality:plan": t`no hay plan de calidad aparte: ${PROJECT_VALIDATIONS}`,
+  "quality:run": t`no hay ejecución de calidad aparte: ${PROJECT_VALIDATIONS}`,
   ...Object.fromEntries(["connectors:register", "connectors:approve", "connectors:revoke", "connectors:list", "connectors:doctor"]
-    .map((command) => [command, "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales"])),
+    .map((command) => [command, t("ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales")])),
   ...Object.fromEntries(["skills:request", "skills:register", "skills:approve", "skills:install", "skills:list", "skills:doctor"]
     .map((command) => [command, NATIVE_SKILLS])),
   ...Object.fromEntries(["storage:init", "storage:upgrade", "storage:submit", "storage:run", "storage:watch", "storage:list", "storage:inspect",
-    "storage:review", "storage:update", "storage:doctor"].map((command) => [command, "la cola de señales no la leía ningún paso del flujo: "
-      + "un fallo o un hallazgo de una unit es un finding (nilo finding:add)"])),
+    "storage:review", "storage:update", "storage:doctor"].map((command) => [command, t("la cola de señales no la leía ningún paso del flujo: ",
+      "un fallo o un hallazgo de una unit es un finding (nilo finding:add)")])),
   ...Object.fromEntries(["knowledge:import", "knowledge:share", "knowledge:propose", "knowledge:approve", "knowledge:search", "knowledge:survey",
     "knowledge:reconcile", "knowledge:doctor", "knowledge:fact:publish", "knowledge:fact:list", "knowledge:fact:reconcile", "context:build",
     "memory:audit", "memory:purge"].map((command) => [command, NATIVE_MEMORY])),
   isolation: HOST_ONLY, "tools:ensure": HOST_ONLY, "tools:status": HOST_ONLY, "quality:runner:configure": HOST_ONLY,
   "execution:doctor": HOST_ONLY, "--image": HOST_ONLY, "--extra-mount": HOST_ONLY, "--scratch": HOST_ONLY,
-  "legacy:migrate": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: lo de una versión previa de Nilo lo sube nilo upgrade --apply",
-  "legacy:migrate:rollback": "Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: un upgrade se deshace con nilo upgrade:rollback --backup ABSOLUTE --apply",
-  "agents:sync": "CLAUDE.md y AGENTS.md los escribe init y los repone nilo upgrade --apply; el adaptador que escribía agents:sync nombraba roles y comandos retirados",
-  "finding:attest-evidence": "una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó; las atestaciones registradas antes se siguen leyendo (nilo finding:verify)",
-  "work:migrate": "el almacén de trabajo lo sube nilo upgrade --apply, con su copia y su rollback",
-  "history:migrate": "la historia la sube nilo upgrade --apply, con su copia y su rollback",
-  "work:placement": "la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update",
+  "legacy:migrate": t("Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: lo de una versión previa de Nilo lo sube nilo upgrade --apply"),
+  "legacy:migrate:rollback": t("Nilo sólo gestiona .Nilo/ y nunca tocó un estado anterior: un upgrade se deshace con nilo upgrade:rollback --backup ABSOLUTE --apply"),
+  "agents:sync": t("CLAUDE.md y AGENTS.md los escribe init y los repone nilo upgrade --apply; el adaptador que escribía agents:sync nombraba roles y comandos retirados"),
+  "finding:attest-evidence": t("una pérdida ya no se atesta: restaura el fichero con el contenido que se fijó; las atestaciones registradas antes se siguen leyendo (nilo finding:verify)"),
+  "work:migrate": t("el almacén de trabajo lo sube nilo upgrade --apply, con su copia y su rollback"),
+  "history:migrate": t("la historia la sube nilo upgrade --apply, con su copia y su rollback"),
+  "work:placement": t("la ubicación de cada unit la dicen nilo work:review y nilo work:show --id ID; una unit sin ubicar se ubica con nilo work:update"),
   ...Object.fromEntries(["setup:plan", "setup:apply"].map((command) => [command,
-    "nilo init instala el proyecto y dice lo que falta del entorno (Node, git, GitHub CLI) con cómo tenerlo; Nilo no instala herramientas"])),
-  dashboard: "el estado del proyecto se ve en vivo con nilo view",
-  "status:consumer": "el estado del proyecto lo dan nilo next y la statusline de Claude Code",
-  "usage:import": "lo que gasta cada agente lo mide el registro de consumo (.Nilo/runtime/metrics/usage.jsonl) con lo que informa su proveedor; nilo metrics y metrics:subagents lo leen",
-  "usage:report": "lo que gasta cada agente lo mide el registro de consumo (.Nilo/runtime/metrics/usage.jsonl) con lo que informa su proveedor; nilo metrics y metrics:subagents lo leen",
-  "logs:discover": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
-  "logs:request": "Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)",
-  "--skill-decision": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
-  "--skill-reason": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
-  "--skill-id": `${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+    t("nilo init instala el proyecto y dice lo que falta del entorno (Node, git, GitHub CLI) con cómo tenerlo; Nilo no instala herramientas")])),
+  dashboard: t("el estado del proyecto se ve en vivo con nilo view"),
+  "status:consumer": t("el estado del proyecto lo dan nilo next y la statusline de Claude Code"),
+  "usage:import": t("lo que gasta cada agente lo mide el registro de consumo (.Nilo/runtime/metrics/usage.jsonl) con lo que informa su proveedor; nilo metrics y metrics:subagents lo leen"),
+  "usage:report": t("lo que gasta cada agente lo mide el registro de consumo (.Nilo/runtime/metrics/usage.jsonl) con lo que informa su proveedor; nilo metrics y metrics:subagents lo leen"),
+  "logs:discover": t("Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)"),
+  "logs:request": t("Nilo no adquiere logs: los lee el agente con las herramientas del proyecto, y lo que encuentre de una unit es un finding (nilo finding:add)"),
+  "--skill-decision": t`${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+  "--skill-reason": t`${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
+  "--skill-id": t`${NATIVE_SKILLS}; nilo delegation:add ya no la pide`,
   // 14.0.0
   ...Object.fromEntries(["session:start", "--supports-subagents", "--without-subagents", "--work-item-id"].map((name) => [name,
-    "la sesión del orchestrator la abre el hook de SessionStart con su session_id y su proveedor, sin preflight ni HARNESS-READY; nilo session:list las muestra"])),
-  "agents:profiles:sync": "los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply",
+    t("la sesión del orchestrator la abre el hook de SessionStart con su session_id y su proveedor, sin preflight ni HARNESS-READY; nilo session:list las muestra")])),
+  "agents:profiles:sync": t("los perfiles nativos .claude/agents/nilo-<rol>.md los instalan init y nilo upgrade --apply, y los repone nilo agents:integration --apply"),
   ...Object.fromEntries(["security:authorize", "security:verify", "--security-authorization", "--authorized-by", "--environment", "--expires-at", "--target"].map((name) => [name,
-    "la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera"])),
+    t("la prueba activa del agente hack la autoriza el propietario en el Human-Gate de la initiative, sin recibo: su claim (nilo claim --role hack) la exige y, si falta, Nilo añade la pregunta y la unit espera")])),
   // 15.0.0
   ...Object.fromEntries(["flash:start", "flash:brief", "flash:deliver", "flash:deploy", "flash:verify", "flash:audit", "flash:commit", "flash:show",
-    "flash:list"].map((command) => [command, "hay un solo flujo: un pedido de una unit lo escribe el orchestrator (nilo work:add --from PATH) y va "
-      + "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes "
-      + "que había los archivó nilo upgrade --apply en .Nilo/runtime/legacy-15"])),
-  ...Object.fromEntries(["relay:status", "relay:stop", "agents:sessions"].map((command) => [command, "no hay relevo: sin límite de contexto la sesión sigue "
-    + "con la compactación del proveedor y next se reinyecta al compactar"])),
-  "relay:report": "el parte de ausencia es nilo report",
-  "relay:hook": "el hook de autonomía es nilo autonomy:hook; nilo agents:integration --apply reescribe los hooks",
+    "flash:list"].map((command) => [command, t("hay un solo flujo: un pedido de una unit lo escribe el orchestrator (nilo work:add --from PATH) y va ",
+      "al developer y al auditor sin planner, y lo aprobado se despliega después del juez (nilo deploy:config, nilo deploy); los flashes ",
+      "que había los archivó nilo upgrade --apply en .Nilo/runtime/legacy-15")])),
+  ...Object.fromEntries(["relay:status", "relay:stop", "agents:sessions"].map((command) => [command, t("no hay relevo: sin límite de contexto la sesión sigue ",
+    "con la compactación del proveedor y next se reinyecta al compactar")])),
+  "relay:report": t("el parte de ausencia es nilo report"),
+  "relay:hook": t("el hook de autonomía es nilo autonomy:hook; nilo agents:integration --apply reescribe los hooks"),
   // 16.0.0
   ...Object.fromEntries(["request:send", "request:show", "request:list", "request:accept", "request:reject", "request:complete", "request:cancel",
-    "request:wait", "request:verify", "request:hook"].map((command) => [command, "hay una instalación por raíz de trabajo y una unit escribe en "
-      + "cualquier repo bajo ella, así que no hay otro servicio al que pedir: lo que se construye en otro repo es una unit de la misma instalación "
-      + "(nilo work:add --from PATH); las peticiones que había las listó nilo upgrade --apply para el planner"])),
+    "request:wait", "request:verify", "request:hook"].map((command) => [command, t("hay una instalación por raíz de trabajo y una unit escribe en ",
+      "cualquier repo bajo ella, así que no hay otro servicio al que pedir: lo que se construye en otro repo es una unit de la misma instalación ",
+      "(nilo work:add --from PATH); las peticiones que había las listó nilo upgrade --apply para el planner")])),
   ...Object.fromEntries(["knowledge:init", "ecosystem:services", "--ecosystem-id", "--governance-root"].map((name) => [name,
-    "hay un solo modo: una instalación por raíz de trabajo (nilo init en esa raíz) cubre los repos que hay bajo ella, y no hay "
-      + "localizador de ecosistema ni servicios que listar; un ecosistema de antes lo convierte nilo upgrade --apply en su raíz"])),
+    t("hay un solo modo: una instalación por raíz de trabajo (nilo init en esa raíz) cubre los repos que hay bajo ella, y no hay ",
+      "localizador de ecosistema ni servicios que listar; un ecosistema de antes lo convierte nilo upgrade --apply en su raíz")])),
   // 17.0.0
   ...Object.fromEntries(["index", "find", "outline", "related", "where", "mcp", "--rebuild", "--max-files", "--max-file-bytes", "--limit"].map((name) => [name,
-    "el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto "
-      + "(.Nilo/memory, que Nilo entrega al iniciar agentes; nilo memory:add y nilo memory:list), y el código se busca con las "
-      + "herramientas del proveedor"])),
+    t("el índice del proyecto sólo respondía si el modelo lo llamaba: lo que toda sesión debe saber va en la memoria del proyecto ",
+      "(.Nilo/memory, que Nilo entrega al iniciar agentes; nilo memory:add y nilo memory:list), y el código se busca con las ",
+      "herramientas del proveedor")])),
   // 18.0.0
   ...Object.fromEntries(["project:explore", "docs:ensure", "--docs-profile", "--record"].map((name) => [name,
-    "leer manifiestos y sembrar plantillas de documentos afirmaba lo que dicen los ficheros: la exploración prueba lo que corre "
-      + "(nilo explore, con sondas de sólo lectura y hallazgos con evidencia) y deja EXPLORACION.md generado de lo probado"])),
+    t("leer manifiestos y sembrar plantillas de documentos afirmaba lo que dicen los ficheros: la exploración prueba lo que corre ",
+      "(nilo explore, con sondas de sólo lectura y hallazgos con evidencia) y deja EXPLORACION.md generado de lo probado")])),
   // 20.0.0
   ...Object.fromEntries(["claim:planning", "--planning-context"].map((name) => [name,
-    "el planner se retiró: planifica la sesión del orchestrator con su --session-id (work:add, work:update, work:remove, "
-      + "work:plan:write, human-gate:add), sin claim de contexto ni delegación"])),
+    t("el planner se retiró: planifica la sesión del orchestrator con su --session-id (work:add, work:update, work:remove, ",
+      "work:plan:write, human-gate:add), sin claim de contexto ni delegación")])),
 });
 
 const RETIRED = new Map(Object.entries(RETIRED_USES));
@@ -163,7 +164,7 @@ const RETIRED = new Map(Object.entries(RETIRED_USES));
 export const isRetired = (name) => RETIRED.has(name);
 
 export function retired(name) {
-  return new Error(`${name} ya no existe: ${RETIRED.get(name)}`);
+  return new Error(t`${name} ya no existe: ${RETIRED.get(name)}`);
 }
 
 export function parseArgs(args) {
@@ -390,19 +391,19 @@ function commandTokens(command) {
 export function checkCliCommand(command) {
   const errors = [];
   const [nilo, ...args] = commandTokens(command);
-  if (nilo !== "nilo") errors.push(`no empieza por nilo: ${command}`);
+  if (nilo !== "nilo") errors.push(t`no empieza por nilo: ${command}`);
   const contracts = usageContracts().get(args[0]);
   if (!contracts) errors.push(unknownCommand(args[0]).message);
   try { parseArgs(args); } catch (error) { errors.push(error.message); }
   for (let index = 1; index < args.length; index += 1) {
     if (!args[index].startsWith("--") || Object.hasOwn(BOOLEAN_FLAGS, args[index])) continue;
-    if (args[index + 1] === undefined || args[index + 1].startsWith("--")) errors.push(`${args[index]} sin valor`);
+    if (args[index + 1] === undefined || args[index + 1].startsWith("--")) errors.push(t`${args[index]} sin valor`);
     else index += 1;
   }
   if (contracts) {
     const present = new Set(args.filter((arg) => arg.startsWith("--")).map((arg) => arg.slice(2)));
     for (const gap of contractGaps(contracts, present)) {
-      errors.push(gap.includes("|") ? `falta una de ${gap.split("|").join(" | ")}` : `falta ${gap}`);
+      errors.push(gap.includes("|") ? t`falta una de ${gap.split("|").join(" | ")}` : t`falta ${gap}`);
     }
   }
   return { ok: errors.length === 0, errors };
