@@ -248,7 +248,7 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
 }
 
 /** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat, y hasta dónde llega. */
-const chatGuide = (walled) => [
+const chatGuide = ({ available: walled, covered = [], exposed = [] }) => [
   "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
   "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
@@ -257,7 +257,8 @@ const chatGuide = (walled) => [
     "Si algo necesita salir de ahí (reiniciar un servicio, Docker), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
     "No puedes crear repositorios en GitHub, así que no lo ofrezcas: si el proyecto no tiene remoto, pídele que lo cree vacío en github.com/new y te mande su dirección.",
-    "No leas ni enseñes los ficheros .env: los programas del proyecto sí los usan.]",
+    ...(covered.length ? [`Los ficheros con claves están tapados y no se pueden leer: ${covered.slice(0, 20).join(", ")}. Si unas pruebas fallan por eso, no lo rodees: dile que puede permitirlo en ese equipo, en la carpeta del proyecto, con \`nilo chat:project --secrets\`.`] : []),
+    `No leas ni enseñes ${exposed.length ? exposed.slice(0, 20).join(", ") : "los ficheros .env"}${covered.length && !exposed.length ? "" : ": los programas del proyecto sí los usan"}.]`,
   ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
 ].join("\n");
 
@@ -311,11 +312,14 @@ async function persistTurn(turn, snapshot, { force = false } = {}) {
 /** Corre el turno con su encierro y su puerta. Donde no arranca sólo se consulta, y se dice una vez por conversación con lo que lo arregla. */
 async function enclosed(turn, operation) {
   const { id, turnId, root, env, waitMs } = turn;
-  const { show } = await readChatProject(root, env);
+  const { show, secrets = false } = await readChatProject(root, env);
   const gate = process.platform === "linux" ? await openGate({ root, handle: gatekeeper({ id, turnId, root, env, wall: () => turn.wall, ...(waitMs ? { waitMs } : {}) }) }) : null;
   try {
-    turn.wall = await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show });
-    if (turn.wall.available) await pinRepository({ root, wall: turn.wall, env });
+    turn.wall = await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show, secrets });
+    if (turn.wall.available) {
+      await pinRepository({ root, wall: turn.wall, env });
+      await tellExposed(turn);
+    }
     else {
       await updateConversation(id, (conversation) => {
         if (conversation.consults === turn.wall.cause) return;
@@ -329,6 +333,16 @@ async function enclosed(turn, operation) {
     await gate?.close();
     await checkProtection(root, { seen: "al terminar un turno del chat", env });
   }
+}
+
+/** Una clave que guarda git no se puede tapar: se dice una vez por conversación. */
+async function tellExposed({ id, env, wall: { exposed = [] } }) {
+  if (!exposed.length) return;
+  await updateConversation(id, (conversation) => {
+    if (conversation.exposed === exposed.join()) return;
+    conversation.exposed = exposed.join();
+    appendMessage(conversation, { role: "notice", kind: "exposed", text: `${exposed.join(", ")} ${exposed.length === 1 ? "parece guardar claves y está" : "parecen guardar claves y están"} en git, así que aquí no ${exposed.length === 1 ? "lo puedo" : "los puedo"} tapar: el agente podría leer${exposed.length === 1 ? "lo" : "los"}.` });
+  }, env);
 }
 
 /** Una señal que se aborta si él pide parar mientras corre una orden suya: la CLI aún no late. */
@@ -430,7 +444,7 @@ async function launch(turn, batch) {
   try {
     result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled }), {
       cwd: root, env: { ...(walled ? { ...wallEnvironment(own.env), ...turn.wall.environment } : own.env), [CHAT_ENV]: id }, ...(walled ? { prefix: turn.wall.agent() } : {}),
-      input: lines.input(`${chatGuide(walled)}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
+      input: lines.input(`${chatGuide(turn.wall)}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
   } finally {
     record = await supervisor.stop();
     await rm(directory, { recursive: true, force: true });

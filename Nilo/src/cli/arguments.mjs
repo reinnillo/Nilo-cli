@@ -17,7 +17,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--later": "later", "--authorize": "authorize",
-  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--deny": "deny", "--brief": "brief",
+  "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--secrets": "secrets", "--no-secrets": "noSecrets", "--deny": "deny", "--brief": "brief",
 });
 
 /**

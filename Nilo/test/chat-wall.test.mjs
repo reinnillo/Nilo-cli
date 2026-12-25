@@ -168,7 +168,7 @@ test("sin encierro el turno sólo consulta y lo dice una vez, con lo que lo arre
 const walls = (() => { try { execFileSync("bwrap", ["--ro-bind", "/", "/", "--unshare-pid", "true"], { stdio: "ignore" }); return process.platform === "linux"; } catch { return false; } })();
 const real = { skip: walls ? false : "bubblewrap no arranca aquí" };
 
-async function walled(t, { waitMs = 15_000 } = {}) {
+async function walled(t, { waitMs = 15_000, before = null } = {}) {
   const data = await project(t);
   const { root, home, env, directory } = data;
   const git = (...args) => execFileSync("git", args, { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -182,6 +182,7 @@ async function walled(t, { waitMs = 15_000 } = {}) {
   if (!existsSync(join(root, ".git"))) git("init", "-q", "-b", "main");
   git("commit", "-q", "--allow-empty", "-m", "inicio");
   git("remote", "add", "origin", "git@github.com:dueno/proyecto.git");
+  await before?.({ root, git });
   // La sesión de GitHub vive fuera del encierro: un `gh` que contesta su token.
   await writeFile(join(directory, "bin", "gh"), '#!/bin/sh\nif [ "$1 $2" = "auth token" ]; then echo token-de-github; else echo "gh $* repo=$GH_REPO token=$GH_TOKEN"; fi\n');
   await chmod(join(directory, "bin", "gh"), 0o755);
@@ -386,6 +387,48 @@ test("OF1: lo permitido corre fuera del encierro una vez, con los ficheros que s
   assert.doesNotThrow(() => process.kill(left, 0));
   process.kill(left);
   assert.deepEqual(await readdir(join(env.NILO_HOME, "chat/orders")), []);
+});
+
+test("EV1: las claves del proyecto no las lee ni una orden ni un programa, salvo que él las permita", real, async (t) => {
+  const { sh, git, root, env, wall } = await walled(t, { before: async ({ root, git }) => {
+    await mkdir(join(root, "api/node_modules/x"), { recursive: true });
+    for (const [path, text] of [[".env", "CLAVE=uno"], ["api/.env.prod", "CLAVE=dos"], ["api/tls.key", "CLAVE=tres"], [".env.example", "CLAVE=plantilla"], ["api/node_modules/x/.env", "CLAVE=ajena"], [".env.compartida", "CLAVE=en-git"], ["real.conf", "CLAVE=cuatro"], [".gitignore", ".env\n*.key\n.env.prod\nnode_modules\n.env.enlace\n"]]) await writeFile(join(root, path), text);
+    await symlink("real.conf", join(root, ".env.enlace"));
+    git("add", ".env.compartida", ".env.example", ".gitignore");
+    git("commit", "-qm", "ficheros");
+  } });
+  assert.deepEqual([wall.covered, wall.exposed], [[".env", ".env.enlace", "api/.env.prod", "api/tls.key"], [".env.compartida"]]);
+  const before = git("status", "--short");
+  const seen = await sh("cat .env api/.env.prod api/tls.key .env.enlace real.conf; node -e 'console.log(require(\"fs\").readFileSync(\".env\", \"utf8\"))'; cat .env.example .env.compartida; echo x > .env; mv .env otro; rm -f api/tls.key; true");
+  assert.doesNotMatch(seen.stdout, /uno|dos|tres|cuatro/);
+  assert.match(seen.stdout, /nilo chat:project --secrets[\s\S]*plantilla[\s\S]*en-git/);
+  assert.equal(git("status", "--short"), before);
+  assert.deepEqual(await Promise.all([".env", "api/.env.prod", "api/tls.key"].map((path) => readFile(join(root, path), "utf8"))), ["CLAVE=uno", "CLAVE=dos", "CLAVE=tres"], "lo de fuera queda intacto");
+  assert.doesNotMatch((await execute(wall.order(root), ["cat", ".env"], { cwd: root, env: wallEnvironment(env) })).stdout, /uno/, "ni la orden permitida");
+
+  assert.equal((await configureChatProject({ project: root, secrets: true, env })).secrets, true);
+  const open = await openWall({ root, env, secrets: (await readChatProject(root, env)).secrets });
+  t.after(() => open.close());
+  assert.equal((await execute(open.agent(), ["cat", ".env"], { cwd: root, env: wallEnvironment(env) })).stdout, "CLAVE=uno");
+  assert.equal((await configureChatProject({ project: root, secrets: false, env })).secrets, false);
+});
+
+test("EV1: el agente sabe qué está tapado y cómo se permite, y una clave que guarda git se avisa una vez", async (t) => {
+  const { root, env } = await project(t);
+  const { id } = await openConversation({ project: root, env });
+  const turns = [];
+  // La CLI falsa corre fuera: lo que se mira es lo que se le dice.
+  const enclose = async ({ secrets }) => ({ available: true, covered: secrets ? [] : [".env", "api/.env.prod"], exposed: [".env.compartida"], agent: () => undefined, order: () => ({ command: "false", args: [] }), environment: { FAKE_CLI_LOG: env.FAKE_CLI_LOG } });
+  const detach = async () => { turns.push(runTurn({ conversationId: id, env, enclose, beatMs: 50, pollMs: 50 })); };
+  for (const text of ["Hola", "Sigue"]) { await sendMessage(id, { text }, { env, detach }); await Promise.all(turns); }
+  await configureChatProject({ project: root, secrets: true, env });
+  await sendMessage(id, { text: "Otra" }, { env, detach });
+  await Promise.all(turns);
+  const heard = (await readFile(join(env.FAKE_CLI_LOG, "calls.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line).stdin).filter(Boolean);
+  assert.match(heard[0], /tapados y no se pueden leer: \.env, api\/\.env\.prod\.[^\n]*nilo chat:project --secrets/);
+  assert.match(heard[0], /No leas ni enseñes \.env\.compartida/);
+  assert.doesNotMatch(heard.at(-1), /tapados/);
+  assert.equal((await readConversation(id, env)).messages.filter((message) => message.kind === "exposed").length, 1);
 });
 
 test("un permiso que llega tarde corre la orden y su resultado abre el turno siguiente", real, async (t) => {

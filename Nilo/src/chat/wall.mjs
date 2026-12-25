@@ -11,6 +11,7 @@ import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
 import { ACCOUNT_CREDENTIALS, accountFile, machinePaths, namedAccounts } from "#autonomy/machine";
 import { chatPaths } from "#chat/conversation";
+import { secretFiles } from "#chat/secrets";
 
 /**
  * El encierro de un turno de chat (CH2, 1.7.5): dentro, el agente ve y cambia su
@@ -21,6 +22,7 @@ import { chatPaths } from "#chat/conversation";
  * CLIs con su sesión, el estado de Nilo sin sus conversaciones y las cachés de npm y
  * pnpm. No entran la carpeta personal, otros proyectos, `/run` (Docker, systemd) ni la
  * cuenta de GitHub, que sólo tiene la orden que el propietario permite (`#chat/gate`).
+ * Los ficheros con claves del proyecto se ven vacíos, salvo que él los permita (EV1, 1.8.0).
  *
  * Lo que una sesión sin encierro ejecutaría después (ajustes, hooks, skills, plugins)
  * entra de sólo lectura: si no, lo escrito aquí saldría de aquí.
@@ -178,9 +180,10 @@ async function explainFailure(env, output) {
  * Prepara el encierro de un turno y comprueba que arranca. Devuelve `available: false` con la causa, o:
  * - `agent(cwd)`: lo que va delante de la CLI (`runCli`, `prefix`), con la puerta puesta;
  * - `order(cwd)`: lo que va delante de una orden que el propietario permitió: el proyecto, sin las CLIs ni la puerta;
- * - `environment`, lo que el entorno del agente lleva de más, y `close()`.
+ * - `environment`, lo que el entorno del agente lleva de más, y `close()`;
+ * - `covered` y `exposed`, los ficheros con claves que tapó y los que no puede tapar, porque los guarda git.
  */
-export async function openWall({ root, env = process.env, door = null, shown = [], platform = process.platform } = {}) {
+export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, platform = process.platform } = {}) {
   if (platform !== "linux") return unavailable("platform", `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
   const home = real(env.HOME || homedir()) ?? homedir();
   const nilo = machinePaths(env).home;
@@ -232,12 +235,13 @@ export async function openWall({ root, env = process.env, door = null, shown = [
         if (first) gate.push(...show(first, `${WALL_REAL}/${name}`), ...[first, ...others].flatMap((place) => show(join(door, name), place)));
       }
     }
-    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...await protections(root), ...gate, ...last];
-    const order = [...base, ...bind(root), ...last];
+    const keys = secrets ? { mounts: [], covered: [], exposed: [] } : await coverSecrets(root, scratch, env);
+    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...await protections(root), ...keys.mounts, ...gate, ...last];
+    const order = [...base, ...bind(root), ...keys.mounts, ...last];
     const prefix = (mounts) => (cwd = root) => ({ command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
     if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
-    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, close };
+    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, covered: keys.covered, exposed: keys.exposed, close };
   } catch (error) {
     await close();
     throw error;
@@ -263,6 +267,29 @@ async function protections(root) {
   }
   for (const path of [join(root, ".mcp.json"), join(root, ".git", "hooks")]) if (existsSync(path)) mounts.push(...show(path));
   return mounts;
+}
+
+/**
+ * Tapa los ficheros con claves del proyecto (EV1, 1.8.0), para el agente y para la orden
+ * que se permitió. Uno que guarda git no se puede: lo vería cambiado y un commit lo
+ * borraría.
+ */
+async function coverSecrets(root, scratch, env) {
+  const cover = join(scratch, "tapado");
+  await writeFile(cover, "# Nilo tapa este fichero en el chat, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n");
+  const found = { mounts: [], covered: [], exposed: [] };
+  const seen = new Set();
+  for (const path of await secretFiles(root)) {
+    // Un enlace se tapa donde está lo que enseña; si eso está fuera del proyecto, el agente no llega.
+    const at = real(path);
+    if (!at || !inside(at, real(root)) || seen.has(at)) continue;
+    seen.add(at);
+    const { code } = await runCli("git", ["ls-files", "--error-unmatch", "--", basename(at)], { cwd: dirname(at), env, timeoutMs: 10_000 });
+    const name = path.slice(root.length + 1);
+    if (code === 0) found.exposed.push(name);
+    else { found.covered.push(name); found.mounts.push("--ro-bind", cover, at); }
+  }
+  return found;
 }
 
 /** Una ruta que el propietario quiere enseñar dentro del encierro (`chat:project --show`), o por qué no se puede. */

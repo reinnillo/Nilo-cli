@@ -585,7 +585,8 @@ export async function runCli(args) {
   if (command === "chat:project") {
     const { configureChatProject } = await import("#chat/projects");
     if (options.allow && options.deny) throw new Error("CHAT-PROJECT: elige --allow o --deny");
-    printJson(await configureChatProject({ project: options.project, open: options.allow ? true : options.deny ? false : null, show: options.show ?? null, hide: options.hide ?? null }));
+    if (options.secrets && options.noSecrets) throw new Error("CHAT-PROJECT: elige --secrets o --no-secrets");
+    printJson(await configureChatProject({ project: options.project, open: options.allow ? true : options.deny ? false : null, secrets: options.secrets ? true : options.noSecrets ? false : null, show: options.show ?? null, hide: options.hide ?? null }));
     return;
   }
   if (command === "chat:notify") {

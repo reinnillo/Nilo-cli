@@ -1,5 +1,5 @@
 import { INSPECT_DENY } from "#autonomy/unattended";
-import { SECRET_READ_RULES } from "#governance/delicate-actions";
+import { SECRET_RULES } from "#chat/secrets";
 
 /**
  * Cómo se le habla a cada CLI en un turno de chat y cómo se lee lo que va
@@ -37,18 +37,15 @@ function unwrap(command) {
 const text = (value) => (typeof value === "string" && value.trim() ? [{ kind: "text", text: value }] : []);
 const attached = (prompt, images) => (images.length ? `${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
 
-/** Los ficheros con claves de un proyecto. `.env.example` no está: se escribe para leerse. */
-const SECRET_FILES = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", ".env.staging", ".env.test"];
-
 /**
  * Las reglas de Claude en un turno. Encerrado, no se le pregunta nada: el límite es el
- * encierro. Los `.env` se niegan a sus herramientas de lectura, que es una regla y no un
- * muro: los programas del proyecto los leen. Sin encierro, sólo consulta.
+ * encierro. Los ficheros con claves se niegan a sus herramientas de lectura, que es una
+ * regla y no un muro: el muro los tapa (EV1, 1.8.0). Sin encierro, sólo consulta.
  */
 export const chatPermissions = (walled) => (walled ? {
   allow: ["Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Skill", "TodoWrite"],
-  deny: [...SECRET_FILES.flatMap((name) => [`Read(**/${name})`, `Edit(**/${name})`]), ...SECRET_READ_RULES, "Edit(**/*.pem)"],
-} : { deny: [...INSPECT_DENY, ...SECRET_READ_RULES] });
+  deny: [...SECRET_RULES],
+} : { deny: [...INSPECT_DENY, ...SECRET_RULES] });
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({

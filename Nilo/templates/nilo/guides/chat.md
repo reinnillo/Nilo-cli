@@ -32,6 +32,10 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
   enseña. De la salida se tapan las claves de los `.env` del proyecto; una de otro sitio podría verse. Sin `sudo`.
 - Lo que lee es lo que se ejecuta, palabra por palabra. Una orden que no se le puede enseñar entera (con algo que parece
   una clave, caracteres que no se ven o un hueco muy largo) se rechaza sin preguntarle, con lo que hay que cambiar.
+- Los ficheros con claves del proyecto (`.env`, `*.key`…) están tapados para el agente y para lo que ejecuta en el
+  encierro; las plantillas (`.env.example`) no. Si unas pruebas no arrancan sin ellos, el propietario lo permite, en la
+  carpeta de ese proyecto, con `nilo chat:project --secrets`. No se tapa una clave guardada en git, con otro nombre o en
+  su historial. En Windows y Mac, donde no hay encierro, sólo queda la regla de no leerlos.
 - Un permiso se contesta con su botón o, si el canal no tiene, con el número que lleva (`sí 12`). Contestar a uno
   viejo nunca permite otro nuevo.
 - Lo que escribió hace más de una hora con el equipo apagado no se ejecuta sin preguntarle.

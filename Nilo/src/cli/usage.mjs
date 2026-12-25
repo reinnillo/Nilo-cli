@@ -178,8 +178,9 @@ Uso:
     Habla con Nilo desde tu celular: conecta un canal en tu terminal, paso a paso. Sin CANAL ensena los que hay.
   nilo chat:disconnect [CANAL]
     Corta un canal: Nilo deja de leerlo en el acto y anula su acceso. Tus conversaciones siguen en este equipo.
-  nilo chat:project [--allow|--deny] [--show RUTA] [--hide RUTA] [--project PATH]
+  nilo chat:project [--allow|--deny] [--secrets|--no-secrets] [--show RUTA] [--hide RUTA] [--project PATH]
     Abre este proyecto al chat (--allow) o lo cierra (--deny); ninguno se alcanza hasta que lo abres. Desde el chat el agente ve su proyecto y nada mas. --show le ensena otra carpeta de solo lectura (un gestor de paquetes en tu carpeta personal); --hide la quita.
+    Los ficheros con claves del proyecto (.env, *.key...) estan tapados para el; --secrets los deja leer a sus programas, si por ejemplo las pruebas no arrancan sin ellos, y --no-secrets los vuelve a tapar.
   nilo chat:notify [--only questions,endings,accounts|--all|--off] [--brief|--full]
     Que te escribe Nilo sin que preguntes: las preguntas que esperan tu decision, lo que termina mientras no estas y las cuentas sin cupo o sin sesion. Por defecto, todo. --brief no ensena la pregunta en el aviso, solo que hay una.
   nilo chat:status

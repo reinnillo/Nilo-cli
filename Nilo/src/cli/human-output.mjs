@@ -160,7 +160,8 @@ const FORMS = Object.freeze({
   "chat:connect": (value) => [{ status: "ok", text: `${value.name} está conectado: ya puedes escribirle a Nilo` }, { pairs: [["te escribe", value.account], ["obedece a", value.owner], ["proyectos", value.projects.join(", ")]] },
     value.next ? { next: value.next, text: "Falta abrir un proyecto. En su carpeta:" } : null],
   "chat:project": (value) => [value.open ? { status: "ok", text: `${value.project} está abierto al chat` } : { status: "info", text: `${value.project} no se alcanza desde el chat` },
-    some(value.show) ? { title: "Además del proyecto, el agente ve" } : null, some(value.show) ? { list: value.show } : null, value.open ? null : { next: "nilo chat:project --allow", text: "Para abrirlo:" }],
+    some(value.show) ? { title: "Además del proyecto, el agente ve" } : null, some(value.show) ? { list: value.show } : null,
+    value.secrets ? { status: "warn", text: "Los programas del proyecto leen ahí sus ficheros con claves. Para taparlos: nilo chat:project --no-secrets" } : null, value.open ? null : { next: "nilo chat:project --allow", text: "Para abrirlo:" }],
   "chat:notify": (value) => [noticeLine(value), { next: "nilo chat:notify --only questions", text: "Para elegir (questions, endings, accounts), por ejemplo sólo las preguntas:" }],
   "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
     : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
