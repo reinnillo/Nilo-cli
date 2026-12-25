@@ -19,7 +19,8 @@ import { technicalFragments } from "#core/plain-language";
 import { recordProbe } from "#knowledge/probes";
 import { readExplorationFinding, recordExplorationFinding } from "#knowledge/findings-ledger";
 import { classifiedFixture, classifierSession } from "./support/exploration.mjs";
-import { EXPLORATION_INITIATIVE, applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
+import { applyExploration, classifyExploration, startExploration, verifyExploration } from "#knowledge/explore";
+import { EXPLORATION_INITIATIVE } from "#knowledge/exploration-gate";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-gate-explorar-${process.pid}`);
 /**

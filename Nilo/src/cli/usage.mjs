@@ -476,60 +476,24 @@ Uso:
     Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Se reservan al UI/UX salvo una
     unit developer visual:false sin señales visuales (config.ui.visual_signals amplía las predeterminadas).
   nilo work:add --from FILE --session-id ID [--dry-run] [--project PATH]
-    La unit en un JSON del proyecto: goal, kind, risk, deliverable, placement {initiative, phase, block},
-    depends_on, security y, con kind=code, visual (true: UI/UX; false: lógica sin señales visuales),
-    code_unit sin id (objeto o ruta) y execution_profile {deterministic,
-    ambiguity, architecture_dependency, justification}. Cada nivel de placement es el numero de un nodo existente
-    ("P-000") o uno nuevo con sus campos: fase {title, kind, deliverable, exit_criteria} o bloque
-    {title, scope: [rutas]}. Nilo asigna la referencia (<initiative>/U-000) y los
-    numeros de los nodos nuevos, y la salida los devuelve (ref, path). Con kind=code, read_set,
-    write_set, acceptance, tests y assigned_role se derivan del code_unit; si vienen, deben coincidir. Valida todo y
-    devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y un ejemplo. --dry-run no escribe.
-    code_unit.intent "refactor" es una reorganización: conserva el comportamiento y su aceptación pasa en la base y
-    en el candidato. Una unit change que escribe un archivo con hallazgo de estructura abierto (nilo inspect) depende
-    antes de una unit refactor de su initiative que lo cubra, o lleva structure_decision: por qué no se reorganiza
-    ahora (WORK-HOTSPOT-UNADDRESSED). Lo decide la sesión, sin firma del propietario.
-    Una unit visual:true con riesgo high, critical o l5 declara code_unit.acceptance.visual_evidence: el directorio
-    donde test_command deja capturas, consola y peticiones fallidas. La aceptación exige archivos y el auditor los juzga.
-    FILE, como todo fichero de entrada, es absoluto o relativo al directorio actual y cae dentro de la instalacion;
-    la ruta del code_unit que nombra es relativa a la raiz. Sin risk, la unit toma el minimo que exige su alcance.
-    definition_review.scope_notes dice que parte de cada write recorta un forbidden.
-    Planifica la sesion del orchestrator, con su sesion como autoridad (el hook completa --session-id): cualquier
-    unit de cualquier initiative. created_by guarda la sesion. --agent-id, --claim-id, --delegation-id y
-    --planning-context ya no planifican (PLANNING-AUTHORITY-PLANNER-RETIRED).
-  nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--stream ID --stream-title TEXT] [--initiative-purpose TEXT --initiative-release TEXT] [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT] [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
-    Ubicacion obligatoria del modelo: --initiative y, por nivel, el numero de un nodo existente (--phase P-000)
-    o uno nuevo con su titulo (--phase-title TEXT). Una initiative nueva declara el unico problema que resuelve
-    (--initiative-purpose) y que ve el propietario en produccion cuando termina, sin las demas (--initiative-release);
-    en --from, initiative_purpose e initiative_release. Una fase nueva declara su tipo (--phase-kind exploracion|planeacion|
-    diseno|desarrollo|verificacion|entrega) y solo admite las units de ese tipo: rol, kind y deliverable (PHASE-KIND-MISMATCH).
-    Las fases se trabajan en orden del arbol: una no se abre hasta que la anterior esta en DONE (WORK-PHASE-NOT-OPEN).
-    Una fase nueva declara tambien lo que produce y cuando termina; un bloque, las rutas que cubre, y toda unit
-    suya escribe dentro (WORK-TREE-SCOPE). Sin topes ni minimo: un bloque de una sola unit se lanza y se audita. El arbol es
-    initiative, fase, bloque y unit: --session y su declaracion se rechazan (UNIT-PLACEMENT-SESSION-RETIRED).
-    Una unit general declara --assigned-role con un rol que su fase admita.
-    Cada entrega de código se juzga en cuanto llega: la de riesgo alto, un auditor (code:block:audit); las demás,
-    su aceptación (code:block:accept). Con la última, el bloque se comprueba junto.
-    Nilo numera los nodos nuevos y asigna la referencia de la
-    unit (<initiative>/U-000); no hay --id. Omitir la ubicacion se rechaza con UNIT-PLACEMENT-REQUIRED. Una
-    initiative nueva se nombra con un slug que dice que es (creacion-componente-btnSubmint).
-    [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID]
-      Con --kind code el rol es developer aunque se omita --assigned-role; otro rol se rechaza.
-    [--deliverable code|report]
-      Que entrega la unit. Un informe o analisis (juicio escrito) sube el tier de
-      razonamiento de quien la trabaje: el tier de ejecucion resuelve bien codigo
-      mecanico y mal una entrega cuya dificultad es separar lo ejecutado de lo
-      leido. kind=code no admite deliverable=report: un informe no se audita
-      ejecutando acceptance.test_command.
-    Perfil de ejecucion (obligatorio con --kind code): el arnes deriva archivos, modulos, comando y ruta del
-    code_unit; quien planifica declara solo lo semantico, con justificacion.
+    Crea una unit desde un JSON: goal, kind, risk, deliverable, depends_on, security, placement {initiative, phase,
+    block} y, con kind=code, visual, code_unit sin id (objeto o ruta) y execution_profile. Cada nivel de placement es
+    el número de un nodo existente ("P-000") o uno nuevo con sus campos: fase {title, kind, deliverable,
+    exit_criteria}, bloque {title, scope: [rutas]}. Nilo numera los nodos y la unit, y los devuelve (ref, path).
+    FILE cae dentro de la instalación. Devuelve todos los errores juntos (WORK-ADD-INVALID), cada uno con su campo y
+    un ejemplo; --dry-run valida sin escribir. Qué va en cada campo y cómo partir el trabajo: nilo guide planning.
+  nilo work:add --goal TEXT --kind general|code --session-id ID --initiative SLUG [--stream ID --stream-title TEXT]
+    [--initiative-purpose TEXT --initiative-release TEXT]
+    [--phase P-000|--phase-title TEXT --phase-kind KIND --phase-deliverable TEXT --phase-exit-criteria TEXT]
+    [--block B-000|--block-title TEXT --block-scope PATH...] [--risk LEVEL] [--read PATH] [--write PATH]
+    La misma unit con flags. La ubicación es obligatoria (UNIT-PLACEMENT-REQUIRED): la initiative y, por nivel, un
+    nodo existente o uno nuevo. No hay --id: la referencia la asigna Nilo.
+    [--code-unit PATH] [--assigned-role ROLE] [--depends-on ID] [--deliverable code|report]
+    [--accept TEXT] [--test COMMAND]
+      Con --kind code el rol es developer aunque se omita; una general declara el suyo.
     [--deterministic true|false --ambiguity low|medium|high --architecture-dependency true|false]
     [--profile-justification TEXT] [--acceptance-isolated TEXT] [--independent-of ID=TEXT]
-      --acceptance-isolated justifica que la aceptación no lee lo que cambian las demás units (acceptance-broad y
-      acceptance-collision); --independent-of (repetible), que no depende de lo que escribe esa unit (missing-dependency).
-      Rutina (execution) solo si el codigo es acotado (<= 3 archivos, un modulo), su aceptacion es un comando,
-      la ambiguedad es baja y no depende de arquitectura; cualquier otra senal sube a control.
-    [--accept TEXT] [--test COMMAND]
+      El perfil de ejecución, obligatorio con --kind code.
     [--security-mode passive|active] [--security-phase discovery|mitigation-retest]
     [--surface NAME] [--rollback TEXT] [--safe-test COMMAND]
   nilo work:quick --session-id ID --goal TEXT --file FILE [--file FILE...] --test COMMAND [--accept TEXT...] [--read PATH...]
@@ -1026,12 +990,12 @@ const SYNTAX_TOKENS = [/^--[a-z0-9-]+$/, /^[A-Z0-9_:=.,/|<>-]+$/, /^[a-z0-9._-]+
 
 /**
  * ¿Continúa esta línea la sintaxis del comando de arriba? Sólo si empieza por un
- * flag y cada palabra es un flag, un marcador o el valor del flag que la precede;
+ * flag y cada palabra es un flag, un marcador o el valor del flag que la precede (`P-000|--phase-title TEXT` son dos);
  * una frase que empieza por un flag (`--model debe coincidir...`) es prosa.
  */
 function usageContinuation(line) {
   if (!/^ {4}[[(]?--/.test(line)) return false;
-  const tokens = line.trim().replace(/[[\]()]/g, " ").split(/\s+/).filter(Boolean);
+  const tokens = line.trim().replace(/[[\]()]|\|(?=--)/g, " ").split(/\s+/).filter(Boolean);
   return tokens.every((token, index) => SYNTAX_TOKENS.some((pattern) => pattern.test(token))
     || (/^[a-z0-9-]+$/.test(token) && /^--/.test(tokens[index - 1] ?? "")));
 }

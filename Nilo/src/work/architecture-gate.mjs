@@ -10,6 +10,7 @@ import { isClosed } from "#work/unit-states";
 import { architectureAlternatives, baselineSummary, declaredBy, detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
 import { ARCHITECTURES, ECOSYSTEM_CONTRACT, appKey, architectureOfChoice, architectureQuestionKey, composeContract, resolveContractTool, composeEcosystemContract, contractHistory, contractProblems, ecosystemApps, recordAdoptionUnit, revertArchitectureContract,
   listArchitectureContracts, readArchitectureContract, writeArchitectureContract } from "#quality/architecture";
+import { answeredInOwnWords } from "#work/architecture-question";
 
 /**
  * Del Human-Gate al contrato de arquitectura (A1, 22.8.0). La pregunta la
@@ -58,15 +59,6 @@ function targetOf(root, key) {
   const app = ecosystemApps(root).find((entry) => appKey(entry.directory) === match[2]);
   return app ? { scope: "app", app, change } : { scope: "app", app: null, key: match[2], change };
 }
-
-
-/**
- * ¿Respondió el propietario con texto propio, sin elegir una opción? `apply` no
- * puede convertirlo en contrato, así que esa pregunta no cuenta como hecha y la
- * app vuelve a necesitar la suya (AQ1, 1.4.1): antes, su clave bastaba para que
- * `next` no la pidiera nunca más.
- */
-const answeredInOwnWords = (question) => Boolean(question.answer) && typeof question.answer.choice !== "string";
 
 /**
  * Lo planificado de cada app (AQ1, 1.4.1): las rutas que escriben las units sin
@@ -370,20 +362,6 @@ export async function proposeArchitecture({ project = ".", sessionId, app = null
   return { asked: written ? written.questions.slice(-questions.length).map((question) => ({ question: question.id, key: question.key, header: question.header })) : [],
     detections, crossings, ...(planned.without.length ? { planned_without_app: planned.without } : {}),
     then: questions.length ? "pregúntalo al propietario en el lote del Human-Gate (nilo human-gate:list); con sus respuestas, nilo architecture:apply" : "no hay nada nuevo que preguntar" };
-}
-
-/**
- * Las apps a las que todavía no se les ha preguntado su arquitectura (A2): sin
- * contrato y sin pregunta pendiente. Lo lee `next` para proponerlo a la sesión
- * del propietario; mientras tanto la app trabaja como hoy.
- */
-export async function architectureQuestionDue(root) {
-  const apps = ecosystemApps(root);
-  if (!apps.length) return null;
-  const contracts = await listArchitectureContracts(root);
-  const keys = new Set((await readHumanGate(root, PROJECT_GATE)).questions.filter((question) => !answeredInOwnWords(question)).map((question) => question.key));
-  const due = apps.filter((app) => !contracts.some((contract) => contract.app === app.directory) && !keys.has(architectureQuestionKey(app.directory)));
-  return due.length ? { apps: due.map((app) => app.directory) } : null;
 }
 
 /** `nilo architecture:show [--app DIR]`: el contrato de una app, o de cada app y del ecosistema, y qué apps no lo tienen. */

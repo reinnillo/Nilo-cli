@@ -5,7 +5,8 @@ import { createComposedUnit } from "#work/work-items";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { EXPLORATION_GROUPS, listExplorationFindings } from "#knowledge/findings-ledger";
-import { EXPLORATION_INITIATIVE, EXPLORATION_SCOPE, explorerAcceptance } from "#knowledge/explore";
+import { EXPLORATION_SCOPE, explorerAcceptance } from "#knowledge/explore";
+import { EXPLORATION_INITIATIVE } from "#knowledge/exploration-gate";
 import { INSPECTION_INITIATIVE, inspectionBaseline, nextInspectionId, openModelInspection, readInspections, writeInspection } from "#knowledge/inspection-runs";
 
 /**

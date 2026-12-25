@@ -1,17 +1,19 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, sha256 } from "#core/json";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { sha256 } from "#core/json";
+import { resolveProject } from "#core/paths";
 import { readProbe, runProbe } from "#knowledge/probes";
 import { appendRun, currentRun, updateRun } from "#knowledge/exploration-runs";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { explorationOutputs } from "#knowledge/exploration-outputs";
-import { reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
-import { AUTHORIZE, addQuestions, linkAuthorization, pendingQuestions, readHumanGate, requireAuthorization } from "#work/human-gate";
+import { writeExplorationReport } from "#knowledge/exploration-report";
+import { AUTHORIZE, addQuestions, linkAuthorization, readHumanGate, requireAuthorization } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
 import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
 import { DIMENSIONS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
+import { sentence } from "#knowledge/findings-ledger";
+import { EXPLORATION_INITIATIVE } from "#knowledge/exploration-gate";
 
 /**
  * `nilo explore` (E2, 18.0.0): el paso que entiende el proyecto contra lo que
@@ -32,7 +34,6 @@ import { DIMENSIONS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS, annotateExplorat
  * la anterior (S2).
  */
 
-export const EXPLORATION_INITIATIVE = "exploracion-proyecto";
 /** Lo que la initiative de exploración declara (19.0.0): qué resuelve y qué ve el propietario cuando termina. */
 const EXPLORATION_DECLARATIONS = Object.freeze({
   initiativePurpose: "Conocer el proyecto existente y limpiar lo que el propietario autorice",
@@ -126,7 +127,6 @@ const HEADERS = Object.freeze({ "publicado-sin-registrar": "Publicado", "migraci
 
 export const IMPROVEMENT_OPTIONS = Object.freeze({ take: "Llevarla al trabajo", later: "Más adelante", drop: "Descartarla" });
 
-const sentence = (value) => String(value ?? "").trim().replace(/[.\s]+$/, "");
 /** La clave de su pregunta: por ella Nilo la reencuentra (las claves del gate van en minúsculas). */
 export const findingKey = (finding) => `explore:${finding.id.toLowerCase()}`;
 
@@ -418,28 +418,3 @@ export async function verifyExploration({ project = ".", findings: ids = [], exe
   return { ok: results.every((result) => result.ok), results };
 }
 
-/**
- * Lo que la exploración pide al flujo (F1, 18.0.0), para `next`:
- *
- * - `required`: una instalación nueva (`exploration.mandatory`, que fija `init`)
- *   sin informe sólo trabaja la exploración. Con el informe escrito, la
- *   limpieza pendiente es trabajo como cualquier otro y no retiene nada.
- * - `proposed`: en una instalación anterior, o sin corrida, se propone sin
- *   parar lo que está en curso.
- * - lo que espera al planner (`apply`), el informe viejo (`stale`) y las
- *   mejoras aprobadas que todavía no son un pedido (`requests`).
- */
-export async function explorationGate(root) {
-  const config = await readJson(harnessPaths(root).config).catch(() => null);
-  const mandatory = config?.exploration?.mandatory === true;
-  const report = await reportStatus(root);
-  const open = Boolean(await readInitiativeTree(root, EXPLORATION_INITIATIVE));
-  const run = await currentRun(root);
-  const findings = await listExplorationFindings(root);
-  const pending = new Set(pendingQuestions(await readHumanGate(root, EXPLORATION_INITIATIVE)).map((question) => question.id));
-  const asked = run ? findings.filter((finding) => finding.run === run.id && finding.gate) : [];
-  return { mandatory, required: mandatory && !report.exists, open, report, run: run?.id ?? null,
-    apply: Boolean(open && run?.classified_at && !run.applied_at && asked.every((finding) => !pending.has(finding.gate.question_id))) ? run.planning_unit : null,
-    requests: findings.filter((finding) => finding.decision === "approved" && !finding.request)
-      .map((finding) => ({ finding: finding.id, title: finding.title, record: `nilo explore:finding --id ${finding.id} --request SLUG` })) };
-}

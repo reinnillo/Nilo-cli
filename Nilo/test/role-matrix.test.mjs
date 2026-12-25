@@ -609,7 +609,8 @@ test("L1: todo modelo de la matriz y de las delegaciones guardadas tiene clase, 
  * registraba otro.
  */
 test("L2: rol × riesgo × perfil instalado × host: lo registrado es lo que se lanza, o la delegación dice qué no se aplicó", async () => {
-  const { HOST_LAUNCH, delegationLaunch, launchSettings } = await import("#agents/agents");
+  const { delegationLaunch } = await import("#agents/agents");
+  const { HOST_LAUNCH, launchSettings } = await import("#agents/launch-settings");
   const { RISK_LEVELS } = await import("#work/unit-definition");
   const withoutEffort = { ...HOST_LAUNCH["claude-code"], arguments: HOST_LAUNCH["claude-code"].arguments.filter((name) => name !== "effort") };
   for (const role of DELEGATE_ROLE_IDS) {

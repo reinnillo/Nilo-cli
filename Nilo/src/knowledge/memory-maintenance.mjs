@@ -2,20 +2,14 @@ import { scanChangedSources } from "#knowledge/entry-files";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial, SENSITIVE_NAMES } from "#core/untrusted-text";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, withMemoryNeighbors } from "#knowledge/memory";
-import { memoryReviewCandidates, memoryReviewDue, memoryReviewFingerprint, rememberJudged } from "#knowledge/memory-review";
+import { memoryReviewCandidates, memoryReviewFingerprint, rememberJudged } from "#knowledge/memory-review";
 import { applyMemoryTransaction, recoverMemoryTransaction } from "#knowledge/memory-transaction";
-
-const maintenanceDir = (root) => join(harnessPaths(root).runtime, "memory-maintenance");
-const statePath = (root) => join(maintenanceDir(root), "state.json");
-const reviewPath = (root, id) => {
-  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("MEMORY-REVIEW-ID: identificador de revisión inválido");
-  return join(maintenanceDir(root), "reviews", `${id}.json`);
-};
+import { maintenanceDir, pendingMemoryReview, readOptional, reviewPath, statePath } from "#knowledge/memory-maintenance-status";
 
 /** Lo observado de cada fuente citada y, de lo nuevo, si alguna cambió y qué entradas la citan. */
 function sourceObservations(previous, scan) {
@@ -29,10 +23,6 @@ function sourceObservations(previous, scan) {
   return { observed, changed: names.size > 0, names: [...names] };
 }
 
-async function readOptional(path) {
-  try { return await readJson(path); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
-}
-
 async function measureMemoryIndex(root) {
   let bytes;
   try { bytes = await readFile(memoryPaths(root).index); }
@@ -40,17 +30,6 @@ async function measureMemoryIndex(root) {
   const text = bytes.toString("utf8");
   const lines = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
   return { exists: true, bytes: bytes.length, lines };
-}
-
-export async function pendingMemoryReview(root) {
-  const state = await readOptional(statePath(root));
-  if (!state?.pending) return null;
-  const review = await readOptional(reviewPath(root, state.pending));
-  if (!review) throw new Error("MEMORY-REVIEW-MISSING: falta la revisión pendiente; no se inició otra");
-  if (!["awaiting_review", "applying", "completed", "restored", "cancelled"].includes(review.status)) {
-    throw new Error("MEMORY-REVIEW-INVALID: el estado de la revisión pendiente no se reconoce");
-  }
-  return ["awaiting_review", "applying"].includes(review.status) ? review : null;
 }
 
 const publicReview = (review) => {
@@ -92,32 +71,6 @@ export async function showMemoryReview({ project = ".", id } = {}) {
   const review = await readOptional(reviewPath(root, id));
   if (!review) throw new Error("MEMORY-REVIEW-NOT-FOUND: no hay revisión con ese identificador");
   return publicReview(review);
-}
-
-/** Es una propuesta de baja prioridad: consultar el estado no lanza agentes ni escribe. */
-export async function memoryMaintenanceStatus(root, { now = Date.now(), readOnly = false } = {}) {
-  const pending = await pendingMemoryReview(root);
-  if (pending) return { due: true, review: pending.id, last_dispatched_at: pending.last_dispatched_at ?? null, step: { do: "Terminar la revisión de memoria", maintenance: "memory",
-    command: "nilo memory:review:finish --response .Nilo/runtime/planning/memory-review-response.json",
-    why: "lee nilo memory:review, contrasta cada par y sus fuentes, escribe el juicio JSON indicado por la guía knowledge-placement y aplica el resultado" } };
-  let previous = await readOptional(statePath(root));
-  if (previous?.pending) {
-    const completed = await readOptional(reviewPath(root, previous.pending));
-    if (completed?.completed_at) previous = { ...previous, reviewed_at: completed.completed_at, fingerprint: completed.fingerprint_after ?? completed.fingerprint, source_pending: false };
-    else if (completed?.status === "cancelled") previous = { ...previous, source_pending: true };
-  }
-  const entries = await memoryEntries(root, { readOnly });
-  const due = memoryReviewDue(entries, previous, now);
-  if (!due.due && previous?.source_pending) return { due: true, reason: "sources_changed", step: { do: "Revisar la memoria del proyecto", maintenance: "memory",
-    command: "nilo memory:review", why: "una fuente citada cambió desde la revisión anterior" } };
-  const checkedAt = Date.parse(previous?.checked_at ?? "");
-  if (!due.due && entries.some((entry) => entry.sources.some((source) => source.sha256)) && Number.isFinite(checkedAt) && now - checkedAt >= 3_600_000) {
-    return { due: true, reason: "source_check", step: { do: "Comprobar fuentes de la memoria", maintenance: "memory", command: "nilo memory:review:check",
-      why: "venció la comprobación acotada de fuentes, sin llamar a un agente" } };
-  }
-  if (!due.due) return null;
-  return { due: true, reason: due.reason, step: { do: "Revisar la memoria del proyecto", maintenance: "memory", command: "nilo memory:review",
-    why: `la revisión de memoria está pendiente (${due.reason}); prepara candidatos y deja las dudas sin fusionar` } };
 }
 
 /** Limita el lanzamiento desatendido; una sesión del propietario puede continuarla en cualquier momento. */

@@ -10,7 +10,8 @@ import { listNotes, showNotes } from "#knowledge/notes";
 import { runProbe } from "#knowledge/probes";
 import { listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 import { runInspection } from "#knowledge/inspection";
-import { decideInspection, inspectionSummary, triageInspection } from "#knowledge/inspection-triage";
+import { decideInspection, triageInspection } from "#knowledge/inspection-triage";
+import { inspectionSummary } from "#knowledge/inspection-summary";
 import { addAuthorizedWorkItem, planningSession } from "./support/planning.mjs";
 import { initRepository } from "./support/git-repo.mjs";
 

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { resolveExecutable, systemRun } from "#core/system";
-import { DETACHED_UNIT_ENV, EXTERNAL_AGENTS, detachNilo } from "#agents/external-agents";
+import { DETACHED_UNIT_ENV, detachNilo } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { accountEnvironment, machineEnvironment, machinePaths, parseAccount, readMachine } from "#autonomy/machine";
 
 /**

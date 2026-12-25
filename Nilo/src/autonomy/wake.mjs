@@ -7,7 +7,7 @@ import { probeMachine } from "#autonomy/probe";
 import { newWakeId, wakeReason, writeWakeRecord } from "#autonomy/wake-records";
 import { projectIncidents, raiseIncidents, systemGh } from "#autonomy/incidents";
 import { describePause, providerPause } from "#agents/external-providers";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { executableStep } from "#agents/relay";
 import { admissionCapacity } from "#agents/admission";
 import { describeBudget } from "#runtime/usage-budget";

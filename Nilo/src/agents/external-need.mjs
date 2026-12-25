@@ -1,6 +1,6 @@
 import { readHumanGate, externalConsentVerdict, unconfinedConsentVerdict } from "#work/human-gate";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-agents";
+import { CUT_ENDINGS, EXTERNAL_AGENTS, providerHas, providersWith } from "#agents/external-catalog";
 import { capabilityAccess } from "#agents/external-capabilities";
 import { awaitingFix } from "#agents/external-confinement";
 import { listExternalRuns, undelivered } from "#agents/external-runs";

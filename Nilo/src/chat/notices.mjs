@@ -4,7 +4,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
 import { listExternalRuns } from "#agents/external-runs";
 import { activePauses } from "#agents/external-providers";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { autonomySettings, liveLeases, readPresence, terminalPresence } from "#agents/relay-state";
 import { projectAutonomy } from "#autonomy/activation";
 import { INSPECT_MOTIVE } from "#autonomy/inspection-schedule";

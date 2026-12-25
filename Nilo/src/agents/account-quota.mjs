@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { compareReleases } from "#core/release-order";
-import { EXTERNAL_AGENTS, runCli } from "#agents/external-agents";
+import { runCli } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { accountKey, providerAccount } from "#agents/external-providers";
 import { DEFAULT_ACCOUNT, accountEnvironment, machinePaths, namedAccounts, parseAccount } from "#autonomy/machine";
 import { limitsDue, recordAccountLimits, recordLimitsProblem } from "#runtime/account-limits";

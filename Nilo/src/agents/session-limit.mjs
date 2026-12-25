@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { classifyEnding } from "#agents/external-failures";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { accountKey, describePause, freeAccounts, providerPause, recordProviderEnding } from "#agents/external-providers";
 import { UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { pendingAppointments, resumeEnabled, scheduleResume } from "#autonomy/resume-store";

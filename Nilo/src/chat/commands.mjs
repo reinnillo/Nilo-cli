@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { exists } from "#core/paths";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { freeAccounts, providerAccount, providerPause } from "#agents/external-providers";
 import { listAccounts } from "#autonomy/accounts";
 import { parseAccount } from "#autonomy/machine";

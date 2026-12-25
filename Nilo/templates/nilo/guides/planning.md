@@ -44,9 +44,18 @@ Cada unit con `nilo work:add --from UNIT.json`; reescribir el árbol es `nilo wo
 `UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código,
 `code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: initiative
 con `initiative_purpose` e `initiative_release`; fase `{ title, kind, deliverable, exit_criteria }`; bloque
-`{ title, scope[] }`.
+`{ title, scope[] }`. Una initiative nueva lleva un slug que dice qué es (`creacion-componente-boton`). El fichero cae
+dentro de la instalación; la ruta de un `code_unit` que nombre es relativa a la raíz. `created_by` guarda tu sesión, que
+es la autoridad: `--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` ya no planifican, y no hay nivel de
+sesión (`UNIT-PLACEMENT-SESSION-RETIRED`).
 
-Cada fase espera a la anterior en `DONE` y admite un solo `kind`: `exploracion` (explorer, orchestrator),
+- `risk`: sin él, la unit toma el mínimo que exige su alcance.
+- `deliverable: "report"`: un informe o un análisis. Sube el razonamiento de quien la trabaja, porque su dificultad es
+  separar lo comprobado de lo leído. Una unit `code` no lo admite: un informe no se audita con un comando.
+- Con `kind: "code"`, `read_set`, `write_set`, `acceptance`, `tests` y `assigned_role` salen del `code_unit`; si los
+  pones, tienen que coincidir. `definition_review.scope_notes` dice qué parte de una escritura recorta un `forbidden`.
+
+Cada fase espera a la anterior en `DONE` (`WORK-PHASE-NOT-OPEN`) y admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (explorer, orchestrator),
 `planeacion` (orchestrator), `diseno` (ui-ux, orchestrator), `desarrollo` (developer, ui-ux; `kind: "code"`),
 `verificacion` (auditor, hack, debugger) y `entrega` (orchestrator); fuera de desarrollo, `general` con `report`.
 Una unit del orchestrator la trabajas tú, sin delegarla.
@@ -54,7 +63,7 @@ Una unit del orchestrator la trabajas tú, sin delegarla.
 - Una **unit es pequeña** si tiene un write-set explícito, `max_files_changed` acotado, una sola entrega verificable
   y sus dependencias nombradas; si no, pártela.
 - Un **bloque es coherente** si sus units comparten etapa, resultado y dependencia de coordinación, y escriben
-  dentro de su `scope`. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia. Si una unit
+  dentro de su `scope` (`WORK-TREE-SCOPE`). No hay tope ni mínimo: vale uno de una sola unit. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia. Si una unit
   del mismo propósito necesita otra ruta, amplía el bloque con `nilo work:block:scope --block INITIATIVE/B-000 --add
   PATH --reason TEXT` en vez de abrir otro; no se amplía con su auditoría en curso ni con units cerradas.
 - Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
@@ -85,7 +94,9 @@ criterios. Nilo no añade un navegador al proyecto. Sin herramienta capaz de pro
 esa carencia antes de cerrar el trabajo visual de riesgo alto; no bajes el riesgo para evitarla.
 
 `execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`.
-Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
+Nilo deduce archivos, módulos y comando; tú declaras lo que exige juicio, con su justificación. Es rutina, y la hace un
+modelo ligero, si toca como mucho 3 archivos de un módulo, su aceptación es un comando, la ambigüedad es baja y no depende
+de arquitectura; cualquier otra señal sube el perfil. Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
 
 Nilo revisa cada unit contra el resto de su initiative al registrarla (`nilo plan:lint` la enseña entera):
 

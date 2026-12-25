@@ -9,7 +9,8 @@ import { assertTreeAdmits, getWorkItem, normalizePaths, placementOptions, placem
 import { plannedWeight } from "#quality/structure";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
-import { CONTRACT_AMEND_EVENT, endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
+import { endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
+import { CONTRACT_AMEND_EVENT } from "#execution/run-events";
 import { reviewCodeUnit, scopeWidens } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
 import { assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";

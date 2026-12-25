@@ -33,8 +33,9 @@ test("la de un comando es todo su uso, dice qué hace y no trae lo de otro", () 
     assert.ok(usage.every((line) => line.split(" ")[1] === name), name);
     assert.ok(text.split("\n").some((line) => /^ {2}[^\s[(-]/.test(line)), `${name} no dice qué hace`);
   }
-  // work:add tiene dos formas y el contrato entero de una unit; las demás caben en 3.000 caracteres.
-  assert.deepEqual(commands.filter((name) => helpFor(name).length > 3000), ["work:add"]);
+  // Todas caben en 3.000 caracteres (MT1, 1.8.0): lo que no es uso está en su guía.
+  assert.deepEqual(commands.filter((name) => helpFor(name).length > 3000), []);
+  assert.match(helpFor("work:add"), /nilo guide planning/);
   for (const args of [["next", "--help"], ["help", "next"], ["next", "help"]]) assert.equal(run(...args).stdout, helpFor("next").trimEnd(), args.join(" "));
   assert.match(run("help", "code:run").stdout, /code:run:show/);
   assert.match(run("help", "relay:stop").stderr, /relay:stop se retiró en 15\.0\.0/);

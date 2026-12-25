@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HOST_LAUNCH, createDelegation, delegationLaunch, startAgentSession, declareSubagentCapability } from "#agents/agents";
+import { createDelegation, delegationLaunch, startAgentSession, declareSubagentCapability } from "#agents/agents";
+import { HOST_LAUNCH } from "#agents/launch-settings";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { confirmDelegationLaunch, listDelegations } from "#agents/delegation-store";

@@ -10,8 +10,8 @@ import { ROLE_AGENT_ENV } from "#agents/roles";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
 import { releaseHolderClaims } from "#work/claims";
-import { BLOCK_RUN_HEARTBEAT_MS, blockRunAhead, blockRunDirectory, liveBlockRuns, newBlockRunId, readBlockRun, readBlockRunRecord, unsettledBlockRuns,
-  withStaleCut, writeBlockRun } from "#work/block-runs";
+import { BLOCK_RUN_HEARTBEAT_MS, blockRunAhead, blockRunDirectory, liveBlockRuns, newBlockRunId, readBlockRun, readBlockRunRecord, writeBlockRun } from "#work/block-runs";
+import { settleStaleBlockRuns } from "#work/block-run-settle";
 
 /**
  * La aceptación y la auditoría de un bloque como run desacoplado (BL2, 1.3.0).
@@ -42,17 +42,6 @@ const summary = (run) => ({ schema_version: "1.0.0", run_id: run.run_id, kind: r
 export function detachBlockSupervisor(root, runId, env = process.env, options = {}) {
   return detachNilo(["code:block:supervise", "--run", runId, "--project", root], join(blockRunDirectory(root, runId), "supervisor.log"), env,
     { unit: `nilo-block-${runId}`, ...options });
-}
-
-/** Asienta los runs que murieron sin cerrarse: su registro dice INTERRUPTED y su claim se suelta. */
-export async function settleStaleBlockRuns(root, { now = Date.now() } = {}) {
-  const settled = [];
-  for (const run of await unsettledBlockRuns(root, { now })) {
-    const cut = await writeBlockRun(root, withStaleCut(run, { now }));
-    if (run.claim_id) await releaseHolderClaims({ project: root, claimIds: [run.claim_id], via: "block-run-interrupted" });
-    settled.push(cut);
-  }
-  return settled;
 }
 
 /**

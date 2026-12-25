@@ -1,4 +1,5 @@
-import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider } from "#agents/external-agents";
+import { observeProvider } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountKey, describePause, providerAccount, providerEnvironment, providerPause, readProviderState, roleConfinement } from "#agents/external-providers";
 import { DELEGATE_ROLE_IDS, PROFILE_RISKS, chosenExecutor, defaultRoleExecutor, parseExecutor } from "#agents/roles";
 import { projectModelProfile } from "#agents/model-profile";

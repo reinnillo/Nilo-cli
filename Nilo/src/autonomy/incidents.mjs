@@ -7,7 +7,7 @@ import { lastAudit, readBlockRecord, recordedBlocks } from "#work/block-record";
 import { activePauses } from "#agents/external-providers";
 import { relayPaths } from "#agents/relay-state";
 import { listExplorationFindings } from "#knowledge/findings-ledger";
-import { awaitsDecision } from "#knowledge/inspection-triage";
+import { awaitsDecision } from "#knowledge/inspection-summary";
 import { DEFAULT_ACCOUNT } from "#autonomy/machine";
 
 /**

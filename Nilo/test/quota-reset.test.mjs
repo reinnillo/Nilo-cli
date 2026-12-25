@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { EXTERNAL_AGENTS, runEnding } from "#agents/external-agents";
+import { runEnding } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { classifyEnding, parseStructured, resetsAt } from "#agents/external-failures";
 import { codexRateLimits, exhaustedUntil } from "#runtime/usage-formats";
 

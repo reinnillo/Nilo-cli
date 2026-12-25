@@ -8,7 +8,7 @@ import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/works
 import { patternsIntersect } from "#execution/code-unit";
 import { ARCHITECTURES, ecosystemApps, listArchitectureContracts } from "#quality/architecture";
 import { readDeployState } from "#execution/deploy";
-import { explorationGate } from "#knowledge/explore";
+import { explorationGate } from "#knowledge/exploration-gate";
 import { readRuns } from "#knowledge/exploration-runs";
 import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
 import { REPORT_FILE } from "#knowledge/exploration-report";
@@ -16,7 +16,7 @@ import { memoryStatus } from "#knowledge/memory";
 import { notesView } from "#knowledge/notes";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
-import { EXTERNAL_PROVIDERS } from "#agents/external-agents";
+import { EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountKey } from "#agents/external-providers";
 import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
 import { readBlockRecord, recordedBlocks } from "#work/block-record";

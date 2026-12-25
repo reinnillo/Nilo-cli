@@ -2,7 +2,7 @@ import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { initiativesHeldByOthers, readPresence } from "#agents/relay-state";
 import { describePause, providerPause } from "#agents/external-providers";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { liveUnattended } from "#autonomy/unattended-store";
 import { MACHINE_DEFAULTS, machineEnvironment, machinePaths, readMachine, wakeSwitch } from "#autonomy/machine";
 import { QUOTA_MOTIVE } from "#autonomy/activation";

@@ -1,18 +1,20 @@
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { readJson, sha256, writeJsonAtomic } from "#core/json";
+import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { assertAttended, assertInspectionAllowed } from "#autonomy/machine";
 import { AUTHORIZE, DENY, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { createComposedUnit } from "#work/work-items";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
-import { annotateExplorationFinding, inspectionRisk, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
+import { annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 import { EXPLORATION_SCOPE } from "#knowledge/explore";
 import { MAINTENANCE_INITIATIVE } from "#knowledge/inspection-runs";
 import { closeModelInspection } from "#knowledge/inspection-explore";
 import { deferToNote } from "#knowledge/notes";
+import { SUMMARY_FILE, awaitsDecision, inspectionSummary } from "#knowledge/inspection-summary";
+import { sentence } from "#knowledge/findings-ledger";
 
 /**
  * Del hallazgo a la decisión del propietario (AU2, 1.3.0). La inspección vigila
@@ -34,8 +36,6 @@ import { deferToNote } from "#knowledge/notes";
  * Una autorización que el propietario ya respondió en el Human-Gate antes de
  * 1.3.0 se aplica con la misma decisión.
  */
-
-const sentence = (value) => String(value ?? "").trim().replace(/[.\s]+$/, "");
 
 /**
  * La unit de un archivo que acumula (C1, 22.8.0), autorizada como mejora: el
@@ -86,34 +86,7 @@ async function placer(root, initiative, createdBy, day) {
   };
 }
 
-/** ¿Espera este hallazgo la decisión del propietario? Abierto, de la inspección y sin decidir ni convertir. */
-export const awaitsDecision = (finding) => finding.source === "inspection" && finding.status === "open" && !finding.work && !finding.decision;
-
-const SEVERITY_ORDER = Object.freeze(["critica", "alta", "media", "baja"]);
-const bySeverity = (left, right) => (SEVERITY_ORDER.indexOf(left.severity) - SEVERITY_ORDER.indexOf(right.severity)) || left.id.localeCompare(right.id);
-
-/** El fichero del resumen: `.Nilo/exploration/INSPECCION.md`, generado del registro de hallazgos, nunca a mano. */
-export const SUMMARY_FILE = "INSPECCION.md";
 const summaryPath = (root) => join(harnessPaths(root).exploration, SUMMARY_FILE);
-
-/**
- * Lo que la inspección encontró y espera al propietario, por gravedad: cada
- * hallazgo en pocas líneas (qué, prueba, impacto y propuesta). `fingerprint`
- * cambia cuando cambia lo pendiente; sin pendientes, `pending` está vacío y no
- * hay nada que avisar.
- */
-export async function inspectionSummary(project = ".") {
-  const root = await resolveProject(project);
-  const pending = (await listExplorationFindings(root)).filter(awaitsDecision).sort(bySeverity)
-    .map((finding) => ({ id: finding.id, severity: finding.severity ?? null, risk: finding.risk ?? inspectionRisk(finding), subject: finding.subject,
-      title: sentence(finding.title), proof: sentence(finding.proof), impact: sentence(finding.impact), action: sentence(finding.action) }));
-  const fingerprint = pending.length ? sha256(JSON.stringify(pending.map((entry) => [entry.id, entry.title, entry.proof]))).slice(0, 24) : null;
-  const lines = pending.map((entry) => `- **${entry.id}** (${entry.severity ?? "sin gravedad"}): ${entry.title}. Prueba: ${entry.proof}. `
-    + `Impacto: ${entry.impact}. Propuesta: ${entry.action}.`);
-  const text = pending.length ? [`La inspección encontró ${pending.length} cosa(s) que esperan tu decisión:`, ...lines,
-    "Nada se arregla sin ti: di cuáles se convierten en trabajo, cuáles se descartan y cuáles quedan para más adelante en una nota (nilo inspect:decide)."].join("\n") : null;
-  return { pending, fingerprint, text, command: "nilo inspect:decide --finding ID --authorize|--decline|--later [--initiative ID] --session-id ID" };
-}
 
 async function writeSummary(root, summary, now) {
   await mkdir(harnessPaths(root).exploration, { recursive: true });

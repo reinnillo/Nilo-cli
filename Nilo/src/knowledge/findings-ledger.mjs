@@ -429,3 +429,6 @@ export async function resolveInspectionFinding(root, fingerprint, { now = new Da
     return resolved;
   });
 }
+
+/** El texto de un hallazgo como parte de otra frase: sin su punto final. */
+export const sentence = (value) => String(value ?? "").trim().replace(/[.\s]+$/, "");

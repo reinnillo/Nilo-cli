@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { UNIT_REF, canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { scopedText } from "#core/read-scope";
+import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
+import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
 import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
@@ -38,6 +37,10 @@ import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { memoryReadPriority } from "#knowledge/memory";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
+import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
+import { loadRun, runPath, runUnit } from "#execution/code-run-store";
+
+export { codeRunPath, findCodeRun, readCodeRun } from "#execution/code-run-store";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -65,7 +68,6 @@ export const DEFAULT_MAX_ROUNDS = 3;
 // ellas, ni un FAIL sin presupuesto escala ni se abre otra; el run termina y la
 // unit va al planner (N1). Sin tope, el vaivén developer-debugger no acabaría.
 export const MAX_DEBUG_SESSIONS = 2;
-
 
 export const CODE_RUN_STATES = Object.freeze([
   "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
@@ -110,26 +112,7 @@ const EVENT_TARGET = Object.freeze({
   "escalate-planner": () => "FAILED",
 });
 
-/** El evento con que el developer escala su ciclo al planner (`code:run:escalate`). */
-export const ESCALATE_PLANNER_EVENT = "escalate-planner";
-
-/**
- * Las otras salidas fuera de LEGAL_TRANSITIONS, por la misma razón: el run
- * congela el contrato de la unit al abrirse, y el planner lo deja sin vigencia
- * al enmendarlo (#70) o al retirar la unit (`work:remove`, 10.0.0). Sólo las
- * emite `endRunByPlanning`, y ningún otro evento gana con ellas una salida a
- * FAILED desde un estado abierto.
- */
-export const CONTRACT_AMEND_EVENT = "contract-amend";
-export const UNIT_REMOVE_EVENT = "unit-remove";
 const PLANNING_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
-
-/**
- * Un cambio de contrato que sólo amplía el alcance (C1, 20.1.0) no cierra el
- * run: lo que se entregó cumpliendo el alcance anterior cumple el nuevo. Lo
- * emite `widenRunContract`, fuera de LEGAL_TRANSITIONS como los de arriba.
- */
-export const CONTRACT_WIDEN_EVENT = "contract-widen";
 
 /**
  * El alcance contra el que se juzga una entrega: el del contrato vigente del
@@ -232,20 +215,6 @@ export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROU
   return to;
 }
 
-function runUnit(id) {
-  if (typeof id !== "string" || !UNIT_REF.test(id)) throw new Error(`CODE-RUN-ID-INVALID: ${id}`);
-  return id;
-}
-
-function runPath(paths, id) {
-  return unitFile(paths.codeRuns, runUnit(id));
-}
-
-/** El fichero del run vigente de la unit. */
-export function codeRunPath(root, id) {
-  return runPath(harnessPaths(root), id);
-}
-
 /**
  * Destino del run anterior cuando la misma unit se reinicia.
  *
@@ -341,13 +310,6 @@ async function persistTimedRun(root, path, document, previousCount = 0) {
   }
   await writeJsonAtomic(path, document);
   await recordStages(root, stages);
-}
-
-/** El run de la unit; en un ámbito de lectura (N2, 1.0.24), su fichero se lee una vez. */
-async function loadRun(root, id) {
-  const text = await scopedText(runPath(harnessPaths(root), id));
-  if (text === null) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
-  return JSON.parse(text);
 }
 
 /**
@@ -573,17 +535,6 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     await appendLogEvents(paths, document.unit_id, events);
     return document;
   });
-}
-
-export async function readCodeRun(project = ".", id) {
-  return loadRun(await resolveProject(project), id);
-}
-
-/** El run vigente de la unit, o `null` si no tiene: un run ilegible sigue siendo un error. */
-export async function findCodeRun(project = ".", id) {
-  const root = await resolveProject(project);
-  const path = runPath(harnessPaths(root), id);
-  return (await exists(path)) ? readJson(path) : null;
 }
 
 export async function readCodeRunLog(project = ".", id) {

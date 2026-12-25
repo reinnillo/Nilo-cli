@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { EXTERNAL_ACCESS, EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, detectExternalAgent, externalInvocation, listExternalAgents, runExternalAgent } from "#agents/external-agents";
+import { EXTERNAL_ACCESS, detectExternalAgent, externalInvocation, listExternalAgents, runExternalAgent } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { EXTERNAL_MARKER } from "#agents/roles";
 import { harnessArea } from "#work/harness-areas";
 import { listExternalRuns } from "#agents/external-runs";

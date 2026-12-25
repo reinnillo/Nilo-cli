@@ -66,3 +66,21 @@ test("la arquitectura impone fronteras y no deja estado o módulos planos hereda
   };
   for (const module of graph.keys()) visit(module);
 });
+
+/**
+ * `next` corre en cada paso de cada sesión, y cargar módulos es más de la mitad de
+ * lo que tarda: decide leyendo, así que no carga lo que ejecuta trabajo ni lo que
+ * lanza agentes. Lo ligero que necesita de ellos vive en un módulo propio (MT1, 1.8.0).
+ */
+const NOT_FOR_NEXT = ["execution/code-run", "execution/block-run", "execution/block-audit", "agents/agents", "agents/briefs", "knowledge/explore", "knowledge/inspection-triage",
+  "knowledge/memory-maintenance", "work/architecture-gate"];
+
+test("decidir el siguiente paso no carga lo que ejecuta trabajo", async () => {
+  const via = new Map([["work/next", null]]);
+  for (const module of via.keys()) {
+    for (const target of imports(await readFile(join(source, `${module}.mjs`), "utf8"))) if (!via.has(target)) via.set(target, module);
+  }
+  assert.ok(via.size > 50, "el recorrido de los imports de next funciona");
+  const route = (module) => (module ? [...route(via.get(module)), module] : []);
+  for (const module of NOT_FOR_NEXT) assert.equal(via.has(module), false, `next carga ${module}: ${route(module).join(" → ")}`);
+});

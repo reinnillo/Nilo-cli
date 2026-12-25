@@ -1,6 +1,7 @@
 import { cancelled, choose, confirm } from "#core/dialog";
 import { resolveExecutable } from "#core/system";
-import { EXTERNAL_AGENTS, observeSession } from "#agents/external-agents";
+import { observeSession } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { PROVIDER_IDS } from "#agents/roles";
 import { claudeIdentity, connectAccount, linkCliSession, shareAccounts, useAccount, workingAccounts } from "#autonomy/accounts";
 import { answerAccountOffer, offerDue } from "#autonomy/account-offer";

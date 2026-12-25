@@ -16,7 +16,8 @@ import { readInitiativeTree } from "#work/unit-placement";
 import { writeDecision } from "#work/reservations";
 import { readGuide } from "#agents/guides";
 import { DIMENSIONS, DIMENSION_IDS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS } from "#knowledge/findings-ledger";
-import { EXPLORATION_INITIATIVE, startExploration } from "#knowledge/explore";
+import { startExploration } from "#knowledge/explore";
+import { EXPLORATION_INITIATIVE } from "#knowledge/exploration-gate";
 import { readRuns } from "#knowledge/exploration-runs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-explorar-${process.pid}`);

@@ -1,5 +1,6 @@
 import { refreshProjectLimits } from "#agents/account-quota";
-import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, observeProvider, runCli } from "#agents/external-agents";
+import { observeProvider, runCli } from "#agents/external-agents";
+import { EXTERNAL_AGENTS, EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountUnavailability, receivingAccounts, refreshObservations } from "#agents/role-executor";
 import { DEFAULT_ACCOUNT, parseAccount } from "#autonomy/machine";
 

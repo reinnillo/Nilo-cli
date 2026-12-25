@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { codexHookTrust, tomlTables } from "#agents/hook-trust";
 import { hostOutput, patchPaths, shellCommand, toolDecision, toolWrites } from "#agents/tool-policy";
-import { EXTERNAL_AGENTS } from "#agents/external-agents";
+import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { externalConfigProblems, externalSettings, roleConfinement } from "#agents/external-providers";
 import { hooksFor, providerGuarantees } from "#agents/hooks";
 import { guardGitIdentity } from "#install/git-identity";

@@ -10,7 +10,8 @@ import { composeContract, contractProblems, ecosystemApps, readArchitectureContr
 import { getWorkItem } from "#work/work-items";
 import { detectAppArchitecture, ecosystemCrossings } from "#quality/architecture-detection";
 import { PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
-import { applyArchitecture, architectureQuestionDue, proposeArchitecture } from "#work/architecture-gate";
+import { applyArchitecture, proposeArchitecture } from "#work/architecture-gate";
+import { architectureQuestionDue } from "#work/architecture-question";
 import { planningSession } from "./support/planning.mjs";
 
 // A2 (22.8.0): la exploración detecta la arquitectura de cada app y del

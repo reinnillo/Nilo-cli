@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { MEMORY_INDEX_BUDGET, indexBudget, markStaleMemory, memoryCuration, memoryStatus, parseMemoryEntry, readMemory, removeMemory, renderMemoryEntry, writeMemory } from "#knowledge/memory";
-import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
+import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance-status";
 import { scanChangedSources } from "#knowledge/entry-files";
 import { getWorkItem } from "#work/work-items";
 import { blockOf } from "#work/blocks";
