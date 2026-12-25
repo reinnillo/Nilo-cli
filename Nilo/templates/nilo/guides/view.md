@@ -11,7 +11,10 @@ flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trab
   cupos, lo siguiente y las preguntas del Human-Gate, que contesta ahí. Es sólo para el propietario: a ti te lo niega
   (`TOP-NEEDS-TERMINAL`). Ofrécesela; no la ejecutes.
 - `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
-  127.0.0.1 y sólo sirve lecturas: la página no cambia nada del proyecto.
+  127.0.0.1.
+- En «Decisiones» el propietario puede contestar sus preguntas con un clic, si autorizó ese navegador con el código que da
+  `nilo view:allow` en su terminal. Es sólo suyo: a ti te lo niega (`VIEW-NEEDS-TERMINAL`), y no intentes autorizar uno. Si
+  te pregunta cómo contestar desde la página, dale esa orden. La respuesta llega a `next` como cualquier otra.
 - Si la salida trae `remote`, el propietario está por SSH y esa dirección no abre en su navegador: pásale el texto tal
   cual, con la orden que trae la página a su equipo. Si trae `notice`, el sistema no deja vigilar más ficheros: la página
   funciona y ve los cambios cada pocos segundos; dile la orden que lo sube si quiere que vuelva a ser al momento.

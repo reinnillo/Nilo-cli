@@ -64,7 +64,8 @@ nilo view
 
 ![Nilo's local view, showing token usage by provider over time](https://unpkg.com/nilo-cli@latest/docs/img/nilo-view.png)
 
-Close it with `nilo view --stop`.
+You can also answer Nilo's questions there with a click. The page only obeys a browser you allowed: `nilo view:allow`
+gives you a one-time code in your terminal, and you type it in the page. Close it with `nilo view --stop`.
 
 If you live in the terminal, `nilo top` shows it live there, also over SSH: who is working and for how long, how much of
 each account's limit is used, and the questions waiting for you, which you can answer right there. `nilo` alone gives a

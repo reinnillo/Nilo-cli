@@ -384,7 +384,7 @@ export function assertAttended(env, action) {
 }
 
 /** Lo que decide el propietario, de lo que un agente sólo mira: cuentas y autonomía. Los hooks no son órdenes suyas. */
-const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?!:(?:status|hook)$)|chat)(?:$|:)/;
+const OWNER_COMMAND = /^(?:human-gate:answer|deploy|account(?!:list$)|autonomy(?!:(?:status|hook)$)|chat|view:(?:allow|revoke))(?:$|:)/;
 
 /**
  * Un agente que trabaja para un turno de chat no contesta por el propietario ni toca

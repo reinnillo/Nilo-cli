@@ -262,16 +262,20 @@ function answerFor(question, { choice, other, note }, { via, from }, now) {
   const free = text(other);
   let value;
   if (free) value = { other: free };
-  else if (question.multi_select && Array.isArray(choice) && choice.length && choice.every((entry) => labels.includes(entry))) value = [...new Set(choice)];
   else if (typeof choice === "string" && labels.includes(choice)) value = choice;
-  else throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} se responde con una de sus opciones (${labels.join(" / ")}) o con texto propio`);
+  else if (question.multi_select) {
+    // Varias en un texto van entre comas; una etiqueta que lleva coma se reconoce antes, entera.
+    const several = typeof choice === "string" ? choice.split(/,\s*/) : choice;
+    if (Array.isArray(several) && several.length && several.every((entry) => labels.includes(entry))) value = [...new Set(several)];
+  }
+  if (value === undefined) throw new Error(`HUMAN-GATE-CHOICE-INVALID: ${question.id} se responde con una de sus opciones (${labels.join(" / ")}) o con texto propio`);
   return { choice: value, note: text(note) || null, answered_at: now, via, ...from };
 }
 
 /**
  * Registra respuestas, todas o ninguna. Una pregunta ya respondida no se
  * reescribe: la respuesta es la prueba de por qué el trabajo siguió como siguió.
- * `from`, de una dada en un chat (CH5, 1.7.5): `{ channel, message }`.
+ * `from`: de una dada en un chat (CH5, 1.7.5), `{ channel, message }`; en la página (IW1, 1.8.0), `{ browser }`.
  */
 export async function answerQuestions(root, initiativeId, answers, { via = null, from = {} } = {}) {
   if (!Array.isArray(answers) || !answers.length) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: no hay respuestas que registrar");
@@ -421,14 +425,13 @@ const codexAnswers = (answers) => Object.values(answers).length > 0
  * `nilo human-gate:answer`: registra lo que respondió el propietario. Con
  * `answers` (y `annotations`), el objeto que devuelve la herramienta, clave a
  * clave; una pregunta que la initiative no tiene pendiente invalida el fichero
- * entero. Con `questionId`, una sola, por etiqueta o con texto propio.
+ * entero. Con `questionId`, una sola, por etiqueta o con texto propio; `via`, desde dónde (la terminal o la página).
  */
-export async function answerHumanGate({ project = ".", initiative, answers, annotations = {}, questionId, choice, other, note } = {}) {
+export async function answerHumanGate({ project = ".", initiative, answers, annotations = {}, questionId, choice, other, note, via = "cli", from } = {}) {
   const root = await resolveProject(project);
   gateId(initiative);
   if (answers === undefined) {
-    const values = typeof choice === "string" && choice.includes(",") ? choice.split(/,\s*/) : choice;
-    const gate = await answerQuestions(root, initiative, [{ question_id: questionId, choice: values, other, note }], { via: "cli" });
+    const gate = await answerQuestions(root, initiative, [{ question_id: questionId, choice, other, note }], { via, from });
     return { initiative_id: initiative, answered: [questionId], pending: pendingQuestions(gate).length };
   }
   if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new Error("HUMAN-GATE-ANSWER-REQUIRED: --answers es el objeto answers de la herramienta");

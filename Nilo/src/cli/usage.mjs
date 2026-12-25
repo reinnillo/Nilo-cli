@@ -455,7 +455,13 @@ Uso:
   nilo view [--port N] [--no-open] [--foreground] [--project PATH]
     Abre en el navegador una pagina local con lo que hace Nilo, en que punto del flujo esta y que espera del
     propietario. La deja sirviendo en su propio proceso y devuelve la terminal con la URL; si ya hay una abierta,
-    abre esa. Solo escucha en 127.0.0.1 y no escribe nada. --foreground la sirve en esta terminal hasta Ctrl+C.
+    abre esa. Solo escucha en 127.0.0.1. --foreground la sirve en esta terminal hasta Ctrl+C.
+  nilo view:allow [--project PATH]
+    Da un codigo de un solo uso que caduca en 10 minutos: escribelo en la pagina de este proyecto y ese navegador podra contestar por ti. Solo sale en una terminal contigo delante.
+  nilo view:browsers [--project PATH]
+    Los navegadores que autorizaste para la pagina de este proyecto y cuando se usaron.
+  nilo view:revoke [ID] [--project PATH]
+    Deja de autorizar un navegador o, sin ID, todos los de este proyecto.
   nilo view --stop [--project PATH]
     Cierra la vista abierta del proyecto.
   nilo view --json [--project PATH]

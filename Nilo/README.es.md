@@ -64,7 +64,9 @@ nilo view
 
 ![Vista local de Nilo con el observatorio de consumo](https://unpkg.com/nilo-cli@latest/docs/img/nilo-view.png)
 
-Para cerrarla, `nilo view --stop`.
+Ahí mismo puedes contestar con un clic lo que Nilo te pregunta. La página sólo obedece al navegador que tú autorizas:
+`nilo view:allow` te da en la terminal un código de un solo uso y lo escribes en la página. Para cerrarla,
+`nilo view --stop`.
 
 Si vives en la terminal, `nilo top` te lo enseña en vivo ahí mismo, también por SSH: quién trabaja y cuánto lleva, cuánto
 has gastado del límite de cada cuenta y las preguntas que te esperan, que puedes contestar sin salir. `nilo` a solas da un

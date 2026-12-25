@@ -106,13 +106,13 @@ test("OF1: una orden para el equipo enseña los ficheros del proyecto que nombra
 });
 
 test("lo que es del propietario no lo contesta un agente del chat", () => {
-  for (const command of ["human-gate:answer", "account:connect", "account:use", "account:remove", "autonomy", "autonomy:on", "autonomy:install", "deploy", "deploy:config", "chat:project", "chat:turn", "chat:open"]) {
+  for (const command of ["human-gate:answer", "account:connect", "account:use", "account:remove", "autonomy", "autonomy:on", "autonomy:install", "deploy", "deploy:config", "chat:project", "chat:turn", "chat:open", "view:allow", "view:revoke"]) {
     assert.throws(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: false }), /CHAT-OWNER-ONLY/, command);
     // Publicar desde el encierro es pedirlo por la puerta (DC1).
     if (command !== "deploy") assert.throws(() => assertOwnerCommand(command, { env: {}, walled: true }), /CHAT-OWNER-ONLY/, `${command}, aunque se quite la marca`);
     assert.doesNotThrow(() => assertOwnerCommand(command, { env: {}, walled: false }));
   }
-  for (const command of ["status", "next", "autonomy:status", "autonomy:hook", "account:list", "human-gate:list", "human-gate:add"]) assert.doesNotThrow(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: true }), command);
+  for (const command of ["status", "next", "autonomy:status", "autonomy:hook", "account:list", "human-gate:list", "human-gate:add", "view", "view:browsers"]) assert.doesNotThrow(() => assertOwnerCommand(command, { env: { NILO_CHAT: "chat-1" }, walled: true }), command);
 });
 
 test("dentro del encierro Codex corre sin su sandbox, que ahí no arranca, y lo decide el encierro", async () => {

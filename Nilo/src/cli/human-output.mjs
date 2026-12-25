@@ -37,6 +37,9 @@ const noticeLine = (notify) => {
 /** Los primeros de una lista, y cuántos quedan sin enseñar. */
 const first = (list, count = 10) => [...list.slice(0, count), ...(list.length > count ? [`y ${list.length - count} más`] : [])];
 
+/** El código que autoriza un navegador, y qué se hace con él (IW1, 1.8.0). */
+const allowCode = ({ code, expires_at: expires }) => [{ status: "info", text: `Para contestar desde la página, escribe en ella este código: ${code}` }, `Vale una sola vez, hasta ${when(expires)}, y sólo para la página de este proyecto.`];
+
 const scalar = (value) => value === null || ["string", "number", "boolean"].includes(typeof value);
 const label = (key) => key.replaceAll("_", " ");
 const said = (value) => (value === true ? "sí" : value === false ? "no" : /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(String(value)) ? when(value) : String(value));
@@ -167,6 +170,12 @@ const FORMS = Object.freeze({
   "chat:notify": (value) => [noticeLine(value), { next: "nilo chat:notify --only questions", text: "Para elegir (questions, endings, accounts), por ejemplo sólo las preguntas:" }],
   "chat:open": (value) => (value.opened ? [{ status: "ok", text: "La conversación vuelve al chat" }] : value.opened === null ? [{ status: "info", text: "No he abierto ninguna" }]
     : [{ title: `Conversaciones del chat en ${value.project}` }, { list: (value.conversations ?? []).map((entry) => `${entry.id} · ${entry.title}`) }, { next: "nilo chat:open ID", text: "Abre una en tu terminal" }]),
+  view: (value) => (value.file ? [{ status: "ok", text: "La copia está guardada" }, { pairs: [["fichero", value.file], ["ficheros de Nilo dentro", `${value.embedded} de ${value.files}`]] }] : [{ status: value.stopped === false ? "info" : "ok", text: value.stopped === undefined ? "La página está abierta" : value.stopped ? "La página se cerró" : value.reason }, { pairs: [["dirección", value.stopped ? null : value.url]] },
+    value.notice ? { status: "warn", text: value.notice } : null, value.remote, ...(value.allow ? allowCode(value.allow) : []), value.stop ? { next: "nilo view --stop", text: "Para cerrarla:" } : null]),
+  "view:allow": (value) => [...allowCode(value), value.url ? { pairs: [["dirección", value.url]] } : { next: "nilo view", text: "La página no está abierta. Para abrirla:" }],
+  "view:browsers": (value) => (some(value.browsers) ? [{ title: "Navegadores que pueden contestar por ti en este proyecto" }, { list: value.browsers.map((browser) => `${browser.id} · ${browser.name} · desde ${when(browser.paired_at)}`) }, { next: "nilo view:revoke ID", text: "Para dejar de autorizar uno (sin ID, todos):" }]
+    : [{ status: "info", text: "Ningún navegador puede contestar por ti en este proyecto" }, { next: "nilo view:allow", text: "Para autorizar uno:" }]),
+  "view:revoke": (value) => [{ status: some(value.revoked) ? "ok" : "info", text: some(value.revoked) ? `Ya no autorizados: ${value.revoked.length}` : "No había ninguno autorizado" }],
   "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
     : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
       ...value.channels.flatMap((channel) => [{ title: channel.name }, channel.problem ? { status: "warn", text: `No contesta desde ${when(channel.problem.since)}: ${channel.problem.why}` } : null,

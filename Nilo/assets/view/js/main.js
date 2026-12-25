@@ -287,6 +287,13 @@ function toggleTheme() {
   render();
 }
 
+/** Una acción de la vista (IW1, 1.8.0). El foco pasa a lo que toca decidir: el botón que se pulsó ya no está. */
+async function act(kind, key, value) {
+  const working = route().view().act?.(kind, key, value, context());
+  $("main [data-focus]")?.focus();
+  await working;
+}
+
 function bindGlobal() {
   document.addEventListener("click", async (event) => {
     const copy = event.target.closest("[data-copy]");
@@ -297,13 +304,24 @@ function bindGlobal() {
     if (action === "dismiss-changes") { state.changes = []; renderChanges(); }
     if (action === "travel") { state.travelling = !state.travelling; if (!state.travelling) state.at = null; render(); if (state.travelling) $("#timebar input")?.focus(); }
     if (action === "now") { state.at = null; render(); }
+    if (action === "forget") { await acting.forget(); render(); }
+    const button = event.target.closest("button[data-do]");
+    if (button) await act(button.dataset.do, button.dataset.act, button.value);
   });
   // La búsqueda y los controles de la vista, delegados: un nodo conservado al repintar no acumula manejadores.
   document.addEventListener("input", (event) => {
     if (event.target.matches?.("main .search")) route().view().search?.($("#main"), searchTerm());
   });
   document.addEventListener("change", (event) => {
+    if (event.target.matches?.("input[data-do]")) { act(event.target.dataset.do, event.target.dataset.act, event.target.value); return; }
     if (event.target.closest?.("main")) route().view().change?.(event.target, context());
+  });
+  document.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const written = Object.fromEntries(new FormData(form));
+    if (form.dataset.form === "pair") { const pairing = acting.pair(written.code); render(); await pairing; render(); $("#pair-code")?.focus(); return; }
+    await act(form.dataset.form, form.dataset.act, written[form.dataset.form] ?? "");
   });
   document.addEventListener("keydown", (event) => {
     // La paleta de comandos (P1, 22.3.0): Ctrl+K o ⌘K la abre y la cierra; mientras está abierta, sus teclas son suyas.
@@ -338,7 +356,9 @@ function bindGlobal() {
   if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
   bindGlobal();
   render();
-  await load();
+  // Si este navegador puede actuar (IW1, 1.8.0): sólo la página servida lo pregunta; la copia nunca actúa.
+  acting.live = source.live;
+  await Promise.all([load(), source.live ? acting.check() : null]);
   render();
   connect();
 })();

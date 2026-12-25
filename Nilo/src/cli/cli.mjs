@@ -434,7 +434,28 @@ export async function runCli(args) {
     const open = async (url) => (options.noOpen ? { opened: false, reason: "--no-open" } : openInBrowser(url));
     if (options.stop) { printJson(await stopView(root)); return; }
     if (options.foreground) { await foregroundView(root, { port, open, report: printJson }); return; }
-    printJson(await launchView(root, { port, open }));
+    const launched = await launchView(root, { port, open });
+    // Delante de una persona, el código para contestar desde la página sale ya con ella, si aún no la autorizó (IW1, 1.8.0).
+    const { issueCode, listBrowsers } = await import("#view/browsers");
+    printJson(dialog() && !(await listBrowsers(root)).length ? { ...launched, allow: await issueCode(root) } : launched);
+    return;
+  }
+  if (command === "view:allow") {
+    if (!dialog()) throw new Error("VIEW-NEEDS-TERMINAL: el código que autoriza un navegador sólo sale en una terminal con una persona delante; un agente no autoriza por el propietario. Pídele que ejecute nilo view:allow en la suya");
+    const { issueCode } = await import("#view/browsers");
+    const { openView } = await import("#runtime/view-registry");
+    const root = await resolveProject(options.project ?? ".");
+    printJson({ ...await issueCode(root), url: (await openView(root))?.url ?? null });
+    return;
+  }
+  if (command === "view:browsers") {
+    const { listBrowsers } = await import("#view/browsers");
+    printJson({ browsers: await listBrowsers(await resolveProject(options.project ?? ".")) });
+    return;
+  }
+  if (command === "view:revoke") {
+    const { revokeBrowsers } = await import("#view/browsers");
+    printJson(await revokeBrowsers(await resolveProject(options.project ?? "."), options.positional ?? null));
     return;
   }
   if (command === "completion") {

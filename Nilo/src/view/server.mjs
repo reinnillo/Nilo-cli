@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
 import { resolveProject } from "#core/paths";
+import { actionHandler, isAction } from "#view/actions";
+import { pairedPort } from "#view/browsers";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readNiloFile } from "#view/files";
@@ -10,10 +12,11 @@ import { usageDetail } from "#view/usage-view";
 import { vendorFile } from "#view/vendor";
 
 /**
- * `nilo view` (S1, 18.1.0): sirve la vista del proyecto en loopback, sólo con
- * GET. La página es de lectura: el servidor no expone nada que escriba. Sólo
- * atiende peticiones cuyo `Host` es la propia dirección local, para que otra
- * página no pueda leer el estado cambiando a qué IP resuelve su dominio.
+ * `nilo view` (S1, 18.1.0): sirve la vista del proyecto en loopback. Leer es
+ * sólo `GET` y no cambia nada; lo que actúa entra por `/api/act/`, con su propia
+ * puerta (`#view/actions`, IW1, 1.8.0). Sólo atiende peticiones cuyo `Host` es la
+ * propia dirección local, para que otra página no pueda leer el estado
+ * cambiando a qué IP resuelve su dominio.
  */
 
 // Literales numéricos: la frontera de red no se delega en la resolución de nombres.
@@ -52,13 +55,14 @@ function allowedHosts(host, port) {
  * El servidor de la vista, sin escuchar todavía. `routes` deja a quien lo monta
  * (el modo en vivo) añadir las suyas.
  */
-export function viewHandler(root, { routes = {} } = {}) {
+export function viewHandler(root, { routes = {}, act = null } = {}) {
   let bundle = null;
   let hosts = new Set();
   const handler = async (request, response) => {
     if (!hosts.has(String(request.headers.host ?? "").toLowerCase())) return send(response, 421, "json", JSON.stringify({ error: { code: "VIEW-HOST-REJECTED" } }));
-    if (request.method !== "GET") return send(response, 405, null, "", { Allow: "GET" });
     const url = new URL(request.url ?? "/", "http://localhost");
+    if (act && isAction(url)) return act(request, url, (status, value, headers) => send(response, status, "json", JSON.stringify(value), headers));
+    if (request.method !== "GET") return send(response, 405, null, "", { Allow: "GET" });
     try {
       if (routes[url.pathname]) return await routes[url.pathname](request, response, url);
       if (url.pathname === "/") return send(response, 200, "html", renderShell({ title: "Nilo" }));
@@ -106,7 +110,7 @@ async function listen(server, host, port) {
  * Levanta la vista. Sin `port`, prueba desde el preferido y, si están ocupados,
  * toma uno libre; con `port`, ése o falla. `watching` ajusta el observador (`startLive`).
  */
-export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild, watching = {} } = {}) {
+export async function startViewServer({ project = ".", host = "127.0.0.1", port = null, live = true, onRebuild, watching = {}, env = process.env } = {}) {
   if (!LOOPBACK_HOSTS.has(host)) throw new Error(`VIEW-LOOPBACK-REQUIRED: la vista sólo escucha en 127.0.0.1 o ::1, no en ${host}`);
   const root = await resolveProject(project);
   // Primero se escucha y después se construye el modelo (IW3, 1.8.0): en un proyecto grande, la página abre y dice que carga.
@@ -114,9 +118,11 @@ export async function startViewServer({ project = ".", host = "127.0.0.1", port 
   const { handler, listening } = viewHandler(root, { routes: live ? {
     "/api/events": (request, response) => channel.connect(request, response),
     "/api/view": async (_, response) => sendJson(response, 200, await channel.view()),
-  } : {} });
+  } : {}, act: actionHandler(root, { env, changed: () => channel?.rebuild() }) });
   const server = createServer(handler);
-  const candidates = port !== null ? [port] : [...Array.from({ length: PORT_ATTEMPTS }, (_, index) => PREFERRED_PORT + index), 0];
+  // Si ya se autorizó un navegador para esta página, vale para aquella dirección.
+  const known = port === null ? await pairedPort(root, { env }) : null;
+  const candidates = port !== null ? [port] : [...(known ? [known] : []), ...Array.from({ length: PORT_ATTEMPTS }, (_, index) => PREFERRED_PORT + index), 0];
   for (const [index, candidate] of candidates.entries()) {
     try { await listen(server, host, candidate); break; } catch (error) {
       if (error.code !== "EADDRINUSE" || index === candidates.length - 1) throw error;

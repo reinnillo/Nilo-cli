@@ -1125,8 +1125,14 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   `nilo view` reutiliza el servidor y `next` trae `view.url`. `#view/launch` es dueño de su ciclo de vida: `nilo view`
   la deja sirviendo en un proceso propio y vuelve con la URL, `--stop` lo termina y quita el registro. El adaptador pide ofrecerla una vez por sesión; la
   guía es `nilo guide view`.
-- **Sólo lectura.** Responder al Human-Gate o lanzar pasos desde la página exigiría un token contra CSRF y una
-  segunda vía de mutación al lado del CLI: cada acción se muestra como su comando, con botón de copiar.
+- **Actuar.** Leer es `GET` y no cambia nada. Lo que cambia algo entra sólo por `/api/act/` (`#view/actions`): una lista
+  cerrada de acciones que llaman a la misma función que su comando, con `POST` de JSON, el `Origin` de la propia página y
+  un navegador autorizado (`#view/browsers`). Autorizarlo pide un código de un solo uso que sólo sale en una terminal
+  con una persona (`nilo view:allow`); desde ahí presenta una cookie que la página no puede leer y una clave guardada
+  para esa dirección, porque la cookie la reciben todos los puertos del equipo. El permiso es de la página de un proyecto,
+  se guarda en la carpeta de Nilo del equipo (sólo huellas) y se quita con `nilo view:revoke`. Evita que otra web, otro
+  usuario o un agente encerrado conteste por el propietario; no a un agente sin encierro que se lo proponga, que corre con
+  su mismo usuario. Sin permiso, la página enseña cada acción como su comando; la copia exportada nunca actúa.
 
 ## Garantías y no garantías
 

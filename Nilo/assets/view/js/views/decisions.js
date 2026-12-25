@@ -21,13 +21,39 @@ function unitRef(ref, units) {
   return units.has(ref) ? `<a class="mono" href="#/trabajo?unit=${encodeURIComponent(ref)}">${esc(ref)}</a>` : `<span class="mono">${esc(ref)}</span>`;
 }
 
-function questionCard(question, entry, units) {
+const questionKey = (entry, question) => `question:${entry.initiative_id}/${question.id}`;
+
+/** Lo que se va a mandar, para confirmarlo leyéndolo: lo elegido o lo escrito. */
+const answerText = (draft) => (draft.other ? draft.other : (draft.choice ?? []).join(", "));
+
+/** Contestar con el ratón o el teclado: elegir, leer lo elegido y confirmarlo (IW1, 1.8.0). */
+function answerPanel(question, key) {
+  const draft = acting.draft(key);
+  if (draft.done) return `<p class="small" role="status">${icon("check")} Respuesta guardada: ${esc(answerText(draft))}</p>`;
+  const problem = draft.error ? `<p class="small problem" role="alert">${icon("alert")} ${esc(draft.error)}</p>` : "";
+  if (draft.confirm || draft.busy) return `<div class="confirm" role="group" aria-label="Confirmar la respuesta"><p>Vas a contestar: <b>${esc(answerText(draft))}</b></p>
+      <div class="row"><button class="button primary" type="button" data-do="send" data-act="${esc(key)}" data-focus ${draft.busy ? "disabled" : ""}>${draft.busy ? "Guardando…" : "Confirmar"}</button>
+      <button class="button" type="button" data-do="back" data-act="${esc(key)}" ${draft.busy ? "disabled" : ""}>Cambiar</button></div></div>`;
+  const multiple = question.multi_select ? `<button class="button primary" type="button" data-do="review" data-act="${esc(key)}">Contestar con lo marcado</button>` : "";
+  return `${problem}${multiple ? `<div class="row">${multiple}</div>` : ""}
+    <details class="other" data-key="other:${esc(key)}" ${draft.other ? "open" : ""}><summary class="small">Responder con otra cosa</summary>
+      <form data-form="other" data-act="${esc(key)}"><textarea class="field" name="other" rows="3" maxlength="4000" aria-label="Tu respuesta" required>${esc(draft.other ?? "")}</textarea>
+      <button class="button" type="submit">Contestar con esto</button></form></details>`;
+}
+
+function questionCard(question, entry, units, able) {
+  const key = questionKey(entry, question);
+  const draft = acting.draft(key);
+  const asking = able && !draft.done && !draft.confirm && !draft.busy;
+  const answer = (option) => (!asking ? "" : question.multi_select
+    ? `<label class="row small"><input type="checkbox" data-do="mark" data-act="${esc(key)}" value="${esc(option.label)}" ${(draft.choice ?? []).includes(option.label) ? "checked" : ""}> Marcar</label>`
+    : `<button class="button" type="button" data-do="choose" data-act="${esc(key)}" value="${esc(option.label)}" aria-label="Elegir ${esc(option.label)}">Elegir</button>`);
   const options = question.options.map((option) => `<li class="option ${option.label === question.recommended ? "recommended" : ""}">
-      <div class="row"><b>${esc(option.label)}</b>${option.label === question.recommended ? `<span class="chip tone-accent">${icon("star")}Recomendada</span>` : ""}</div>
+      <div class="row"><b>${esc(option.label)}</b>${option.label === question.recommended ? `<span class="chip tone-accent">${icon("star")}Recomendada</span>` : ""}<span class="spacer"></span>${answer(option)}</div>
       ${option.description ? `<p class="muted small">${esc(option.description)}</p>` : ""}
-      ${commandBox(option.answer)}
+      ${able ? "" : commandBox(option.answer)}
     </li>`).join("");
-  return `<article class="card question tone-waiting">
+  return `<article class="card question tone-waiting" data-key="${esc(key)}">
     <div class="row"><span class="chip tone-waiting" data-pulse-key="${esc(`question:${entry.initiative_id}/${question.id}`)}">${icon("question")}${esc(QUESTION_KIND[question.kind] ?? "Pregunta")}</span>
       <span class="chip plain">${icon("clock")}${esc(NEEDED_BEFORE[question.needed_before] ?? question.needed_before)}</span>
       <span class="mono small muted">${esc(question.id)}</span><span class="spacer"></span><span class="muted small">${question.opened_at ? `abierta ${timeTag(question.opened_at)}` : ""}</span></div>
@@ -35,18 +61,18 @@ function questionCard(question, entry, units) {
     <p class="question-text">${esc(question.question)}</p>
     ${question.affects.length ? `<p class="muted small">Afecta a ${question.affects.map((ref) => unitRef(ref, units)).join(", ")}</p>` : `<p class="muted small">Afecta a toda ${entry.project_gate ? "la instalación" : "la initiative"}</p>`}
     <ol class="options">${options}</ol>
-    ${question.multi_select ? '<p class="muted small">Admite varias: une las etiquetas con comas en <code>--choice</code>.</p>' : ""}
-    <details class="other"><summary class="small">Responder con otra cosa</summary>${commandBox(question.answer)}</details>
+    ${able ? answerPanel(question, key) : `${question.multi_select ? '<p class="muted small">Admite varias: une las etiquetas con comas en <code>--choice</code>.</p>' : ""}
+    <details class="other"><summary class="small">Responder con otra cosa</summary>${commandBox(question.answer)}</details>`}
   </article>`;
 }
 
-function gateSection(gate, units) {
+function gateSection(gate, units, able) {
   if (!gate.pending) return `<section class="section" data-section="gate"><div class="empty">${icon("check")} Nada espera tu respuesta</div></section>`;
-  return `<section class="section" data-section="gate">${gate.initiatives.map((entry) => `<div class="gate-group">
+  return `<section class="section" data-section="gate" data-keyed>${pairingCard("Contesta desde aquí")}${allowedLine()}${gate.initiatives.map((entry) => `<div class="gate-group" data-key="gate:${esc(entry.initiative_id)}" data-keyed>
       <div class="card-head"><h2>${esc(entry.project_gate ? "La instalación" : `Initiative ${entry.initiative_id}`)}</h2>
         <span class="badge tone-waiting">${entry.questions.length}</span><span class="spacer"></span>${sourceLink(entry.source)}</div>
-      <div class="stack">${entry.questions.map((question) => questionCard(question, entry, units)).join("")}</div>
-      <p class="muted small">Todas a la vez, con el fichero de respuestas de la herramienta de preguntas:</p>${commandBox(entry.answer)}
+      <div class="stack" data-keyed>${entry.questions.map((question) => questionCard(question, entry, units, able)).join("")}</div>
+      ${able ? "" : `<p class="muted small">Todas a la vez, con el fichero de respuestas de la herramienta de preguntas:</p>${commandBox(entry.answer)}`}
     </div>`).join("")}</section>`;
 }
 
@@ -192,12 +218,36 @@ function notesSection(notes, ctx) {
   </section>`;
 }
 
+/** La pregunta de una clave, tal como está ahora. */
+function questionOf(view, key) {
+  for (const entry of view.gate.initiatives) for (const question of entry.questions) if (questionKey(entry, question) === key) return { entry, question };
+  return null;
+}
+
 const DecisionsView = {
+  /** Un botón, una casilla o un formulario de una pregunta: nada se manda sin que el propietario lo lea y lo confirme. */
+  async act(kind, key, value, ctx) {
+    const draft = acting.draft(key);
+    if (kind === "mark") { const marked = draft.choice ?? []; acting.update(key, { choice: marked.includes(value) ? marked.filter((label) => label !== value) : [...marked, value], other: null, error: null }); return; }
+    if (kind === "choose") acting.update(key, { choice: [value], other: null, confirm: true, error: null });
+    if (kind === "other") acting.update(key, { other: value.trim(), confirm: Boolean(value.trim()), error: null });
+    if (kind === "review") acting.update(key, (draft.choice ?? []).length ? { other: null, confirm: true, error: null } : { error: "Marca al menos una opción." });
+    if (kind === "back") acting.update(key, { confirm: false });
+    if (kind !== "send") { ctx.repaint(); return; }
+    const found = questionOf(ctx.view, key);
+    if (!found) { acting.update(key, { confirm: false, error: "Esa pregunta ya no espera respuesta." }); ctx.repaint(); return; }
+    const sending = acting.send(key, "gate:answer", { initiative: found.entry.initiative_id, question: found.question.id,
+      ...(draft.other ? { other: draft.other } : { choice: found.question.multi_select ? draft.choice : draft.choice[0] }) });
+    ctx.repaint();
+    await sending;
+    if (acting.draft(key).done) toast("Respuesta guardada");
+    ctx.repaint();
+  },
   render(ctx) {
     const { gate, exploration, memory } = ctx.view;
     const units = new Set(allUnits(ctx.view.work).map((unit) => unit.ref));
     return `<div class="view-title"><h1>Decisiones</h1><p>${plural(gate.pending, "pregunta espera", "preguntas esperan")} tu respuesta · ${plural(exploration.findings.length, "hallazgo", "hallazgos")} · ${plural(memory.entries.length, "memoria", "memorias")}</p></div>
-      ${gateSection(gate, units)}
+      ${gateSection(gate, units, acting.able(ctx))}
       ${explorationSection(exploration, ctx.route.params)}
       ${memorySection(memory)}
       ${ctx.view.notes ? notesSection(ctx.view.notes, ctx) : ""}`;
