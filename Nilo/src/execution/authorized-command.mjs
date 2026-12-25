@@ -3,7 +3,7 @@ import { withLock } from "#core/lock";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
-import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
+import { AUTHORIZE, DENY, PROJECT_GATE, addQuestions, answerQuestions, readHumanGate } from "#work/human-gate";
 
 /**
  * La autorización de un comando que actúa fuera de la máquina (AC0, 1.5.0).
@@ -20,6 +20,9 @@ import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/huma
  * Nada más decide aquí: el despliegue, la persona de prueba o una sonda usan la
  * misma regla con su propio estado.
  */
+
+/** Quién contestó una pregunta que se retiró sola. */
+const WITHDRAWN = "nilo";
 
 /** La clave de la pregunta del gate para un comando de un ámbito. */
 export const authorizationKey = (scope, command) => `${scope}:${sha256(command).slice(0, 16)}`;
@@ -55,7 +58,8 @@ export async function commandAuthorization(root, { scope, command, configPath })
   const fingerprint = sha256(current);
   const stored = at(config, [...configPath, "authorized_by"]);
   if (stored?.command_sha256 === fingerprint) return { status: "authorized", ...stored };
-  const question = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, current)).at(-1);
+  // La que Nilo retiró porque la orden cambió no la contestó nadie.
+  const question = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, current) && entry.answer?.via !== WITHDRAWN).at(-1);
   if (!question) return { status: "unasked" };
   if (!question.answer) return { status: "pending", question_id: question.id };
   if (question.answer.choice !== AUTHORIZE) return { status: "denied", question_id: question.id, note: question.answer.note ?? null };
@@ -96,8 +100,11 @@ export const spendAuthorization = (root, { scope, command, ...asked }) => withLo
 export async function askCommandAuthorization(root, { scope, command, header, question, order = null }) {
   const key = authorizationKey(scope, command.trim());
   // La de una sola orden no retiene trabajo: lo único que espera es ella.
-  const existing = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === key && !entry.answer);
+  const pending = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => !entry.answer && entry.key?.startsWith(`${scope}:`));
+  const existing = pending.find((entry) => entry.key === key);
   if (existing) return existing;
+  // La orden configurada cambió antes de que contestara: la pregunta de la anterior ya no autoriza nada y se retira.
+  if (!order && pending.length) await answerQuestions(root, PROJECT_GATE, pending.map(({ id }) => ({ question_id: id, choice: DENY, note: "La orden cambió antes de que la contestaras: pregunta retirada." })), { via: WITHDRAWN });
   const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header, question, key, ...(order ? { order, retains: false } : {}) }],
     { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
   return gate.questions.at(-1);

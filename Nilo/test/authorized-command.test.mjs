@@ -71,3 +71,21 @@ test("la pregunta del despliegue conserva su clave: lo ya autorizado sigue autor
   // Reescribir el mismo comando no pierde la autorización.
   assert.equal((await configureDeploy({ project: root, command: ` ${command} ` })).authorization.status, "authorized");
 });
+
+test("cambiar la orden antes de que contesten retira su pregunta, y volver a la de antes la pregunta otra vez", async (t) => {
+  const root = await project(t);
+  const change = (command) => configureDeploy({ project: root, command });
+  const open = async () => (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => !entry.answer);
+  await change("npm run publicar");
+  const [first] = await open();
+  assert.equal((await change("npm run publicar -- --todo")).authorization.status, "pending");
+  assert.deepEqual((await open()).map((entry) => entry.id), ["Q-002"], "sólo espera la de ahora");
+  await assert.rejects(answer(root, first, AUTHORIZE), /HUMAN-GATE-ALREADY-ANSWERED/);
+  assert.equal((await change("npm run publicar")).authorization.status, "pending", "nadie dijo que no a la primera");
+  assert.deepEqual((await open()).map((entry) => entry.id), ["Q-003"]);
+  // La de otro ámbito y la de una sola orden no se tocan.
+  await ask(root, "test-walk", "npm run e2e:walk");
+  await askCommandAuthorization(root, { scope: "delicate", command: "a", header: "Permiso", question: "¿Autorizas esta orden, una sola vez?", order: "a" });
+  await askCommandAuthorization(root, { scope: "delicate", command: "b", header: "Permiso", question: "¿Autorizas esta orden, una sola vez?", order: "b" });
+  assert.equal((await open()).length, 4);
+});
