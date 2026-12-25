@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { cliEntry, temporaryCopy } from "#core/cli-entry";
 import { exists } from "#core/paths";
 import { systemRun } from "#core/system";
 
@@ -35,8 +35,6 @@ const LAUNCHD_CHAT = "dev.nilo.chat";
 const OWN_MARK = "Generado por nilo";
 const GENERATED = "# Generado por nilo autonomy:install. No editar: se reescribe al reinstalar.";
 
-export const NILO_CLI = fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url));
-
 // En systemd, `%` abre un especificador también dentro de comillas: se dobla.
 const systemdQuote = (value) => `"${String(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
 const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -52,7 +50,7 @@ const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&
  * lleva el PATH con que se instaló, y reinstalar lo actualiza. Nunca otras
  * variables: ahí puede haber secretos. `autonomy.env` sigue por encima.
  */
-export function autonomyTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, intervalMinutes = 15, uid = process.getuid?.() ?? 0 } = {}) {
+export function autonomyTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = cliEntry(), intervalMinutes = 15, uid = process.getuid?.() ?? 0 } = {}) {
   if (!(Number.isInteger(intervalMinutes) && intervalMinutes > 0 && intervalMinutes <= 60)) throw new Error("AUTONOMY-INTERVAL: el intervalo es un entero de 1 a 60 minutos");
   // La prueba de instalación (U3, 22.4.1) es la unidad hermana del timer: mismo entorno, mismo ejecutable, otro argumento.
   const wake = ["wake"];
@@ -113,7 +111,7 @@ export function autonomyTimer({ platform = process.platform, home = homedir(), n
  * vencido. En Windows la tarea va en XML: `schtasks` no sabe de otra forma
  * recuperar una hora perdida, y su `/SD` depende del idioma del sistema.
  */
-export function resumeTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, at } = {}) {
+export function resumeTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = cliEntry(), at } = {}) {
   if (platform === "linux") {
     const directory = join(home, ".config", "systemd", "user");
     const when = `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
@@ -157,7 +155,7 @@ export function resumeTimer({ platform = process.platform, home = homedir(), nil
  * sin enseñarla, y dura lo que dura quien escucha. La tarea va en XML porque sólo así
  * no tiene tope de tiempo y corre con batería.
  */
-export function chatTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = NILO_CLI, uid = process.getuid?.() ?? 0, systemRoot = process.env.SystemRoot ?? "C:\\Windows" } = {}) {
+export function chatTimer({ platform = process.platform, home = homedir(), niloHome, path = null, node = process.execPath, cli = cliEntry(), uid = process.getuid?.() ?? 0, systemRoot = process.env.SystemRoot ?? "C:\\Windows" } = {}) {
   if (platform === "linux") {
     const directory = join(home, ".config", "systemd", "user");
     return { kind: "systemd", files: [
@@ -206,7 +204,9 @@ async function foreignFile(timer) {
 }
 
 /** Escribe el timer y lo activa. Reinstalar reescribe los mismos ficheros y la misma tarea: no duplica. */
-export async function installTimer(timer, { run = systemRun } = {}) {
+export async function installTimer(timer, { run = systemRun, cli = cliEntry() } = {}) {
+  // Uno que arrancara la copia de npx se quedaría sin programa al limpiarse su caché, sin decir nada.
+  if (temporaryCopy(cli)) throw new Error("AUTONOMY-TIMER-TEMPORARY: esta copia de Nilo es temporal (npx) y dejaría de arrancar. Instálalo con npm install -g nilo-cli y repite con la orden nilo");
   const foreign = await foreignFile(timer);
   if (foreign) throw new Error(`AUTONOMY-TIMER-TAKEN: ${foreign} es de otro programa y no lo he tocado: cámbiale el nombre y repite`);
   // El que se reprograma desde dentro de su propio trabajo se deja como está si ya existe (macOS, MC7).

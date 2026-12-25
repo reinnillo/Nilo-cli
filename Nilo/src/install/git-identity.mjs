@@ -2,7 +2,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { cliEntry } from "#core/cli-entry";
 import { git } from "#core/git";
 import { resolveProject } from "#core/paths";
 import { installationRepositories, scmFor, scmProviderName } from "#core/scm";
@@ -258,10 +258,6 @@ async function showOne(project, repository) {
 }
 
 const CREDENTIAL_SECTION = "credential.https://github.com";
-
-function cliEntry() {
-  return resolve(fileURLToPath(new URL("../../bin/nilo.mjs", import.meta.url)));
-}
 
 /**
  * Helper de credencial local que entrega la cuenta del repo: Git lo invoca con

@@ -7,7 +7,8 @@ import { resolveProject } from "#core/paths";
 import { systemRun } from "#core/system";
 import { autonomyStatus, installAutonomy } from "#autonomy/autonomy";
 import { readMachine } from "#autonomy/machine";
-import { NILO_CLI, autonomyTimer } from "#autonomy/timer";
+import { autonomyTimer } from "#autonomy/timer";
+import { cliEntry } from "#core/cli-entry";
 import { probePaths, proveInstallation, runWakeProbe } from "#autonomy/install-probe";
 import { doctor } from "#validation/doctor";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -59,7 +60,7 @@ test("prueba verde por la CLI real: wake --probe encuentra la CLI y nilo, y su h
   await installAutonomy({ project: data.root, type: "server", account: "claude:default", env: data.env, platform: "linux", home: data.home,
     run: () => ({ code: 0, stdout: "Linger=yes\n", stderr: "" }), prove: async () => ({ at: new Date().toISOString(), ok: true, checks: [] }) });
   // El «timer» de la prueba arranca `nilo wake --probe` con el entorno de la máquina, como la unidad hermana.
-  const timer = { probe: [[process.execPath, [NILO_CLI, "wake", "--probe"]]] };
+  const timer = { probe: [[process.execPath, [cliEntry(), "wake", "--probe"]]] };
   const proof = await proveInstallation(timer, { env: data.env, run: (command, args) => systemRun(command, args, { env: data.env }), intervalMs: 100 });
   assert.equal(proof.ok, true, JSON.stringify(proof.checks));
   assert.deepEqual(proof.checks.map((check) => check.id), ["cli:claude:default", "nilo", "detach", "survives"]);

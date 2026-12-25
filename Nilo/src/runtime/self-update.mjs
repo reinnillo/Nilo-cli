@@ -4,6 +4,7 @@ import { dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { readJson } from "#core/json";
+import { temporaryCopy } from "#core/cli-entry";
 import { containingProject, harnessPaths } from "#core/paths";
 import { compareReleases, releaseOfProduct } from "#core/release-order";
 import { resolveExecutable, systemRun } from "#core/system";
@@ -45,7 +46,7 @@ const defaults = { npm: systemNpm, node: async (args, { env } = {}) => systemRun
 export function installLocation(entry = CLI_ENTRY, platform = process.platform) {
   const path = platform === "win32" ? win32 : posix;
   const packageRoot = path.dirname(path.dirname(entry));
-  if (packageRoot.split(/[\\/]/).includes("_npx")) return { kind: "npx", package_root: packageRoot };
+  if (temporaryCopy(packageRoot)) return { kind: "npx", package_root: packageRoot };
   const modules = path.dirname(packageRoot);
   const other = { kind: "other", package_root: packageRoot };
   if (path.basename(packageRoot) !== PRODUCT_NAME || path.basename(modules) !== "node_modules") return other;

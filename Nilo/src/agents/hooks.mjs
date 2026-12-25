@@ -1,10 +1,10 @@
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { DELICATE_FILTER, SECRET_READ_RULES } from "#governance/delicate-actions";
 import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
-import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
+import { cliEntry } from "#core/cli-entry";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { VERSION } from "#core/version";
@@ -227,10 +227,6 @@ const isNiloRule = (rule) => NILO_RULES.includes(rule) || LEGACY_COMMAND_RULE.te
 
 /** Bloqueos seguidos del hook Stop que Claude Code admite en un proyecto de Nilo. */
 export const STOP_HOOK_BLOCK_CAP = 40;
-
-export function cliEntry() {
-  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "nilo.mjs");
-}
 
 /** Sólo las entradas que Nilo se atribuye; el resto de la configuración es ajeno. */
 function isNiloHook(entry) {
