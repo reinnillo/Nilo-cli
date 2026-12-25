@@ -170,7 +170,11 @@ test("code:run:brief sigue siendo el brief de developer, y el modo agente quita 
   const nilo = (args, env = {}) => JSON.parse(execFileSync(process.execPath, [CLI, ...args, "--project", data.root],
     { encoding: "utf8", env: { ...process.env, NILO_AGENT: "", ...env } }));
   const alias = nilo(["code:run:brief", "--id", UNIT]);
-  assert.deepEqual(alias, nilo(["brief", "--role", "developer", "--id", UNIT]));
+  // El segundo encargo dice qué cambió desde el primero (X1, 1.8.0): nada; lo demás es igual.
+  const { since_previous: since, budget, ...brief } = nilo(["brief", "--role", "developer", "--id", UNIT]);
+  const { budget: first, ...rest } = alias;
+  assert.deepEqual(rest, brief);
+  assert.deepEqual([since.changed, since.decisions, first.limit], [undefined, undefined, budget.limit]);
   assert.ok(alias.context.allowed_read_files.includes("src/base.mjs"), "quien leía el JSON de code:run:brief conserva el contexto");
   const agente = nilo(["brief", "--role", "developer", "--id", UNIT], { NILO_AGENT: "1" });
   assert.equal(agente.context, undefined);
@@ -241,4 +245,47 @@ test("DL1 (1.4.1): todo launch_prompt dice que el objetivo dice qué lograr y el
   const auditor = await createDelegation({ project: data.root, sessionId: data.session.session_id, block, role: "auditor",
     agentId: "aud-precedencia", objective });
   precede(auditor.launch_prompt);
+});
+
+test("X1 (1.8.0): el encargo siguiente dice qué cambió desde el anterior; una consulta, un encargo vencido y otro rol no cuentan", async (t) => {
+  const { deliverBrief } = await import("#agents/briefs");
+  const { harnessPaths } = await import("#core/paths");
+  const data = await proyecto(); t.after(data.cleanup);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const pedir = (role) => deliverBrief({ project: data.root, role, id: UNIT });
+  await roleBrief({ project: data.root, role: "developer", id: UNIT });
+  assert.equal((await pedir("developer")).since_previous, undefined, "el primero no tiene con qué compararse, y consultarlo por dentro no lo deja");
+  const igual = (await pedir("developer")).since_previous;
+  assert.deepEqual([igual.changed, igual.gone, igual.decisions], [undefined, undefined, undefined]);
+  assert.ok(igual.unchanged >= 3);
+
+  // Un fichero cambia, otro desaparece y otro es nuevo.
+  await writeFile(join(data.root, "src", "uso.mjs"), "export const usar = () => 2;\n", "utf8");
+  await rm(join(data.root, "test", "aaa.test.mjs"));
+  await entregar(data, 1);
+  const auditor = await pedir("auditor");
+  assert.equal(auditor.since_previous, undefined, "el auditor no leyó el encargo del developer");
+  await reprobar(data);
+  await writeFile(join(data.root, "src", "nuevo.mjs"), "export const nuevo = 1;\n", "utf8");
+  await writeFile(join(data.root, "src", "base.mjs"), "export const base = 3;\n", "utf8");
+  const segundo = await pedir("developer");
+  assert.ok(segundo.since_previous.changed.includes("src/uso.mjs") && segundo.since_previous.changed.includes("src/base.mjs"), JSON.stringify(segundo.since_previous));
+  assert.deepEqual(segundo.since_previous.decisions, ["auditoría de la ronda 1: FAIL"]);
+  assert.doesNotMatch(JSON.stringify(segundo.since_previous), /src\/secrets|lib\/fuera|[0-9a-f]{16}/, "ni lo sensible, ni lo de fuera, ni huellas");
+
+  // Lo que ya no existe se nombra; lo que el encargo deja de citar, no.
+  const file = join(harnessPaths(data.root).runtime, "context", `brief-developer-${UNIT}.json`);
+  const guardado = JSON.parse(await readFile(file, "utf8"));
+  await rm(join(data.root, "src", "uso.mjs"));
+  const { changesSinceBrief, stampBrief } = await import("#agents/brief-freshness");
+  const stamps = await stampBrief(data.root, { paths: Object.keys(guardado.files), decisions: {} });
+  const cambios = await changesSinceBrief(data.root, { role: "developer", id: UNIT, stamps });
+  assert.deepEqual(cambios.gone, ["src/uso.mjs"]);
+  assert.ok(cambios.decisions.includes("la definición de la unit: ya no rige"));
+  // Una semana después ya no es referencia.
+  assert.equal(await changesSinceBrief(data.root, { role: "developer", id: UNIT, stamps, now: Date.parse(guardado.at) + 8 * 24 * 60 * 60 * 1000 }), null);
+  // Sin sitio, es lo primero que se quita.
+  const corto = await deliverBrief({ project: data.root, role: "developer", id: UNIT, budget: 500 });
+  assert.equal(corto.since_previous, undefined);
+  assert.equal(corto.omitted[0].section, "since_previous");
 });

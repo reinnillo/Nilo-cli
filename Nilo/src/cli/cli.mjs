@@ -1723,8 +1723,8 @@ export async function runCli(args) {
   // Alias del brief de developer: el mismo prompt que registra develop, más
   // los esquemas de lo que tiene que leer.
   if (command === "code:run:brief") {
-    const { roleBrief } = await import("#agents/briefs");
-    printJson(await roleBrief({ project: options.project, role: "developer", id: options.id, budget: options.budget }));
+    const { deliverBrief } = await import("#agents/briefs");
+    printJson(await deliverBrief({ project: options.project, role: "developer", id: options.id, budget: options.budget }));
     return;
   }
 
@@ -1738,8 +1738,8 @@ export async function runCli(args) {
   }
 
   if (command === "brief") {
-    const { roleBrief } = await import("#agents/briefs");
-    printJson(await roleBrief({ project: options.project, role: options.role, id: options.id, budget: options.budget }));
+    const { deliverBrief } = await import("#agents/briefs");
+    printJson(await deliverBrief({ project: options.project, role: options.role, id: options.id, budget: options.budget }));
     return;
   }
 

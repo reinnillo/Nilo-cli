@@ -41,3 +41,13 @@ trabajan sobre un repositorio grande, no roles de Nilo: de éstos no había bast
 - Por eso las huellas del brief van a los roles que vuelven sobre lo mismo en otra ronda: developer, UI/UX, auditor y
   debugger, en sus rutas citadas. El explorer y el hack trabajan una vez, sin brief, y se quedan como están.
 - Para decidir más hace falta esta misma medida con roles de Nilo en un proyecto real.
+
+## Tras las huellas del encargo (X1, 1.8.0)
+
+`nilo brief` guarda la huella de lo que cita y, la siguiente vez que ese rol pide el encargo de la misma unit, dice en
+`since_previous` qué rutas y decisiones cambiaron.
+
+- **Coste medido:** el primer encargo no crece. El segundo, unos 200 bytes si nada cambió, y una línea por ruta o
+  decisión que sí. Si no cabe en su presupuesto es lo primero que se quita.
+- **Ahorro:** sin medir. El caso de arriba no cambia, porque sus lecturas están escritas de antemano. Lo dirá esta misma
+  medida en un proyecto real: `Releído` de developer, auditor y debugger antes y después de actualizar.

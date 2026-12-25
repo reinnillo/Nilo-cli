@@ -1,3 +1,5 @@
+import { sha256 } from "#core/json";
+import { changesSinceBrief, rememberBrief, stampBrief } from "#agents/brief-freshness";
 import { ownFilesRule } from "#work/runtime-areas";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
@@ -179,7 +181,29 @@ const size = ({ context: _context, ...value }) => Buffer.byteLength(JSON.stringi
  * quitan secciones en el orden que el rol puede prescindir de ellas, y cada
  * una queda declarada con el comando que la trae entera.
  */
-export async function roleBrief({ project = ".", role, id, budget } = {}) {
+export const roleBrief = async (options) => (await composeBrief(options)).brief;
+
+/** El brief que se entrega a un agente: queda como referencia del siguiente (X1, 1.8.0). Consultarlo por dentro no cuenta. */
+export async function deliverBrief(options) {
+  const { root, brief, stamps } = await composeBrief(options);
+  await rememberBrief(root, { role: brief.role, id: brief.unit.id, stamps });
+  return brief;
+}
+
+/** Lo que cita un brief: sus rutas, y las decisiones y resultados con su versión. */
+async function citedBy(root, item, run, sections, scope) {
+  const delivered = run ? lastDelivered(run)?.developer?.diff?.changed_paths ?? [] : [];
+  const paths = [...sections.context?.allowed_read_files ?? [], ...sections.candidate?.changed_paths ?? [], ...delivered.filter((path) => allowed(scope, path)),
+    ...(sections.line_ranges ?? []).map((reference) => reference.replace(/:\d+$/, ""))];
+  const version = (value) => sha256(JSON.stringify(value)).slice(0, 16);
+  const decisions = { "la definición de la unit": version(run?.unit ?? item.code_unit ?? [item.goal, item.write_set, item.acceptance]) };
+  for (const { mark, request, response } of await interfaceBrief(root, item.id)) decisions[`lo acordado en ${mark.split("@")[0]}`] = version([request, response]);
+  for (const round of run?.rounds ?? []) if (round.audit) decisions[`auditoría de la ronda ${round.round}`] = round.audit.result;
+  for (const round of run?.debug_rounds ?? []) decisions[`diagnóstico ${round.index}`] = round.outcome;
+  return { paths, decisions };
+}
+
+async function composeBrief({ project = ".", role, id, budget } = {}) {
   if (!BRIEF_ROLES.includes(role)) throw retiredRoleError(role) ?? new Error(`--role debe ser ${BRIEF_ROLES.join(", ")}`);
   if (typeof id !== "string" || !id) throw new Error("brief requiere --id UNIT");
   const root = await resolveProject(project);
@@ -191,16 +215,18 @@ export async function roleBrief({ project = ".", role, id, budget } = {}) {
   const external = await externalBriefSection(root, item);
   // Lo que se pasa con otras units (CT1, 1.8.0) no se recorta: es contra lo que se escribe y se juzga. Quien implementa lo lee en su `prompt`.
   const interfaces = built.sections.prompt ? [] : await interfaceBrief(root, item.id);
+  const stamps = await stampBrief(root, await citedBy(root, item, run, built.sections, scope));
+  const since = await changesSinceBrief(root, { role, id: item.id, stamps });
   // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
   const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
-    execution_rules: EXECUTION_RULES, own_files: ownFilesRule(item.id), ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections };
+    execution_rules: EXECUTION_RULES, own_files: ownFilesRule(item.id), ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections, ...(since ? { since_previous: since } : {}) };
   const omitted = [];
-  for (const section of built.drop) {
+  for (const section of ["since_previous", ...built.drop]) {
     if (size(brief) <= limit) break;
     if (brief[section] === undefined) continue;
     delete brief[section];
     omitted.push({ section, reason: "presupuesto", how: built.how[section] ?? `nilo brief --role ${role} --id ${id} --budget ${limit * 2}` });
   }
-  return { ...brief,
-    ...(omitted.length ? { omitted } : {}), budget: { limit, bytes: size(brief), ...(size(brief) > limit ? { exceeded: true } : {}) } };
+  return { root, stamps, brief: { ...brief,
+    ...(omitted.length ? { omitted } : {}), budget: { limit, bytes: size(brief), ...(size(brief) > limit ? { exceeded: true } : {}) } } };
 }
