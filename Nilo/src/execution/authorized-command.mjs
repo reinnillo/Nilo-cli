@@ -1,5 +1,7 @@
+import { join } from "node:path";
+import { withLock } from "#core/lock";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { harnessPaths } from "#core/paths";
+import { exists, harnessPaths } from "#core/paths";
 import { AUTHORIZE, PROJECT_GATE, addQuestions, readHumanGate } from "#work/human-gate";
 
 /**
@@ -60,6 +62,21 @@ export async function commandAuthorization(root, { scope, command, configPath })
   await writeJsonAtomic(file, withAuthorizedBy(config, configPath, authorizedBy));
   return { status: "authorized", ...authorizedBy };
 }
+
+/**
+ * Gasta el sí del propietario a una orden suelta, que vale una vez, o abre la pregunta:
+ * `{ authorized: true }` o `{ question }`. Con candado: dos intentos a la vez no gastan el mismo sí.
+ */
+export const spendAuthorization = (root, { scope, command, ...asked }) => withLock(harnessPaths(root).locks, "delicate-orders", async () => {
+  const path = join(harnessPaths(root).runtime, "delicate-orders.json");
+  const used = (await exists(path)) ? await readJson(path) : [];
+  const last = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, command)).at(-1);
+  if (last?.answer?.choice === AUTHORIZE && !used.includes(last.id)) {
+    await writeJsonAtomic(path, [...used, last.id]);
+    return { authorized: true };
+  }
+  return { question: await askCommandAuthorization(root, { scope, command, ...asked }) };
+});
 
 /** Añade al gate del proyecto la pregunta de `command`, si no hay una sin responder. Devuelve la pregunta. */
 export async function askCommandAuthorization(root, { scope, command, header, question, order = null }) {

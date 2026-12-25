@@ -56,6 +56,8 @@ Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprue
   y las preguntas pendientes.
 - **Un Docker para cada proyecto.** En Linux, `nilo docker:on` le da uno propio: el agente construye y prueba sin poder
   tocar los contenedores de los demás.
+- **Llévatelo cuando quieras.** `nilo project:pack` guarda tu proyecto en marcha, cifrado y con sus datos, y comprueba que se
+  instala en un Docker vacío. El otro equipo no necesita Nilo.
 - **Varias máquinas, un proyecto.** Un hub Git privado comparte el trabajo entre instalaciones.
 
 ## Mira el trabajo

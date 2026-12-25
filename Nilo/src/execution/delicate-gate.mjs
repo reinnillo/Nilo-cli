@@ -1,14 +1,10 @@
-import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { exists, harnessPaths } from "#core/paths";
-import { withLock } from "#core/lock";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHAT_ENV } from "#autonomy/machine";
 import { unattendedPublishing } from "#autonomy/unattended-store";
 import { EXTERNAL_ENV } from "#agents/roles";
 import { delicateAction } from "#governance/delicate-actions";
-import { AUTHORIZE, PROJECT_GATE, readHumanGate } from "#work/human-gate";
-import { askCommandAuthorization, authorizationKey } from "#execution/authorized-command";
+import { PROJECT_GATE } from "#work/human-gate";
+import { spendAuthorization } from "#execution/authorized-command";
 
 /**
  * Qué pasa con una orden delicada según quién la lanza (PX1, 1.8.0).
@@ -22,20 +18,9 @@ import { askCommandAuthorization, authorizationKey } from "#execution/authorized
 const SCOPE = "delicate";
 /** La orden como se enseña: entera, con cada secreto tapado palabra a palabra para no esconder lo que hace. */
 const shown = (command) => command.replace(/(Bearer\s+)[^\s"']+/gi, "$1[REDACTED]").split(/(\s+)/).map(redactUntrustedText).join("");
-const usedPath = (root) => join(harnessPaths(root).runtime, "delicate-orders.json");
 
-/** Gasta el sí del propietario a esta orden, o abre la pregunta. Con candado: dos intentos a la vez no gastan el mismo sí. */
-const spend = (root, action, cwd) => withLock(harnessPaths(root).locks, "delicate-orders", async () => {
-  const command = `${cwd}\n${action.command}`;
-  const used = (await exists(usedPath(root))) ? await readJson(usedPath(root)) : [];
-  const last = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(SCOPE, command)).at(-1);
-  if (last?.answer?.choice === AUTHORIZE && !used.includes(last.id)) {
-    await writeJsonAtomic(usedPath(root), [...used, last.id]);
-    return { authorized: true };
-  }
-  return { question: await askCommandAuthorization(root, { scope: SCOPE, command, header: "Permiso", order: shown(action.command),
-    question: `${action.what}. ¿Autorizas esta orden, una sola vez?` }) };
-});
+const spend = (root, action, cwd) => spendAuthorization(root, { scope: SCOPE, command: `${cwd}\n${action.command}`, header: "Permiso", order: shown(action.command),
+  question: `${action.what}. ¿Autorizas esta orden, una sola vez?` });
 
 /** `null` si la orden puede correr; si no, `{ decision: "ask" | "deny", reason }`. */
 export async function delicateDecision(root, { host, command, cwd = root, env = process.env }) {

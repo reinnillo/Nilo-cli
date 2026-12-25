@@ -490,6 +490,16 @@ Uso:
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su
     salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba. Desde el chat
     se le ensena al propietario que commit sale, y publica ese con su «si».
+  nilo project:pack [--name NAME] [--out DIR] [--leave PATH ...] [--project PATH]
+    Guarda en una carpeta, cifrado, todo lo que el proyecto necesita para funcionar en otro equipo: programas, ficheros,
+    datos y claves. Sirve para un compose en marcha con PostgreSQL y ficheros; lo que no entiende lo nombra y no guarda
+    nada (REFUSED). Antes de darlo por bueno lo instala en un Docker vacio y sin internet y compara cada fichero y las
+    filas de cada tabla. stays dice lo que no viaja. La clave queda en un fichero aparte (key) y no se ensena. No para
+    nada: lo que entre despues de taken_at no va. --leave: deja atras un sitio de fuera del proyecto. Lee datos y claves,
+    y desde una sesion pide antes el permiso del propietario.
+  nilo project:rehearse --package DIR [--key FILE]
+    Repite ese ensayo con un paquete ya hecho, en este equipo o en otro. El otro equipo, para instalarlo de verdad, solo
+    necesita Docker: sh instalar.sh, dentro del paquete.
   nilo docker:on [--memory MB] [--cpus N] [--project PATH]
     Le da al proyecto su propio Docker, aparte del de este equipo (solo en Linux): el agente construye y prueba en el sin
     ver ni tocar los contenedores de los demas. Solo ve la carpeta del proyecto, con las claves tapadas. Se apaga tras 30

@@ -933,6 +933,15 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "project:pack" || command === "project:rehearse") {
+    const { packProject, rehearsePackage } = await import("#execution/move/pack");
+    const { project, name, out, leave, package: folder, key } = options;
+    const report = command === "project:pack" ? await packProject({ project, name, out, leave }) : await rehearsePackage({ folder, key });
+    printJson(report);
+    if (report.status !== "PASS") process.exitCode = 1;
+    return;
+  }
+
   if (command === "deploy:config") {
     const { configureDeploy } = await import("#execution/deploy");
     printJson(await configureDeploy({ project: options.project, command: options.command, verify: options.verify, rollback: options.rollback, files: options.paths.length ? options.paths : undefined }));

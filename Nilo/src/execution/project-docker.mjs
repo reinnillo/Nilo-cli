@@ -28,7 +28,7 @@ import { projectGuards } from "#governance/project-guards";
  * las pruebas corren en el equipo. Sólo en Linux, que es donde está comprobado.
  */
 
-const IMAGE = "docker:29-dind-rootless";
+export const DOCKER_IMAGE = "docker:29-dind-rootless";
 /** Minutos sin contenedores en marcha ni nadie hablándole hasta apagarse. */
 const IDLE_MINUTES = 30;
 const READY_MS = 90_000;
@@ -60,8 +60,8 @@ const nameOf = (root) => `nilo-docker-${sha256(root).slice(0, 16)}`;
 const problem = (code, why, steps = []) => Object.assign(new Error(`${code}: ${why}${steps.length ? `\nPara arreglarlo, en ese equipo:\n${steps.join("\n")}` : ""}`), { code });
 
 /** Una orden al Docker del equipo. */
-const docker = (args, { env, timeout = 60_000, input } = {}) => new Promise((done) => {
-  const child = execFile("docker", args, { env: machineDockerEnvironment(env), timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
+export const docker = (args, { env, timeout = 60_000, input, cwd } = {}) => new Promise((done) => {
+  const child = execFile("docker", args, { env: machineDockerEnvironment(env), timeout, cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
     (error, stdout, stderr) => done({ code: error ? (typeof error.code === "number" ? error.code : -1) : 0, missing: error?.code === "ENOENT", stdout: stdout.trim(), stderr: stderr.trim() || (error?.message ?? "") }));
   child.stdin?.on("error", () => {});
   child.stdin?.end(input);
@@ -72,9 +72,9 @@ async function must(args, options) {
   return result.stdout;
 }
 
-/** Lo que este equipo tiene para montarlo; falla diciendo qué falta y cómo se arregla. */
-async function machineDocker(env) {
-  if (process.getuid?.() === 0) throw problem("PROJECT-DOCKER-ROOT", "corres como root, y el Docker de un proyecto trabaja con los permisos de quien lo enciende: enciéndelo con el usuario de tus agentes");
+/** Lo que este equipo tiene para montarlo; falla diciendo qué falta y cómo se arregla. `root`: quien lo pide también vale como root. */
+export async function machineDocker(env, { root = false } = {}) {
+  if (!root && process.getuid?.() === 0) throw problem("PROJECT-DOCKER-ROOT", "corres como root, y el Docker de un proyecto trabaja con los permisos de quien lo enciende: enciéndelo con el usuario de tus agentes");
   const { code, missing, stdout, stderr } = await docker(["info", "--format", "{{json .}}"], { env });
   if (missing) throw problem("PROJECT-DOCKER-MISSING", "este equipo no tiene Docker", ["curl -fsSL https://get.docker.com | sh", "sudo usermod -aG docker $USER", "Después, sal y vuelve a entrar en el equipo."]);
   if (/permission denied/i.test(stderr)) throw problem("PROJECT-DOCKER-DENIED", "tu usuario no puede usar el Docker de este equipo", ["sudo usermod -aG docker $USER", "Después, sal y vuelve a entrar en el equipo."]);
@@ -111,12 +111,19 @@ async function projectMounts(root, env) {
 /** La imagen con el usuario de este equipo: el Docker trabaja con él, y lo que sus contenedores escriben en el proyecto es suyo. */
 async function ownImage(env) {
   const [uid, gid] = [process.getuid(), process.getgid()];
-  if ((await docker(["image", "inspect", IMAGE], { env })).code !== 0) await must(["pull", "-q", IMAGE], { env, timeout: 15 * 60_000 });
-  if (uid === 1000 && gid === 1000) return IMAGE;
+  if ((await docker(["image", "inspect", DOCKER_IMAGE], { env })).code !== 0) await must(["pull", "-q", DOCKER_IMAGE], { env, timeout: 15 * 60_000 });
+  if (uid === 1000 && gid === 1000) return DOCKER_IMAGE;
   const image = `nilo-docker:${uid}-${gid}`;
-  await must(["build", "-q", "-t", image, "-"], { env, timeout: 5 * 60_000, input: `FROM ${IMAGE}\nUSER root\n`
+  await must(["build", "-q", "-t", image, "-"], { env, timeout: 5 * 60_000, input: `FROM ${DOCKER_IMAGE}\nUSER root\n`
     + `RUN sed -i 's/^rootless:x:1000:1000:/rootless:x:${uid}:${gid}:/' /etc/passwd && sed -i 's/^rootless:x:1000:/rootless:x:${gid}:/' /etc/group && mkdir -p /run/user/${uid} && chown -R ${uid}:${gid} ${HOME} /run/user/${uid} /certs\nUSER rootless\n` });
   return image;
+}
+
+/** Lo que un Docker sin privilegios necesita para arrancar dentro de un contenedor, y nada más. `folder`, donde dejar su filtro. */
+export async function rootlessOptions(folder, { apparmor, selinux }) {
+  await writeFile(join(folder, "filtro.json"), JSON.stringify(FILTER));
+  return ["--security-opt", `seccomp=${join(folder, "filtro.json")}`, "--security-opt", "systempaths=unconfined",
+    ...(apparmor ? ["--security-opt", `apparmor=${existsSync(APPARMOR) ? "rootlesskit" : "unconfined"}`] : []), ...(selinux ? ["--security-opt", "label=disable"] : []), "--device", "/dev/net/tun"];
 }
 
 async function create(root, state, env) {
@@ -125,7 +132,6 @@ async function create(root, state, env) {
   const { apparmor, selinux } = await machineDocker(env);
   const image = await ownImage(env);
   await mkdir(join(folder, "certs"), { recursive: true, mode: 0o700 });
-  await writeFile(join(folder, "filtro.json"), JSON.stringify(FILTER));
   await writeFile(join(folder, "tapado"), COVER);
   const mounts = await projectMounts(root, env);
   await docker(["rm", "-f", name], { env });
@@ -133,9 +139,7 @@ async function create(root, state, env) {
   if ((await docker(["network", "inspect", name], { env })).code !== 0) await must(["network", "create", "--label", "nilo=docker", name], { env });
   await must(["run", "-d", "--name", name, "--hostname", "docker", "--network", name, "--label", "nilo=docker", "--label", `nilo.project=${root}`, "--label", `nilo.mounts=${sha256(mounts).slice(0, 16)}`,
     "--memory", `${state.memory_mb}m`, "--memory-swap", `${state.memory_mb}m`, "--cpus", String(state.cpus), "--pids-limit", "4096",
-    "--security-opt", `seccomp=${join(folder, "filtro.json")}`, "--security-opt", "systempaths=unconfined",
-    ...(apparmor ? ["--security-opt", `apparmor=${existsSync(APPARMOR) ? "rootlesskit" : "unconfined"}`] : []), ...(selinux ? ["--security-opt", "label=disable"] : []),
-    "--device", "/dev/net/tun", "--tmpfs", "/tmp:mode=1777", "-e", `TMPDIR=${HOME}`, "-e", `DOCKER_HOST=unix:///run/user/${process.getuid()}/docker.sock`,
+    ...await rootlessOptions(folder, { apparmor, selinux }), "--tmpfs", "/tmp:mode=1777", "-e", `TMPDIR=${HOME}`, "-e", `DOCKER_HOST=unix:///run/user/${process.getuid()}/docker.sock`,
     "-p", `127.0.0.1:${state.port}:2376`, ...mount(join(folder, "certs"), "/certs"), "--mount", `type=volume,source=${name},target=${HOME}/.local/share/docker`, ...mounts,
     "--entrypoint", "sh", image, "-c", KEEP], { env, timeout: 5 * 60_000 });
 }

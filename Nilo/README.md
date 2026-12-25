@@ -56,6 +56,8 @@ Then open Claude Code or Codex in that folder and talk to it. In Codex, approve 
   leaves you a report and the questions it needs answered.
 - **A Docker for each project.** On Linux, `nilo docker:on` gives it its own: the agent builds and tests without being
   able to touch anyone else's containers.
+- **Take it anywhere.** `nilo project:pack` saves your running project, encrypted and with its data, and checks that it
+  installs in an empty Docker. The other machine does not need Nilo.
 - **Several machines, one project.** A private Git hub shares the work between installations.
 
 ## See the work
