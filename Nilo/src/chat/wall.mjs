@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { chmod, cp, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sha256 } from "#core/json";
+import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { WALL_FACT } from "#core/wall";
 import { runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
@@ -28,6 +28,10 @@ import { wallFilter } from "#chat/wall-filter";
  *
  * Lo que una sesión sin encierro ejecutaría después (ajustes, hooks, skills, plugins)
  * entra de sólo lectura: si no, lo escrito aquí saldría de aquí.
+ *
+ * bubblewrap no admite más de 9000 argumentos, y su línea se monta en cada turno: lo que crece con el uso del equipo
+ * se tapa de una vez y se enseña lo de este proyecto, nunca una entrada por cada cosa ajena (EC1, 1.8.0). Las otras
+ * listas sólo crecen al instalar programas o cuentas, o con los ficheros con claves del proyecto.
  *
  * Sólo en Linux, con bubblewrap; en Windows, dentro de WSL (`#chat/wsl`). Donde no arranca, el turno sólo consulta.
  */
@@ -92,6 +96,10 @@ function programs(path, root, home) {
   return mounts;
 }
 
+/** Las conversaciones de las carpetas de trabajo de Nilo que se enseñan, las últimas: hay una por cada encargo que tuvo la suya. */
+const OWN_FOLDERS = 200;
+const isFolder = (path) => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
+
 /** Dónde guarda Claude lo hablado en una carpeta. */
 const claudeProject = (root) => root.replace(/[^a-zA-Z0-9]/g, "-");
 
@@ -115,11 +123,19 @@ async function cliFolder(provider, folder, { root, home, own, scratch, blank }) 
     mounts.push(...bind(join(own, "sessions"), join(folder, "sessions")));
     return mounts;
   }
+  // Claude tiene una carpeta por cada sitio donde se le ha hablado: todas quedan detrás de una, y se enseñan las de este
+  // proyecto. Las que se crean durante el turno nacen en ella y `closeWall` las guarda en su sitio. Un enlace no se
+  // enseña: lo pudo dejar un turno, y lo que nombra se buscaría fuera del encierro.
   const mine = claudeProject(root);
-  await mkdir(join(folder, "projects", mine), { recursive: true });
-  for (const { name } of entries(join(folder, "projects"))) {
-    if (name !== mine && !name.startsWith(`${mine}--Nilo-`)) mounts.push("--tmpfs", join(folder, "projects", name));
-  }
+  const projects = join(folder, "projects");
+  await mkdir(join(projects, mine), { recursive: true });
+  const spoken = join(scratch, "conversaciones", sha256(folder).slice(0, 16));
+  await mkdir(spoken, { recursive: true });
+  await writeJsonAtomic(`${spoken}.json`, { to: projects, prefix: `${mine}--Nilo-` });
+  const changed = (path) => { try { return lstatSync(path).mtimeMs; } catch { return 0; } };
+  const nested = entries(projects).filter((entry) => entry.isDirectory() && entry.name.startsWith(`${mine}--Nilo-`)).map(({ name }) => join(projects, name));
+  const recent = nested.length > OWN_FOLDERS ? nested.map((path) => [changed(path), path]).sort(([left], [right]) => right - left).slice(0, OWN_FOLDERS).map(([, path]) => path) : nested;
+  mounts.push(...bind(spoken, projects), ...[join(projects, mine), ...recent].filter(isFolder).flatMap((path) => bind(path)));
   // Su configuración nombra los demás proyectos y puede declarar servidores que otra sesión ejecutaría: una copia, con lo de éste.
   const config = folder === join(home, policy.name) ? join(home, ".claude.json") : join(folder, ".claude.json");
   if (existsSync(config)) {
@@ -129,6 +145,31 @@ async function cliFolder(provider, folder, { root, home, own, scratch, blank }) 
     mounts.push(...bind(copy, config));
   }
   return mounts;
+}
+
+/** El estado de Nilo y la carpeta de Claude pueden estar en discos distintos, y ahí no se renombra: se copia. */
+const move = (from, to) => rename(from, to).catch(async (error) => { if (error.code !== "EXDEV") throw error; await cp(from, to, { recursive: true }); });
+
+/** Lleva lo de una carpeta a otra sin pisar nada: con el mismo nombre, manda lo que ya estaba. */
+async function mergeFolder(from, to) {
+  if (!existsSync(to)) { await move(from, to); return; }
+  if (!isFolder(to)) return;
+  for (const { name } of entries(from)) {
+    if (isFolder(join(from, name))) await mergeFolder(join(from, name), join(to, name));
+    else if (!existsSync(join(to, name))) await move(join(from, name), join(to, name));
+  }
+}
+
+/** Cierra un encierro, o lo que dejó un turno que murió: guarda las conversaciones que se crearon dentro y borra lo demás. Si no se pueden guardar, no borra nada. */
+export async function closeWall(scratch) {
+  const folder = join(scratch, "conversaciones");
+  for (const file of (existsSync(folder) ? await readdir(folder) : []).filter((name) => name.endsWith(".json"))) {
+    const { to, prefix } = await readJson(join(folder, file));
+    const made = join(folder, file.slice(0, -".json".length));
+    // Las que ya estaban dejan aquí su sitio, vacío.
+    for (const entry of entries(made)) if (entry.isDirectory() && entry.name.startsWith(prefix) && entries(join(made, entry.name)).length) await mergeFolder(join(made, entry.name), join(to, entry.name));
+  }
+  await rm(scratch, { recursive: true, force: true });
 }
 
 /** La configuración de git del usuario sin lo que lleva cuentas, llaves o desvíos: quién firma los commits y sus gustos. */
@@ -172,7 +213,10 @@ export const chatLimit = (platform = process.platform) => (platform === "win32" 
 const unavailable = (cause, why, steps = []) => ({ available: false, cause, why, steps });
 
 /** Por qué no arranca bubblewrap aquí, y lo que hace quien administra el equipo para arreglarlo. */
-async function explainFailure(env, output) {
+async function explainFailure(env, output, loose) {
+  if (/maximum number of arguments/i.test(String(output))) {
+    return unavailable("bwrap-too-many", `para protegerte tendría que tapar o enseñar demasiadas cosas una por una (${loose.keys} ficheros con claves en este proyecto y ${loose.programs} programas instalados), y el programa que encierra al agente no puede con tantas. Quita del proyecto los ficheros con claves que no uses, o dile a quien te entregó Nilo que te pasa esto`);
+  }
   const host = systemHost({ run: runCli });
   if (!(await host.resolve("bwrap", env))) return unavailable("bwrap-missing", "falta bubblewrap, el programa con que Nilo encierra al agente", ["sudo apt install bubblewrap"]);
   const diagnosis = await diagnoseConfinement(EXTERNAL_AGENTS.codex, { status: "unavailable" }, host, { env });
@@ -204,7 +248,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
   const chat = chatPaths(env).home;
   const scratch = join(chat, "walls", randomBytes(6).toString("hex"));
   await mkdir(join(scratch, "blank"), { recursive: true, mode: 0o700 });
-  const close = () => rm(scratch, { recursive: true, force: true });
+  const close = () => closeWall(scratch);
   try {
     let blanks = 0;
     const blank = async (path, isDirectory) => {
@@ -222,9 +266,10 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const filter = wallFilter();
     if (filter) await writeFile(join(scratch, "filtro"), filter);
     // La base: los programas, y vacíos `/run`, `/tmp` y la carpeta personal.
+    const tools = programs(env.PATH, root, home);
     const base = [...system, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
       ...(resolver && !SYSTEM.some((folder) => inside(resolver, folder)) ? show(resolver) : []),
-      "--tmpfs", home, ...programs(env.PATH, root, home), ...shown.filter((path) => existsSync(path)).flatMap((path) => show(path)), ...show(git, join(home, ".gitconfig"))];
+      "--tmpfs", home, ...tools, ...shown.filter((path) => existsSync(path)).flatMap((path) => show(path)), ...show(git, join(home, ".gitconfig"))];
     const last = ["--ro-bind", fact, WALL_FACT, "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"];
 
     // Las CLIs: la de siempre y las cuentas de la máquina con carpeta propia, que también usa Nilo al repartir el trabajo.
@@ -255,7 +300,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     const order = [...base, ...bind(root), ...keys.mounts, ...last];
     const prefix = (mounts) => (cwd = root) => (filter ? { command: "sh", args: ["-c", 'exec 9<"$0"; exec bwrap --seccomp 9 "$@"', join(scratch, "filtro"), ...mounts, "--chdir", cwd] } : { command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
-    if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
+    if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error, { keys: keys.covered.length, programs: Math.round(tools.length / 3) }); }
     return { available: true, agent: prefix(agent), order: prefix(order), docker, environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...docker?.environment, ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, covered: keys.covered, exposed: keys.exposed, close };
   } catch (error) {
     await close();

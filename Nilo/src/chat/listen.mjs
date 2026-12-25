@@ -13,6 +13,7 @@ import { chatPaths } from "#chat/conversation";
 import { noticeSettings } from "#chat/notices";
 import { openChatProjects } from "#chat/projects";
 import { recoverTurns } from "#chat/turn";
+import { closeWall } from "#chat/wall";
 
 /**
  * Quien escucha los chats (CH3, 1.7.5): el único proceso de Nilo que se queda
@@ -61,7 +62,7 @@ async function sweep(env) {
   const walls = join(chatPaths(env).home, "walls");
   for (const name of (await exists(walls)) ? await readdir(walls) : []) {
     const path = join(walls, name);
-    if (Date.now() - (await stat(path)).mtimeMs > LEFTOVER_MS) await rm(path, { recursive: true, force: true });
+    if (Date.now() - (await stat(path)).mtimeMs > LEFTOVER_MS) await closeWall(path);
   }
 }
 

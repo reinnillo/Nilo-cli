@@ -23,7 +23,7 @@ import { AUTHORIZE, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/h
 import { codeBlock, unreadable } from "#chat/readable";
 import { isSecretName, maskSecrets, secretFiles } from "#chat/secrets";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
-import { openWall, shownPath, wallEnvironment } from "#chat/wall";
+import { closeWall, openWall, shownPath, wallEnvironment } from "#chat/wall";
 import { fakeClis } from "./support/fake-cli.mjs";
 
 /** CH2 (1.7.5): dentro de su proyecto el agente trabaja sin preguntar, y sólo sale lo que el propietario permitió, palabra por palabra. */
@@ -262,6 +262,64 @@ test("desde dentro no se ve otra carpeta, ni llaves, ni el chat, ni se alcanza D
   // Y nada mata ni mira procesos de fuera.
   assert.ok(Number((await sh("ls /proc | grep -c '^[0-9]'")).stdout) < 10);
   assert.notEqual((await sh("nilo-no-existe; mkdir -p /run/nilo && echo x > /run/nilo/wall")).code, 0, "el hecho del encierro no se cambia");
+});
+
+test("EC1: con miles de conversaciones ajenas se trabaja igual, y lo que se habla en una carpeta de Nilo se guarda", real, async (t) => {
+  const { root, home, env } = await project(t);
+  // Una cuenta con carpeta propia tiene las suyas.
+  const second = join(home, "cuentas/dos");
+  await mkdir(join(home, ".claude/projects"), { recursive: true });
+  await mkdir(join(second, "projects/-ajeno-de-dos"), { recursive: true });
+  await writeFile(join(second, "projects/-ajeno-de-dos/x.jsonl"), "conversacion-ajena");
+  await mkdir(machinePaths(env).accounts, { recursive: true });
+  await writeFile(join(machinePaths(env).accounts, "claude@dos.env"), `CLAUDE_CONFIG_DIR=${second}\n`, { mode: 0o600 });
+  const name = root.replace(/[^a-zA-Z0-9]/g, "-");
+  const projects = join(home, ".claude/projects");
+  await mkdir(join(projects, name), { recursive: true });
+  await writeFile(join(projects, name, "mia.jsonl"), "lo-hablado\n");
+  await mkdir(join(projects, `${name}--Nilo-vieja`));
+  await writeFile(join(projects, `${name}--Nilo-vieja`, "v.jsonl"), "la-vieja\n");
+  // Un turno no puede dejar un enlace que enseñe otra cosa en el siguiente.
+  await mkdir(join(home, ".ssh"));
+  await writeFile(join(home, ".ssh/id"), "clave-ssh");
+  await symlink(join(home, ".ssh"), join(projects, `${name}--Nilo-enlace`));
+  const size = async () => { const wall = await openWall({ root, env }); assert.equal(wall.available, true, wall.why); t.after(() => wall.close()); return [wall, wall.agent().args.length]; };
+  const [first, few] = await size();
+  await first.close();
+  await Promise.all(Array.from({ length: 5000 }, (_, index) => mkdir(join(projects, `-tmp-ajeno-${index}`))));
+  await writeFile(join(projects, "-tmp-ajeno-7/x.jsonl"), "conversacion-ajena");
+  const [wall, many] = await size();
+  assert.equal(many, few, "la línea no crece con lo que no es de este proyecto");
+  const sh = (script) => execute(wall.agent(), ["bash", "-c", script], { cwd: root, env: { ...wallEnvironment(env), ...wall.environment }, timeoutMs: 60_000 });
+  const seen = await sh(`cd ~/.claude/projects && ls && cat ./${name}/mia.jsonl ./${name}--Nilo-vieja/v.jsonl; cat ./*/x.jsonl ${second}/projects/*/x.jsonl ./${name}--Nilo-enlace/id 2>/dev/null; true`);
+  assert.match(seen.stdout, /lo-hablado\nla-vieja/);
+  assert.doesNotMatch(seen.stdout, /ajen|enlace|clave-ssh/);
+  const wrote = await sh(`cd ~/.claude/projects && echo sigue >> ./${name}/mia.jsonl && echo otra > ./${name}/otra.jsonl && mkdir -p ./${name}--Nilo-nueva/dentro ./-ajeno-nuevo && echo uno > ./${name}--Nilo-nueva/n.jsonl && echo dos > ./${name}--Nilo-nueva/dentro/d.jsonl && echo x > ./-ajeno-nuevo/x.jsonl && ln -s ~/.ssh ./${name}--Nilo-trampa && echo hecho > ${root}/hecho.txt`);
+  assert.equal(wrote.code, 0, wrote.stderr);
+  // Mientras, fuera apareció la misma: no se pisa.
+  await mkdir(join(projects, `${name}--Nilo-nueva`));
+  await writeFile(join(projects, `${name}--Nilo-nueva/n.jsonl`), "de-fuera\n");
+  await wall.close();
+  assert.equal(await readFile(join(projects, name, "mia.jsonl"), "utf8"), "lo-hablado\nsigue\n");
+  assert.equal(await readFile(join(projects, name, "otra.jsonl"), "utf8"), "otra\n");
+  assert.deepEqual([await readFile(join(projects, `${name}--Nilo-nueva/n.jsonl`), "utf8"), await readFile(join(projects, `${name}--Nilo-nueva/dentro/d.jsonl`), "utf8")], ["de-fuera\n", "dos\n"]);
+  assert.deepEqual((await readdir(projects)).filter((entry) => /trampa|ajeno-nuevo/.test(entry)), []);
+  assert.deepEqual(await readdir(join(machinePaths(env).home, "chat/walls")), []);
+});
+
+test("EC1: lo hablado en un turno que murió se guarda al recoger lo que dejó, y si no se puede no se borra", async (t) => {
+  const { directory } = await project(t);
+  const scratch = join(directory, "restos");
+  const to = join(directory, "projects");
+  await mkdir(to);
+  for (const [path, text] of [["-p--Nilo-a/a.jsonl", "a"], ["-otro/b.jsonl", "b"]]) { await mkdir(join(scratch, "conversaciones/c", dirname(path)), { recursive: true }); await writeFile(join(scratch, "conversaciones/c", path), text); }
+  await mkdir(join(scratch, "conversaciones/c/-p--Nilo-vacia"));
+  await writeFile(join(scratch, "conversaciones/c.json"), "{");
+  await assert.rejects(closeWall(scratch));
+  assert.equal(existsSync(join(scratch, "conversaciones/c/-p--Nilo-a/a.jsonl")), true);
+  await writeFile(join(scratch, "conversaciones/c.json"), JSON.stringify({ to, prefix: "-p--Nilo-" }));
+  await closeWall(scratch);
+  assert.deepEqual([await readdir(to), await readFile(join(to, "-p--Nilo-a/a.jsonl"), "utf8"), existsSync(scratch)], [["-p--Nilo-a"], "a", false]);
 });
 
 test("lo permitido corre palabra por palabra y una vez, un no se respeta, y consultar lo propio no pregunta", real, async (t) => {
