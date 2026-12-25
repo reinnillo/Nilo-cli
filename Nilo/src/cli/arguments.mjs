@@ -319,6 +319,7 @@ export function parseArgs(args) {
     else if (arg === "--run") options.run = args[++index];
     else if (arg === "--reason") options.reason = args[++index];
     else if (arg === "--failures") options.failures = args[++index];
+    else if (arg === "--pid") options.pid = args[++index];
     else if (arg === "--files") options.files = args[++index];
     else if (arg === "--evidence") options.evidence.push(args[++index]);
     else if (arg === "--head") options.head = args[++index];

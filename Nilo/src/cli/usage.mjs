@@ -843,6 +843,13 @@ Uso:
     Ya no hay tracker: dice que el canal esta cerrado; los informes de esta maquina los da harness:feedback:list.
   nilo harness:feedback:comment --issue N --body TEXT [--output-file PATH] [--project PATH]
     Ya no hay tracker: dicen que el canal está cerrado y que lo nuevo va en otro informe con nilo harness:feedback.
+  nilo processes:list
+    Lo que dejaron en marcha en este equipo las sesiones y los agentes: de quien es, lo que ocupa, los puertos que
+    escucha y, si Nilo no lo cierra solo, por que y con que orden se cierra. Solo Linux deja saber de que sesion es un proceso.
+  nilo processes:clean [--pid PID,PID] [--session-id SESSION] [--apply]
+    Cierra las pruebas, compilaciones y navegadores sin ventana que dejo una sesion ya terminada, y sus contenedores con
+    la etiqueta nilo.test. Sin --apply solo dice cuales. Lo que escucha un puerto o no se reconoce se cierra con --pid,
+    cuando el propietario lo diga; nunca se toca un contenedor sin etiqueta ni se borra un volumen.
   nilo filesystem:doctor [--project PATH]
     Prueba en el disco del proyecto lo que Nilo necesita para no corromper su estado (renombrar de una vez, bloqueos), y avisa si esta en una carpeta sincronizada.
   nilo metrics [--id ID] [--project PATH]

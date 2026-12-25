@@ -55,7 +55,7 @@ function signalAll(found, signal) {
  * Cierra lo que `find()` encuentre, con aviso primero, y vuelve a mirar: lo que se
  * cierra puede haber lanzado algo más. Devuelve lo que cerró.
  */
-async function closeFound(find) {
+export async function closeFound(find) {
   const closed = new Map();
   for (let round = 0; round < 4; round += 1) {
     const found = await find();

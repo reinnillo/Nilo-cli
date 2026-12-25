@@ -192,7 +192,7 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
   const data = await proyecto(); t.after(data.cleanup);
   const { EXECUTION_RULES, executionRulesLine } = await import("#agents/briefs");
   assert.ok(EXECUTION_RULES.some((rule) => /primer plano con su timeout; sin Monitor/.test(rule)));
-  assert.ok(EXECUTION_RULES.some((rule) => /sólo los procesos que lanzaste tú/.test(rule)));
+  assert.ok(EXECUTION_RULES.some((rule) => /sólo los procesos que lanzaste tú, y al acabar cierra los que abriste.*--rm --label nilo\.test=/.test(rule)));
   const reglas = async (roles) => {
     for (const role of roles) {
       const brief = await roleBrief({ project: data.root, role, id: UNIT, budget: 1 });

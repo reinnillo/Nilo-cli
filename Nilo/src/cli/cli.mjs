@@ -1385,6 +1385,20 @@ export async function runCli(args) {
     if (run.status !== "COMPLETED") process.exitCode = 1;
     return;
   }
+  if (command === "processes:list") {
+    const { listLeftovers } = await import("#execution/leftovers");
+    printJson(await listLeftovers());
+    return;
+  }
+  if (command === "processes:clean") {
+    const { cleanLeftovers } = await import("#execution/leftovers");
+    const pids = options.pid ? listOption(options.pid).map(Number) : null;
+    if (pids?.some((pid) => !Number.isInteger(pid) || pid <= 1)) throw new Error("PROCESS-PID-INVALID: --pid son números de proceso separados por comas; los da nilo processes:list");
+    const result = await cleanLeftovers({ apply: Boolean(options.apply), pids, session: options.sessionId ?? null });
+    printJson(result);
+    if (result.status === "PARTIAL") process.exitCode = 1;
+    return;
+  }
   if (command === "agents:doctor") {
     const { agentRuntimeDoctor } = await import("#agents/agents");
     const report = await agentRuntimeDoctor(options.project);

@@ -38,7 +38,7 @@ export { BRIEF_ROLES };
  */
 export const EXECUTION_RULES = Object.freeze([
   "Comandos largos (suites, builds) en primer plano con su timeout; sin Monitor ni esperas en segundo plano: cada reanudación se paga entera.",
-  "Detén sólo los procesos que lanzaste tú.",
+  "Detén sólo los procesos que lanzaste tú, y al acabar cierra los que abriste para probar; un contenedor, con --rm --label nilo.test=$NILO_SESSION_ID.",
 ]);
 
 /** Las reglas en una línea, para el prompt de un lanzamiento sin brief. */

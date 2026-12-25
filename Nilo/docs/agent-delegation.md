@@ -909,6 +909,24 @@ son el mismo defecto y:
 
 `nilo failures:list` los enseña; con `--all`, también los revisados.
 
+### Lo que un agente deja abierto
+
+Lo que un agente lanza por su terminal hereda la marca de su sesión o de su run
+externo (RC3, 1.8.0). Cuando esa sesión termina, porque lo dijo o porque su programa
+ya no existe, Nilo cierra las pruebas, compilaciones y navegadores sin ventana que
+dejó. La marca dice de quién es, no que se pueda cerrar: lo que escucha un puerto o
+no se reconoce sólo se enseña, al abrir la siguiente sesión y en `nilo processes:list`,
+con la orden que lo cierra (`nilo processes:clean --pid N --apply`), y lo decide el
+propietario. Con la duda de si la sesión terminó, no se cierra nada.
+
+Un contenedor lo arranca Docker y no hereda la marca: sólo es de prueba el que lleva
+la etiqueta `nilo.test=<sesión>`, como piden las reglas de cada encargo. Los demás se
+cuentan y no se tocan, y ningún volumen se borra.
+
+Saber de qué sesión es un proceso sólo se puede en Linux. En Windows y en macOS Nilo
+cierra lo que él mismo corrió y los contenedores con etiqueta, y dice que lo demás no
+lo pudo saber.
+
 ## Recuperación por clase de fallo
 
 La clase de la auditoría decide la transición (`audit.recovery`, y

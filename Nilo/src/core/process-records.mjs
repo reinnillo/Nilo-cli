@@ -17,7 +17,7 @@ import { pidExists, processIdentity } from "#core/process-table";
 /** Cuánto pueden diferir la hora en que un proceso dice que arrancó y la que da el sistema. */
 const OWNER_MARGIN_MS = 60_000;
 /** Dónde vale un pid: la máquina y, en Linux, su espacio de procesos (un contenedor o el encierro del chat tienen otro). */
-const pidSpace = () => `${hostname()}${process.platform === "linux" ? `|${readlinkSync("/proc/self/ns/pid")}` : ""}`;
+export const pidSpace = () => `${hostname()}${process.platform === "linux" ? `|${readlinkSync("/proc/self/ns/pid")}` : ""}`;
 const recordsDirectory = (env = process.env) => join(ownerHome(env), "processes");
 /** Lo que distingue un comando, y a todo lo que arranca, de cualquier otro. */
 export const newMark = () => randomUUID().replaceAll("-", "");

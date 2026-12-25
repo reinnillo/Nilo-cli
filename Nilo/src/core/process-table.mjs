@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { systemRun } from "#core/system";
 
 /**
@@ -60,6 +60,66 @@ export function processIdentity(pid) {
   if (windows) return null;
   const { code, stdout } = systemRun("ps", ["-o", "lstart=", "-p", String(pid)], { env: { PATH: process.env.PATH, LC_ALL: "C" } });
   return code === 0 && stdout.trim() ? stdout.trim() : null;
+}
+
+/** Lo que tarda un tick del reloj con que `/proc` cuenta el arranque: 100 por segundo en todos los Linux que corre Node. */
+const TICKS_PER_SECOND = 100;
+
+/** Quién arrancó `pid`, quién a ése, y así hasta arriba. Sólo en Linux; fuera, vacío. */
+export function ancestors(pid) {
+  const found = [];
+  for (let stat = linux ? procStat(pid) : null; stat && stat.ppid > 0; stat = found.at(-1)) {
+    const parent = procStat(stat.ppid);
+    if (!parent) break;
+    found.push({ ...parent, argv: procArguments(parent.pid) });
+  }
+  return found;
+}
+
+const procArguments = (pid) => (procFile(pid, "cmdline") ?? "").split("\0").filter(Boolean).map((entry) => Buffer.from(entry, "latin1").toString("utf8"));
+
+/**
+ * Los procesos vivos de este usuario (RC3, 1.8.0), cada uno con su padre, su
+ * programa y las variables de `names` con que arrancó; `null` donde el sistema no
+ * deja leer el entorno de otro proceso (Windows) o no está comprobado (macOS).
+ */
+export function userProcesses(names) {
+  if (!linux) return null;
+  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]);
+  const found = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+    const stat = procStat(name);
+    const environment = stat && stat.state !== "Z" ? procFile(name, "environ") : null;
+    if (environment === null) continue;
+    const env = {};
+    for (const entry of environment.split("\0")) {
+      const at = entry.indexOf("=");
+      if (names.includes(entry.slice(0, at))) env[entry.slice(0, at)] = entry.slice(at + 1);
+    }
+    found.push({ pid: stat.pid, ppid: stat.ppid, name: stat.name, identity: processIdentity(stat.pid), argv: procArguments(name), env,
+      age_seconds: Math.max(0, Math.round(uptime - Number(stat.start) / TICKS_PER_SECOND)) });
+  }
+  return found;
+}
+
+/** De un proceso de Linux, lo que cuesta mirar: su memoria, su carpeta y los puertos TCP que escucha. */
+export function processDetail(pid) {
+  const rss = /^VmRSS:\s+(\d+) kB/m.exec(procFile(pid, "status") ?? "");
+  const link = (path) => { try { return readlinkSync(path); } catch (error) { if (GONE.has(error.code)) return null; throw error; } };
+  let descriptors = [];
+  try { descriptors = readdirSync(`/proc/${pid}/fd`); } catch (error) { if (!GONE.has(error.code)) throw error; }
+  const sockets = new Set(descriptors.map((fd) => /^socket:\[(\d+)\]$/.exec(link(`/proc/${pid}/fd/${fd}`) ?? "")?.[1]).filter(Boolean));
+  const ports = new Set();
+  if (sockets.size) {
+    for (const table of ["net/tcp", "net/tcp6"]) {
+      for (const line of (procFile(pid, table) ?? "").split("\n").slice(1)) {
+        const fields = line.trim().split(/\s+/);
+        if (fields[3] === "0A" && sockets.has(fields[9])) ports.add(parseInt(fields[1].split(":")[1], 16));
+      }
+    }
+  }
+  return { memory_mb: rss ? Math.round(Number(rss[1]) / 1024) : 0, cwd: link(`/proc/${pid}/cwd`), ports: [...ports].sort((left, right) => left - right) };
 }
 
 /** En Linux, los procesos vivos con esa marca o en ese grupo. */

@@ -22,7 +22,7 @@ import { installedNativeProfile, nativeProfileName } from "#agents/native-profil
 import { providerGuarantees } from "#agents/hooks";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
-import { assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
+import { EXTERNAL_ENV, assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
@@ -34,6 +34,8 @@ import { readModelCatalog } from "#agents/model-catalog";
 import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
+import { hostProcess, openOwner } from "#core/process-owners";
+import { leftoversNotice } from "#execution/leftovers";
 import { hubIndex } from "#hub/hub-index";
 import { sessionLimitNotice } from "#agents/session-limit";
 import { accountProposal } from "#autonomy/account-offer";
@@ -255,6 +257,10 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if (env.CLAUDE_ENV_FILE && SESSION_ENV_VALUE.test(session.session_id)) {
     await appendFile(env.CLAUDE_ENV_FILE, `export ${SESSION_ENV}=${session.session_id}\n`, "utf8");
   }
+  // Quién la lleva, para que otra sepa si terminó (RC3, 1.8.0), y lo que dejaron abierto las que ya terminaron.
+  await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
+  const leftovers = env[EXTERNAL_ENV] ? null : await leftoversNotice({ env })
+    .catch((error) => `Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
   const hub = await hubIndex({ env });
   const limit = await sessionLimitNotice(root, { env });
@@ -270,7 +276,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
         + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `${opening}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: `${opening}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {

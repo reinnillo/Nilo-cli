@@ -22,6 +22,7 @@ import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { agentPaths, completeDelegation, listDelegations, readDirectory } from "#agents/delegation-store";
 import { releaseHolderClaims } from "#work/claims";
 import { nextAction } from "#work/next";
+import { SESSION_ENV } from "#work/planning-authority";
 export { isAlive, listUnattended, liveUnattended, readUnattended, unattendedDirectory, unattendedSessionDirectory } from "#autonomy/unattended-store";
 
 /**
@@ -210,7 +211,9 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
   const supervisor = superviseProcess(record, { persist: (snapshot) => writeUnattended(root, snapshot), beatMs, onBeat: () => interruption(root, record, env, now()) });
   const [command, ...args] = session.command;
   const { provider, name } = parseAccount(session.account);
-  const childEnv = { ...(await accountEnvironment(provider, name, env)).env, [UNATTENDED_ENV]: sessionId };
+  // Lo que lance es suyo: la sesión que la mandó no va en su entorno (RC3, 1.8.0).
+  const { [SESSION_ENV]: _launcher, ...account } = (await accountEnvironment(provider, name, env)).env;
+  const childEnv = { ...account, [UNATTENDED_ENV]: sessionId };
   const result = await runCli(command, args, { cwd: root, env: childEnv, input: session.prompt, timeoutMs: session.timeout_ms, onSpawn: (child) => supervisor.attach(child) });
   return closeUnattended(root, await supervisor.stop(), result, { env: childEnv, system });
 }

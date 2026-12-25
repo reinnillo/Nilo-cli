@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import { scmFor } from "#core/scm";
 import { measureUnownedChanges, recordUnownedMeasure } from "#work/unowned-changes";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
-import { exists, resolveProject } from "#core/paths";
+import { exists, ownerHome, resolveProject } from "#core/paths";
+import { endOwner } from "#core/process-owners";
 import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
@@ -159,7 +161,18 @@ export function autonomyHook(options = {}) {
   return withReadScope(() => runAutonomyHook(options));
 }
 
-async function runAutonomyHook({ project = ".", input = {}, env = process.env } = {}) {
+/**
+ * La sesión dice que terminó, y un proceso aparte cierra lo que dejó de prueba
+ * (RC3, 1.8.0): cerrarlo no cabe en los 3 s que deja Codex. Sólo Linux dice qué era suyo.
+ */
+async function closeSessionLeftovers(sessionId, { env, detach }) {
+  await endOwner(sessionId, env);
+  if (process.platform !== "linux") return;
+  const start = detach ?? (await import("#agents/external-agents")).detachNilo;
+  await start(["processes:clean", "--session-id", sessionId, "--apply"], join(ownerHome(env), "processes-clean.log"), env);
+}
+
+async function runAutonomyHook({ project = ".", input = {}, env = process.env, detach = null } = {}) {
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
@@ -183,6 +196,10 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env } 
     return answer;
   }
   // La sesión que termina suelta el mando si lo tiene (U4, 22.4.1), dentro del plazo de su host (CX1, 1.7.1).
-  if (event === "SessionEnd") { await releaseLease(root, { holder: input.session_id ?? null, lockMs: SESSION_END_LOCK_MS }); return {}; }
+  if (event === "SessionEnd") {
+    await releaseLease(root, { holder: input.session_id ?? null, lockMs: SESSION_END_LOCK_MS });
+    if (input.session_id) await closeSessionLeftovers(String(input.session_id), { env, detach });
+    return {};
+  }
   return {};
 }
