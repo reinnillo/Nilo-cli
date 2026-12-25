@@ -20,7 +20,7 @@ const TOOLS = Object.freeze({
     remedy: `instala Node.js ${NODE_REQUIREMENT} (https://nodejs.org) y vuelve a abrir la terminal` },
   git: { command: ["git", ["--version"]], why: "versiona el proyecto y deja un commit por unit (sin git, Nilo usa instantáneas propias)",
     remedy: "instala git (https://git-scm.com) o instala con --scm none" },
-  gh: { command: ["gh", ["--version"]], why: "abre los informes de harness:feedback y da la credencial de git:identity:apply",
+  gh: { command: ["gh", ["--version"]], why: "sube cada repositorio con su cuenta de GitHub y te avisa allí si algo urgente pasa mientras no estás. Si no usas GitHub no la necesitas: lo demás funciona igual",
     remedy: "instala GitHub CLI (https://cli.github.com) y ejecuta ! gh auth login" },
 });
 

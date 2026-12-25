@@ -34,6 +34,13 @@ test("el entorno dice cada herramienta que falta o no se soporta, con su uso y c
   }
 });
 
+// GT1 (1.8.0): los informes de fallos se quedan en el equipo desde 1.0.22, y el aviso seguía diciendo que gh los abría.
+test("GT1: que falte gh se dice con lo que hoy se hace con ella", async () => {
+  const { why } = (await inspectEnvironment({ runner: respuestas({}) })).missing.find((entry) => entry.tool === "gh");
+  assert.doesNotMatch(why, /harness:feedback|informes|git:identity/);
+  assert.match(why, /cuenta de GitHub.*urgente.*lo demás funciona/);
+});
+
 test("sin git en un proyecto con --scm none, que falte git no es una carencia", async () => {
   const report = await inspectEnvironment({ scm: "none", runner: respuestas({ node: { available: true, version: "v22.0.0" } }) });
   assert.equal(report.tools.git.state, "missing");
