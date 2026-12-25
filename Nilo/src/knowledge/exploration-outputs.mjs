@@ -1,5 +1,5 @@
 import { memoryEntries, writeMemory, MEMORY_DESCRIPTION_MAX } from "#knowledge/memory";
-import { listExplorationFindings, DIMENSIONS } from "#knowledge/findings-ledger";
+import { listExplorationFindings, DIMENSIONS, ofMachine } from "#knowledge/findings-ledger";
 import { listProbes } from "#knowledge/probes";
 import { addQualityValidation, listQualityValidations } from "#quality/quality-validations";
 import { configureDeploy, deployCommand } from "#execution/deploy";
@@ -13,7 +13,8 @@ import { readUiPaths, uiPathsCommand } from "#work/ui-paths";
  *
  * - Una entrada de memoria por dimensión con hallazgos, citando sus fuentes
  *   (las rutas de su evidencia y el registro de cada sonda) con su hash, y un
- *   mapa de la topología en la línea del índice que cada sesión carga.
+ *   mapa de la topología en la línea del índice que cada sesión carga. Lo del
+ *   equipo no entra: no es del proyecto (EI2, 1.8.0).
  * - Lo que un hallazgo vigente descubrió (`discovered`): la validación que el
  *   proyecto corre, su comando de despliegue y las rutas de su interfaz. Nunca
  *   pisa lo declarado: lo que ya hay y difiere se informa, no se cambia.
@@ -39,7 +40,7 @@ async function topology(root, findings) {
 }
 
 export async function explorationOutputs(root, runId) {
-  const findings = (await listExplorationFindings(root, { run: runId })).filter((finding) => finding.class !== "falsa-alarma");
+  const findings = (await listExplorationFindings(root, { run: runId })).filter((finding) => finding.class !== "falsa-alarma" && !ofMachine(finding));
   const memory = [];
   for (const dimension of Object.keys(DIMENSIONS)) {
     const own = findings.filter((finding) => finding.dimension === dimension);

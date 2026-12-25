@@ -1,9 +1,9 @@
 import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
-import { inspectionRisk, listExplorationFindings, sentence } from "#knowledge/findings-ledger";
+import { inspectionRisk, listExplorationFindings, ofMachine, sentence } from "#knowledge/findings-ledger";
 
-/** ¿Espera este hallazgo la decisión del propietario? Abierto, de la inspección y sin decidir ni convertir. */
-export const awaitsDecision = (finding) => finding.source === "inspection" && finding.status === "open" && !finding.work && !finding.decision;
+/** ¿Espera este hallazgo la decisión del propietario? Abierto, del proyecto, de la inspección y sin decidir ni convertir. */
+export const awaitsDecision = (finding) => finding.source === "inspection" && !ofMachine(finding) && finding.status === "open" && !finding.work && !finding.decision;
 
 const SEVERITY_ORDER = Object.freeze(["critica", "alta", "media", "baja"]);
 

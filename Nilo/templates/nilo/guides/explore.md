@@ -20,6 +20,7 @@ El hack cita los hallazgos y sondas del explorer sin repetir el inventario; lo d
   primer trabajo, y otra antes de lanzar un plan grande. Díselo en una frase, con lo que se pierde sin ella, y no la
   empieces sin su sí. Con su respuesta corre tú el comando: `nilo explore` (ahora), `nilo explore:offer --later` (más
   adelante) o `nilo explore:offer --decline` (no; no se vuelve a preguntar). Si no contesta, sigue con lo suyo.
+- En una carpeta sin código ni servicios declarados no se abre el grupo de infraestructura; el informe lo dice.
 - Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
 
 ## La inspección diaria: la exploración sobre lo que cambió
@@ -44,6 +45,10 @@ todos los días: si lo deja para más adelante, pasa tal cual a una nota. Explor
    `nilo explore:finding --from FILE`. Lleva `dimension`, `category`, `class`, `severity`, `subject` (qué cosa,
    estable entre corridas), `title`, `proof`, `consequence`, `impact`, `action`, `mutates`, `effect`, `deletes`,
    `paths` y `evidence`.
+   Las sondas de puertos, procesos, contenedores, tareas y almacenamiento ven la máquina entera. Busca qué del proyecto usa
+   lo que encuentras: una ruta suya, un puerto que declara, un contenedor de su compose, su proxy. Si nada lo relaciona,
+   `belongs_to: "equipo"`, `class` `vigente` o `no-verificado`, y en `relation` qué miraste: va aparte en el informe,
+   como un dato, sin `severity`, sin `mutates` y sin preguntas. En la duda es del proyecto, y dices qué falta por comprobar.
 5. `title`, `proof` y `consequence` los lee el propietario: sin comandos, rutas ni jerga. El detalle técnico va en
    `impact` y `action`.
 6. Cuando tus dimensiones están cubiertas, registra la entrega con `nilo history:record`.

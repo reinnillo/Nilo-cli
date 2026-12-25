@@ -13,6 +13,7 @@ import { ORCHESTRATOR_ACTOR, creatorOf, planningActor, requirePlanningAuthority 
 import { readInitiativeTree, locateUnitInTree } from "#work/unit-placement";
 import { DIMENSIONS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS, annotateExplorationFinding, listExplorationFindings, readExplorationFinding } from "#knowledge/findings-ledger";
 import { sentence } from "#knowledge/findings-ledger";
+import { projectTree } from "#core/project-boundary";
 import { EXPLORATION_INITIATIVE } from "#knowledge/exploration-gate";
 
 /**
@@ -52,6 +53,7 @@ export function explorerAcceptance(group) {
     }),
     `Sondas: ${probes.join(", ")} (nilo explore:probe --type TIPO), sólo en esta máquina: otra se inspecciona con su propio Nilo y publica en el hub (nilo hub:show).`,
     "Sólo lectura: no escribe fuera de .Nilo/ ni corre comandos que cambien nada; la evidencia sólo admite sondas registradas y ruta:línea.",
+    "Las sondas ven la máquina entera: lo que el proyecto no usa se registra con belongs_to: equipo y relation (qué miraste para saberlo), sin gravedad ni propuesta; en la duda es del proyecto y dices qué falta por comprobar.",
     "Cada conclusión es un hallazgo: nilo explore:finding --from FILE con su dimension; lo que no se pudo probar va como no-verificado con missing.",
     "El método está en la guía: nilo guide explore.",
   ];
@@ -65,6 +67,19 @@ const PLANNING_ACCEPTANCE = Object.freeze([
   "Con las respuestas, reclámala otra vez y corre nilo explore:apply con tu sesión: crea la limpieza autorizada y su verificación.",
   "Registra la entrega con nilo history:record.",
 ]);
+
+/** Lo que no corre: documentos e imágenes, y las reglas de git. Ante la duda, un fichero cuenta como del proyecto que corre. */
+const NOT_RUNNABLE = /\.(?:md|mdx|txt|rst|adoc|pdf|docx?|odt|rtf|png|jpe?g|gif|webp|svg|ico)$|(?:^|\/)(?:LICENSE|\.git(?:ignore|attributes|keep))$/i;
+
+/**
+ * Los grupos que no tiene sentido abrir (EI2, 1.8.0): en una carpeta sin código
+ * ni servicios declarados no hay infraestructura del proyecto, y mirarla sólo
+ * listaría lo que la máquina tiene para otras cosas.
+ */
+export function skippedGroups(root) {
+  const runs = projectTree(root).files.some((path) => !NOT_RUNNABLE.test(path));
+  return runs ? [] : [{ group: "infraestructura", why: "porque la carpeta no tiene todavía código ni servicios declarados" }];
+}
 
 /**
  * Abre una corrida de exploración con la sesión del orchestrator. Rechaza
@@ -83,7 +98,8 @@ export async function startExploration({ project = ".", sessionId } = {}) {
   const createdBy = creatorOf(planningActor(authority));
   const units = {};
   let where = null;
-  for (const group of EXPLORATION_GROUP_IDS) {
+  const skipped = skippedGroups(root);
+  for (const group of EXPLORATION_GROUP_IDS.filter((id) => !skipped.some((entry) => entry.group === id))) {
     const placement = where
       ? { phase: where.phase.id, block: where.block.id }
       : { ...EXPLORATION_DECLARATIONS, phaseTitle: "Exploración", phaseKind: "exploracion", phaseDeliverable: "Los hallazgos de cada dimensión, cada uno con su evidencia",
@@ -101,10 +117,10 @@ export async function startExploration({ project = ".", sessionId } = {}) {
     phaseDeliverable: "El lote del Human-Gate y la limpieza autorizada planificada", phaseExitCriteria: "El propietario respondió el lote y la limpieza autorizada está en el plan",
     blockTitle: "Clasificar y pedir autorización", blockScope: [EXPLORATION_SCOPE] }, { createdBy });
   const run = await appendRun(root, (runs) => ({ id: `R-${String(runs.length + 1).padStart(3, "0")}`, initiative: EXPLORATION_INITIATIVE, started_at: new Date().toISOString(),
-      started_by: createdBy, units, planning_unit: planning.id, previous: runs.at(-1)?.id ?? null, classified_at: null, applied_at: null }));
+      started_by: createdBy, units, ...(skipped.length ? { skipped } : {}), planning_unit: planning.id, previous: runs.at(-1)?.id ?? null, classified_at: null, applied_at: null }));
   return { run: run.id, initiative: EXPLORATION_INITIATIVE,
     explorers: Object.entries(units).map(([unit, group]) => ({ unit, group, dimensions: [...EXPLORATION_GROUPS[group].dimensions] })),
-    planning_unit: planning.id, next: "nilo next" };
+    ...(skipped.length ? { skipped } : {}), planning_unit: planning.id, next: "nilo next" };
 }
 
 /**

@@ -16,7 +16,7 @@ import { readInitiativeTree } from "#work/unit-placement";
 import { writeDecision } from "#work/reservations";
 import { readGuide } from "#agents/guides";
 import { DIMENSIONS, DIMENSION_IDS, EXPLORATION_GROUPS, EXPLORATION_GROUP_IDS } from "#knowledge/findings-ledger";
-import { startExploration } from "#knowledge/explore";
+import { skippedGroups, startExploration } from "#knowledge/explore";
 import { EXPLORATION_INITIATIVE, explorationGate } from "#knowledge/exploration-gate";
 import { answerExplorationOffer, explorationOfferReason, recordExplorationOffered } from "#knowledge/exploration-offer";
 import { applyNextEffects, compactNext, nextDecision } from "#work/next";
@@ -29,11 +29,12 @@ import { readRuns } from "#knowledge/exploration-runs";
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-explorar-${process.pid}`);
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
 
-async function exploringProject(t) {
+async function exploringProject(t, { code = true } = {}) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-explorar-"));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "proyecto");
   await mkdir(join(created, "src"), { recursive: true });
+  if (code) await writeFile(join(created, "src", "app.js"), "export const hola = 1;\n", "utf8");
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Explorar", scm: "none" }));
   const root = await resolveProject(created);
   const session = await startAgentSession({ project: root, provider: "claude" });
@@ -192,4 +193,18 @@ test("init dice que explorar es opcional y no la deja como obligación", async (
   const output = execFileSync(process.execPath, [CLI, "init", "--project", parent, "--scm", "none"], { encoding: "utf8" });
   assert.match(output, /EXPLORACIÓN: opcional/);
   assert.equal(JSON.parse(await readFile(join(parent, ".Nilo", "config.json"), "utf8")).exploration, undefined);
+});
+
+/** EI2 (1.8.0): sin código ni servicios declarados no hay infraestructura del proyecto que mirar. */
+test("una carpeta sin código no abre el explorador de infraestructura, y el informe lo dice", async (t) => {
+  const { root, sessionId } = await exploringProject(t, { code: false });
+  await writeFile(join(root, "IDEAS.md"), "# Lo que quiero hacer\n", "utf8");
+  const opened = await startExploration({ project: root, sessionId });
+  assert.deepEqual(opened.explorers.map((entry) => entry.group), EXPLORATION_GROUP_IDS.filter((group) => group !== "infraestructura"));
+  assert.deepEqual(opened.skipped.map((entry) => entry.group), ["infraestructura"]);
+  await writeExplorationReport({ project: root });
+  assert.match(await readFile(join(root, "EXPLORACION.md"), "utf8"), /## Lo no verificado\n\n- \*\*Infraestructura.*\*\*: no se miró, porque la carpeta no tiene todavía código/);
+  // Una definición de servicio basta para mirar qué corre.
+  await writeFile(join(root, "compose.yml"), "services: {}\n", "utf8");
+  assert.deepEqual(skippedGroups(root), []);
 });

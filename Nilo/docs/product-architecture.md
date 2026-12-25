@@ -690,7 +690,10 @@ una ruta del proxy hacia un puerto que ya ocupa otro servicio. Ahora la explorac
    tiene, en un bloque, una unit `report` del `explorer` por grupo de dimensiones (`EXPLORATION_GROUPS`:
    `infraestructura`, `datos-seguridad` y `codigo`; 20.0.0), y la unit de `planeacion` que clasifica, asignada al
    orchestrator, que la trabaja en su sesión. Hasta 19.x era una unit del planner por dimensión. `writeDecision` no
-   deja a un explorador escribir fuera de `.Nilo/`.
+   deja a un explorador escribir fuera de `.Nilo/`. En una carpeta sin código ni servicios declarados no se abre el grupo
+   de infraestructura (`skippedGroups`). Las sondas ven la máquina entera, así que un hallazgo dice de quién es
+   (`belongs_to`, 1.8.0): lo del `equipo` lleva en `relation` qué se miró, no tiene gravedad ni propuesta, no se
+   pregunta ni pasa a la memoria, y sale en su propia sección del informe.
 5. **Decisión, limpieza y verificación.** `explore:classify` lleva al Human-Gate, en un solo lote y en palabras de
    todos los días, cada hallazgo que muta y cada mejora. `explore:apply` crea una unit sólo por cada autorización
    concedida y la liga a su pregunta (`linkAuthorization`):

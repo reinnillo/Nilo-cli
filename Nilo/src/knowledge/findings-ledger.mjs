@@ -80,6 +80,17 @@ export const FINDING_CLASSES = Object.freeze(["vigente", "publicado-sin-registra
 export const FINDING_SEVERITIES = Object.freeze(["critica", "alta", "media", "baja"]);
 /** Qué toca lo que propone un hallazgo que muta: decide dónde se limpia (C1). */
 export const FINDING_EFFECTS = Object.freeze(["repositorio", "produccion", "datos", "vivo"]);
+/**
+ * De quién es lo encontrado (EI2, 1.8.0). Las sondas de puertos, procesos,
+ * contenedores, tareas y almacenamiento ven la máquina entera: lo que no tiene
+ * relación con el proyecto se cuenta aparte, como un dato, sin gravedad y sin
+ * proponer nada. Sin decirlo es del proyecto, que es también lo que vale en la duda.
+ */
+export const FINDING_OWNERS = Object.freeze(["proyecto", "equipo"]);
+export const ofMachine = (finding) => finding.belongs_to === "equipo";
+/** Lo del equipo sólo se cuenta: lo que se vio, o lo que no se pudo comprobar. */
+const MACHINE_CLASSES = Object.freeze(["vigente", "no-verificado"]);
+
 /** La ventana de tráfico sin personas que exige «muerto». */
 export const DEAD_WINDOW_DAYS = 7;
 
@@ -178,8 +189,18 @@ export async function normalizeFinding(root, input, { ownerReads = false } = {})
   else if (category !== null && DIMENSIONS[dimension] && !DIMENSIONS[dimension].categories.includes(category)) {
     problems.push(`${category} no es una categoría de ${dimension} (${DIMENSIONS[dimension].categories.join(", ") || "no detecta ninguna: sus hallazgos van sin categoría"})`);
   }
-  const severity = text(value.severity);
-  if (!FINDING_SEVERITIES.includes(severity)) problems.push(`severity es una de ${FINDING_SEVERITIES.join(", ")}`);
+  const owner = value.belongs_to === undefined || value.belongs_to === null ? "proyecto" : text(value.belongs_to);
+  if (!FINDING_OWNERS.includes(owner)) problems.push(`belongs_to es ${FINDING_OWNERS.join(" o ")}`);
+  const machine = owner === "equipo";
+  const relation = text(value.relation);
+  if (machine) {
+    if (relation.length < 3) problems.push("lo del equipo dice en relation qué se miró para saber que el proyecto no lo usa (rutas, puertos que declara, contenedores suyos)");
+    if (!MACHINE_CLASSES.includes(kind)) problems.push(`lo del equipo se registra como ${MACHINE_CLASSES.join(" o ")}: es un dato, no un problema del proyecto`);
+    if (value.mutates === true) problems.push("lo del equipo no propone cambios: no es del proyecto");
+  }
+  // Lo del equipo no lleva gravedad: medirla es decir que es un problema del proyecto.
+  const severity = machine ? null : text(value.severity);
+  if (!machine && !FINDING_SEVERITIES.includes(severity)) problems.push(`severity es una de ${FINDING_SEVERITIES.join(", ")}`);
   for (const field of ["subject", "title", "proof", "impact", "action"]) if (text(value[field]).length < 3) problems.push(`${field} es obligatorio`);
   if (text(value.title).length > 160) problems.push("title es una frase corta (160 caracteres como mucho): el detalle va en impact");
   const mutates = value.mutates === true;
@@ -215,7 +236,7 @@ export async function normalizeFinding(root, input, { ownerReads = false } = {})
         + "el detalle técnico va en impact y action");
     }
   }
-  const all = ["subject", "title", "proof", "consequence", "impact", "action", "missing"].map((field) => text(value[field])).join("\n");
+  const all = ["subject", "title", "proof", "consequence", "impact", "action", "missing", "relation"].map((field) => text(value[field])).join("\n");
   if (containsSensitiveMaterial(all)) throw findingError("FINDING-SENSITIVE", "el hallazgo lleva un secreto: nombra dónde está, nunca su valor");
 
   const probes = []; const files = []; const evidence = []; const unavailable = [];
@@ -231,6 +252,7 @@ export async function normalizeFinding(root, input, { ownerReads = false } = {})
       if (file) { files.push(file); evidence.push(file); }
     }
   }
+  if (machine && files.length) problems.push("cita un fichero del proyecto: lo que el proyecto declara o usa es suyo (belongs_to: proyecto)");
   if (unavailable.length && !probes.length && !files.length && kind !== "no-verificado") {
     problems.push(`${unavailable.join(", ")} no se pudo correr (unavailable): no prueba nada`);
   }
@@ -247,7 +269,8 @@ export async function normalizeFinding(root, input, { ownerReads = false } = {})
 
   const discovered = normalizeDiscovered(value.discovered, kind, problems);
   if (problems.length) throw findingError("FINDING-INVALID", problems.join("; "));
-  return { dimension, category, class: kind, severity, subject: text(value.subject), title: text(value.title), proof: text(value.proof),
+  if (machine && discovered) throw findingError("FINDING-INVALID", "discovered es lo que el proyecto hace: no va en un hallazgo del equipo");
+  return { dimension, category, class: kind, severity, ...(machine ? { belongs_to: owner } : {}), ...(relation ? { relation } : {}), subject: text(value.subject), title: text(value.title), proof: text(value.proof),
     ...(mutates || text(value.consequence) ? { consequence: text(value.consequence) } : {}), impact: text(value.impact), action: text(value.action),
     mutates, ...(mutates ? { effect, deletes } : {}), paths: [...new Set(paths)].sort(), ...(smoke.length ? { smoke: [...new Set(smoke)] } : {}), evidence,
     ...(kind === "no-verificado" ? { missing } : {}), ...(discovered ? { discovered } : {}) };

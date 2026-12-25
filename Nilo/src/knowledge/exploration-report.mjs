@@ -4,7 +4,7 @@ import { exists, resolveProject } from "#core/paths";
 import { readFile } from "node:fs/promises";
 import { unitLocation } from "#work/unit-storage";
 import { readHumanGate } from "#work/human-gate";
-import { FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
+import { EXPLORATION_GROUPS, FINDING_SEVERITIES, listExplorationFindings, ofMachine } from "#knowledge/findings-ledger";
 import { currentRun, readRuns, updateRun } from "#knowledge/exploration-runs";
 
 /**
@@ -16,7 +16,8 @@ import { currentRun, readRuns, updateRun } from "#knowledge/exploration-runs";
  * (caídas, duplicados y seguridad), lo limpiado, lo que espera decisión, lo no
  * verificado con lo que faltó, y las mejoras por gravedad. Cada hallazgo sale
  * una vez, con su estado: lo limpiado, los problemas y las mejoras en su sección
- * aunque esperen decisión, y en ésta lo demás que la espera. Repetir la exploración compara
+ * aunque esperen decisión, y en ésta lo demás que la espera. Lo que hay en el
+ * equipo y no es del proyecto va aparte, sin gravedad (EI2, 1.8.0). Repetir la exploración compara
  * con la corrida anterior y marca lo resuelto.
  */
 
@@ -49,9 +50,11 @@ const STATE_TEXT = Object.freeze({ awaiting: "Espera tu decisión.", cleaning: "
 function line(finding, state) {
   const consequence = finding.consequence && ["awaiting", "denied"].includes(state) ? ` Si se hace: ${finding.consequence.replace(/[.\s]+$/, "")}.` : "";
   const request = finding.request ? ` Pedido: ${finding.request}.` : "";
-  return `- **${finding.title.replace(/[.\s]+$/, "")}** (${SEVERITY[finding.severity]}). ${finding.proof.replace(/[.\s]+$/, "")}.${consequence} ${STATE_TEXT[state] ?? ""}${request}`
+  return `- **${finding.title.replace(/[.\s]+$/, "")}**${finding.severity ? ` (${SEVERITY[finding.severity]})` : ""}. ${finding.proof.replace(/[.\s]+$/, "")}.${consequence} ${STATE_TEXT[state] ?? ""}${request}`
     .replace(/\s+$/, "");
 }
+
+const lacking = (finding) => (finding.missing ? ` Faltó: ${finding.missing.replace(/[.\s]+$/, "")}.` : "");
 
 function section(title, entries, empty) {
   return [`## ${title}`, "", ...(entries.length ? entries : [empty]), ""];
@@ -70,26 +73,29 @@ export function renderReport(run, { findings, previous }, generatedAt = new Date
   const placed = new Set();
   const take = (predicate) => findings.filter((entry) => !placed.has(entry.finding.id) && predicate(entry))
     .sort((left, right) => bySeverity(left.finding, right.finding)).map((entry) => { placed.add(entry.finding.id); return line(entry.finding, entry.state); });
+  const machine = findings.filter((entry) => ofMachine(entry.finding)).map((entry) => { placed.add(entry.finding.id); return `${line(entry.finding, entry.state)}${lacking(entry.finding)}`; });
   const cleaned = take(({ state }) => state === "cleaned");
   const problems = take(({ finding }) => isProblem(finding));
   // Una mejora sale entre las mejoras con su estado, también si espera decisión.
   const improvements = take(({ finding }) => finding.class === "mejora");
   const awaiting = take(({ state }) => state === "awaiting");
   const unverified = findings.filter((entry) => !placed.has(entry.finding.id) && entry.finding.class === "no-verificado").sort((left, right) => bySeverity(left.finding, right.finding))
-    .map((entry) => { placed.add(entry.finding.id); return `${line(entry.finding, entry.state)} Faltó: ${entry.finding.missing.replace(/[.\s]+$/, "")}.`; });
+    .map((entry) => { placed.add(entry.finding.id); return `${line(entry.finding, entry.state)}${lacking(entry.finding)}`; });
   const rest = take(() => true);
+  const skipped = (run.skipped ?? []).map(({ group, why }) => `- **${EXPLORATION_GROUPS[group].title}**: no se miró, ${why}.`);
   const lines = ["# Exploración del proyecto", "",
     `Lo genera Nilo de los hallazgos de la exploración ${run.id} (${generatedAt.slice(0, 10)}), cada uno con su prueba contra lo que corre. `
       + "No se edita a mano: lo regenera nilo explore:report.", "",
     ...section("Problemas reales", problems, "Ninguna caída, duplicado ni problema de seguridad probado."),
     ...section("Lo limpiado", cleaned, "Nada todavía."),
     ...section("Lo que espera decisión", awaiting, "Nada: el propietario respondió todo lo que se le preguntó."),
-    ...section("Lo no verificado", unverified, "Todo lo que se miró se pudo probar."),
+    ...section("Lo no verificado", [...unverified, ...skipped], "Todo lo que se miró se pudo probar."),
     ...section("Mejoras, por gravedad", improvements, "Ninguna."),
-    ...(rest.length ? section("Lo demás", rest, "") : [])];
+    ...(rest.length ? section("Lo demás", rest, "") : []),
+    ...(machine.length ? section("En tu equipo, fuera del proyecto", ["Está en esta máquina y el proyecto no lo usa: es un dato, y Nilo no propone nada sobre ello.", "", ...machine], "") : [])];
   if (previous) {
     const current = new Map(findings.map((entry) => [keyOf(entry.finding), entry]));
-    const watched = previous.filter((finding) => finding.class !== "falsa-alarma" && (finding.mutates || isProblem(finding) || finding.class === "mejora"));
+    const watched = previous.filter((finding) => finding.class !== "falsa-alarma" && !ofMachine(finding) && (finding.mutates || isProblem(finding) || finding.class === "mejora"));
     const resolved = watched.filter((finding) => !current.has(keyOf(finding)) || current.get(keyOf(finding)).state === "cleaned");
     const still = watched.filter((finding) => !resolved.includes(finding));
     lines.push(`## Frente a la exploración anterior (${run.previous})`, "",

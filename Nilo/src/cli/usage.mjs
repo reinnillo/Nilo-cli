@@ -441,7 +441,8 @@ Uso:
     trabajo-ajeno con huellas distintas, muerto una sonda de vida y una de trafico de 7 dias o mas sin personas,
     duplicado la vida y el trafico de cada instancia, caida-o-exposicion la ruta del proxy y su puerto,
     falsa-alarma la sonda que lo desmiente; una sonda unavailable no prueba nada. Lo que no se pudo probar va como
-    no-verificado con missing. title, proof y consequence los lee el propietario: sin terminos tecnicos.
+    no-verificado con missing. Lo que esta en la maquina y el proyecto no usa lleva belongs_to: equipo y relation (que se
+    miro para saberlo), sin severity ni mutates: sale aparte en el informe. title, proof y consequence los lee el propietario: sin terminos tecnicos.
   nilo explore:finding --id H-NNN (--request SLUG|--rollback TEXT) [--project PATH]
     Anota la initiative que llevo al flujo una mejora aprobada, o la vuelta atras que dejo su limpieza.
   nilo explore:findings [--project PATH]

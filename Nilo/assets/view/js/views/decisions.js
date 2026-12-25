@@ -66,11 +66,13 @@ function findingMatrix(findings, selected) {
 }
 
 function explorationSection(exploration, params) {
-  const { state, findings } = exploration;
+  const { state } = exploration;
+  // Lo del equipo no es del proyecto: no entra en las gravedades (EI2, 1.8.0).
+  const findings = exploration.findings.filter((finding) => finding.belongs_to !== "equipo");
+  const machine = exploration.findings.filter((finding) => finding.belongs_to === "equipo");
   const selected = { row: params.get("row"), severity: params.get("sev") };
   const status = state.open ? { tone: "active", icon: "compass", text: `Exploración en curso${state.run ? ` (${state.run})` : ""}` }
-    : state.required ? { tone: "waiting", icon: "alert", text: "La exploración es obligatoria y todavía no se hizo" }
-      : state.report.stale ? { tone: "waiting", icon: "clock", text: "El informe quedó viejo: el proyecto cambió desde la última exploración" }
+    : state.report.stale ? { tone: "waiting", icon: "clock", text: "El informe quedó viejo: el proyecto cambió desde la última exploración" }
         : exploration.runs.length ? { tone: "done", icon: "check", text: "Exploración al día" } : { tone: "muted", icon: "compass", text: "Sin exploración todavía" };
   const shown = findings.filter((finding) => (!selected.row || (finding.category ?? `@${finding.dimension}`) === selected.row)
     && (!selected.severity || finding.severity === selected.severity))
@@ -89,6 +91,9 @@ function explorationSection(exploration, params) {
       ${findingMatrix(findings, selected)}
       ${selected.row || selected.severity ? `<p class="small row">Filtrado: ${plural(shown.length, "hallazgo", "hallazgos")} <a href="#/decisiones">ver todos</a></p>` : ""}
       <ul class="findings">${list}</ul>` : '<div class="empty">Ningún hallazgo registrado</div>'}
+    ${machine.length ? `<h3 class="moment-title">En tu equipo, fuera del proyecto <span class="badge soft">${machine.length}</span></h3>
+      <ul class="findings">${machine.map((finding) => `<li class="finding"><div class="row"><span class="mono small muted">${esc(finding.id)}</span><span class="spacer"></span>${sourceLink(finding.source)}</div>
+        <div class="finding-title">${esc(finding.title)}</div></li>`).join("")}</ul>` : ""}
   </section>`;
 }
 

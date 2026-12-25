@@ -155,3 +155,28 @@ test("explore:finding registra desde un fichero y anota la initiative de una mej
   assert.deepEqual(listed.findings.map((finding) => finding.id), ["H-001"]);
   assert.ok((await readFile(join(root, ".Nilo", "exploration", "findings", "H-001.json"), "utf8")).includes("\"class\": \"mejora\""));
 });
+
+/**
+ * EI2 (1.8.0): las sondas ven la máquina entera. En una carpeta que sólo tenía
+ * `.Nilo/`, una base de datos ajena salió como problema del proyecto, con gravedad.
+ */
+test("lo que está en el equipo y el proyecto no usa se cuenta como un dato: con su relación, sin gravedad y sin proponer nada", async (t) => {
+  const root = await fixture(t);
+  const ports = await probe(root, "ports", { listening: [5432] });
+  const usage = await probe(root, "usage", { in_use: false });
+  const ajeno = (overrides = {}) => { const { severity: _severity, ...rest } = base({ belongs_to: "equipo", subject: "puerto 5432", title: "Hay una base de datos abierta en este equipo",
+    proof: "Contesta en la red y ninguna parte del proyecto la usa", impact: "0.0.0.0:5432", action: "ninguna",
+    relation: "el proyecto no declara puertos ni contenedores", evidence: [{ probe: ports }] }); return { ...rest, ...overrides }; };
+  const { finding } = await recordExplorationFinding({ project: root, input: ajeno() });
+  assert.deepEqual([finding.belongs_to, finding.severity, finding.mutates], ["equipo", null, false]);
+  assert.equal((await recordExplorationFinding({ project: root, input: ajeno({ severity: "alta" }) })).finding.severity, null, "una gravedad no lo vuelve problema");
+  for (const [change, problem] of [[{ relation: "" }, /relation/], [{ class: "mejora" }, /no un problema del proyecto/],
+    [{ class: "caida-o-exposicion" }, /no un problema del proyecto/], [{ belongs_to: "vecino" }, /belongs_to es/],
+    [{ mutates: true, effect: "vivo", consequence: "Se apaga", evidence: [{ probe: ports }, { probe: usage }] }, /no propone cambios/],
+    [{ evidence: [{ probe: ports }, { source: "docs/README.md:3" }] }, /es suyo/]]) {
+    await assert.rejects(recordExplorationFinding({ project: root, input: ajeno(change) }), problem, JSON.stringify(change));
+  }
+  const propio = await recordExplorationFinding({ project: root, input: base({ evidence: [{ probe: ports }] }) });
+  assert.equal(propio.finding.belongs_to, undefined, "sin decirlo es del proyecto");
+  assert.equal(propio.finding.severity, "media");
+});

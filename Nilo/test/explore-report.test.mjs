@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { classifyExploration } from "#knowledge/explore";
 import { recordExplorationFinding } from "#knowledge/findings-ledger";
+import { readMemory } from "#knowledge/memory";
 import { REPORT_FILE, renderReport, reportStatus, writeExplorationReport } from "#knowledge/exploration-report";
 import { classifiedFixture, classifierSession, probe } from "./support/exploration.mjs";
 
@@ -65,4 +66,21 @@ test("las mejoras salen por gravedad, lo limpiado tiene su sección y repetir la
   assert.match(compared, /- Resuelto: Resto quitado\./, "lo limpiado de la anterior está resuelto");
   assert.match(compared, /- Resuelto: Copia vieja del contenedor\./, "lo que ya no aparece está resuelto");
   assert.match(compared, /- Sigue: Mejora crítica\./);
+});
+
+test("lo del equipo va en su sección, y no cuenta como problema, pregunta, memoria ni cambio frente a la anterior (EI2)", async (t) => {
+  const { root } = await classifiedFixture(t);
+  const ports = await probe(root, "ports", { listening: [5432] });
+  const { finding } = await recordExplorationFinding({ project: root, input: { dimension: "seguridad", category: "seguridad", class: "no-verificado", belongs_to: "equipo",
+    subject: "puerto 5432", title: "Hay una base de datos abierta en este equipo", proof: "Contesta en la red", impact: "0.0.0.0:5432", action: "ninguna",
+    missing: "no se miró si pide contraseña", relation: "el proyecto no declara puertos ni contenedores", evidence: [{ probe: ports }] } });
+  const { asked } = await classifyExploration({ project: root, sessionId: classifierSession(root) });
+  assert.ok(!asked.some((entry) => entry.finding === finding.id), "no se le pregunta al propietario");
+  const text = await readFile(join(root, REPORT_FILE), "utf8");
+  assert.equal(text.split(finding.title).length, 2, "sale una vez");
+  assert.match(sectionOf(text, "En tu equipo, fuera del proyecto"), /\*\*Hay una base de datos abierta en este equipo\*\*\. Contesta en la red\. Faltó: no se miró si pide contraseña\./);
+  assert.match(sectionOf(text, "Problemas reales"), /Una dirección vieja de la web/, "lo del proyecto sigue como antes");
+  assert.ok(!(await readMemory(root)).some((entry) => JSON.stringify(entry).includes(finding.title)), "no pasa a la memoria del proyecto");
+  const later = renderReport({ id: "R-002", previous: "R-001" }, { findings: [], previous: [finding] });
+  assert.doesNotMatch(later, /base de datos/);
 });

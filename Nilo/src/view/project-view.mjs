@@ -238,7 +238,7 @@ async function gate(root) {
 async function exploration(root) {
   const [state, runs, findings] = await Promise.all([explorationGate(root), readRuns(root), listExplorationFindings(root)]);
   const shown = findings.map((finding) => ({ id: finding.id, run: finding.run ?? null, dimension: finding.dimension ?? null, category: finding.category ?? null,
-    class: finding.class ?? null, severity: finding.severity ?? null, title: finding.title ?? null, impact: finding.impact ?? null,
+    class: finding.class ?? null, severity: finding.severity ?? null, belongs_to: finding.belongs_to ?? "proyecto", title: finding.title ?? null, impact: finding.impact ?? null,
     action: finding.action ?? null, decision: finding.decision ?? null, recorded_at: finding.recorded_at ?? null,
     source: `${FINDINGS_DIRECTORY}/${finding.id}.json` }));
   const bySeverity = Object.fromEntries(FINDING_SEVERITIES.map((severity) => [severity, shown.filter((finding) => finding.severity === severity).length]));
