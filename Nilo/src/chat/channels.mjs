@@ -2,10 +2,11 @@ import { nextcloud } from "#chat/channel-nextcloud";
 import { telegram } from "#chat/channel-telegram";
 import { cleanError, listConnections, readChannelState, readConnection, saveChannelState } from "#chat/connection";
 import { webchat } from "#chat/channel-webchat";
+import { whatsapp } from "#chat/channel-whatsapp";
 import { Desk } from "#chat/commands";
 import { openDoor } from "#chat/door";
 import { Notices } from "#chat/notices";
-import { Outbox } from "#chat/outbox";
+import { Outbox, windowOpen } from "#chat/outbox";
 
 /**
  * Los canales por los que el propietario habla con Nilo (CH4, 1.7.5).
@@ -17,11 +18,13 @@ import { Outbox } from "#chat/outbox";
  * - `id`, `name`, `intro` (qué hacer antes de conectarlo) y `fields`: lo que se le pide al
  *   propietario, `[{ key, label, secret, problem(valor) }]`. `connect({ data, ui, env })`, si entra de otra forma.
  *   `needs`, lo que hay que poner uno mismo antes: se dice en la lista y no se ofrece al instalar.
+ *   `trial`, que aún no se ha probado con el servicio de verdad: no sale en ninguna lista y se conecta por su nombre entero.
  *   `manage({ data, ui, env })`, lo que hace volver a conectarlo; sin él, se dice que ya lo está.
  * - `capabilities`: `inbound` (`poll`, se le pregunta; `push`, avisa él), `threads`, `buttons` (cuántos),
  *   `edit`, `reactions`, `images`, `max_text`, `every_ms` (entre un envío y otro) y `window_hours`
  *   (las que se puede escribir desde que el propietario habló).
- * - `check({ data, env })` prueba la conexión: `{ identity, data, secret, capabilities, link(código), notes }`, y `code`, si el código lo pone él.
+ * - `check({ data, env })` prueba la conexión: `{ identity, data, secret, capabilities, link(código), notes }`, con `action`, qué se hace al abrir
+ *   el enlace, y `code`, si el código lo pone él.
  * - Con `poll`, `receive({ data, cursor, signal })` espera y devuelve `{ events, cursor }`. Con `push`, `door({ data, env, arrive, contact,
  *   pairing })` devuelve qué hacer con cada petición que llega a `127.0.0.1:data.port` (`#chat/door`): comprueba quién es y
  *   llama a `arrive(eventos)`, que falla si no pudo guardarlos. `data.address` es la dirección de fuera.
@@ -33,7 +36,7 @@ import { Outbox } from "#chat/outbox";
  * Un fallo pasajero se reintenta (`retryAfterMs`, si el canal dice cuánto); con `permanent` no, con
  * `gone` es que el hilo ya no existe y con `taken`, que otro programa lee ese mismo canal.
  */
-export const CHANNELS = Object.freeze([telegram, nextcloud, webchat]);
+export const CHANNELS = Object.freeze([telegram, nextcloud, webchat, whatsapp]);
 
 const INBOUND = Object.freeze(["poll", "push"]);
 
@@ -48,9 +51,10 @@ export function channelProblems(channel) {
 }
 
 /** Lo que se dice de un canal conectado, sin nada secreto. */
-async function factsOf(connection, env) {
+async function factsOf(connection, { capabilities }, { env, now }) {
   const state = await readChannelState(connection.id, env);
   return { account: connection.identity ?? null, owner: connection.owner.name ?? connection.owner.id, connected_at: connection.connected_at, ignored: state.strangers, waiting: state.queue.length,
+    ...(windowOpen(capabilities, state, now()) ? {} : { silent: capabilities.window_hours }),
     ...(state.undelivered ? { undelivered: state.undelivered } : {}), ...(Object.keys(state.notices?.problems ?? {}).length ? { unread: state.notices.problems } : {}) };
 }
 
@@ -93,7 +97,7 @@ export async function serveChannel(adapter, connection, { env = process.env, opt
     }
     return Promise.race([door.heard().then(() => true), new Promise((done) => { signal.addEventListener("abort", () => done(false), { once: true }); })]);
   };
-  return { id: connection.id, name: adapter.name, key: connection.key, facts: await factsOf(connection, env),
+  return { id: connection.id, name: adapter.name, key: connection.key, facts: await factsOf(connection, adapter, { env, now }),
     receive: ({ signal }) => (adapter.capabilities.inbound === "push" ? wait(signal) : ask(signal)),
     deliver: async () => { const { outbox } = await open(); await notices.look(outbox); return outbox.deliver(); } };
 }

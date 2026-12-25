@@ -98,6 +98,17 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 - Cada conversación va en la suya, con botones, imágenes de hasta 10 MB y el avance en vivo. Los avisos sólo se ven con la
   página abierta. Lo hablado se queda en ese equipo, y `nilo chat:disconnect webchat` lo borra de ahí.
 
+## WhatsApp, en pruebas
+
+- No sale en ninguna lista: se conecta con `nilo chat:connect whatsapp`. Sólo se ha probado con un servidor falso, hecho con la
+  documentación de Meta; falta el recorrido con un número de verdad. No lo ofrezcas: si lo pide, dile esto antes.
+- Pide una cuenta de empresa de Meta, un número sólo para Nilo y una dirección `https` del propietario que llegue a
+  `http://127.0.0.1:4791/whatsapp`, porque Meta avisa en vez de esperar a que le pregunten. Nilo sólo atiende los avisos que
+  firma el secreto de su aplicación.
+- Meta deja escribir durante 24 horas desde el último mensaje del propietario; después lo pendiente espera a que hable, y
+  `nilo chat:status` lo dice. No hay hilos: una conversación activa y `/nueva`. Imágenes de hasta 5 MB.
+- Las condiciones de Meta limitan los asistentes de IA de uso general, y decide Meta: puede cortarlo.
+
 ## Si pierde el celular
 
 `nilo chat:disconnect`, en el equipo: Nilo deja de obedecer a ese chat en el acto, aunque no haya red, y anula su

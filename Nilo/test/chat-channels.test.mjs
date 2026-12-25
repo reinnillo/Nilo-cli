@@ -25,9 +25,10 @@ import { OWNER, bareChannel, fullChannel, pushChannel } from "./support/fake-cha
 import { nextcloudChannel } from "./support/fake-nextcloud.mjs";
 import { telegramChannel } from "./support/fake-telegram.mjs";
 import { webchatChannel } from "./support/fake-webchat.mjs";
+import { whatsappChannel } from "./support/fake-whatsapp.mjs";
 
 /** CH4 (1.7.5): la misma prueba para todos los canales, sepan hacer mucho o poco. */
-const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel, nextcloud: nextcloudChannel, webchat: webchatChannel };
+const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel, nextcloud: nextcloudChannel, webchat: webchatChannel, whatsapp: whatsappChannel };
 const HOUR = 3_600_000;
 
 async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
@@ -417,12 +418,15 @@ test("pasadas las horas en que el canal deja escribir, lo pendiente espera a que
   const state = await s.state();
   await writeJsonAtomic(join(s.env.NILO_HOME, "chat", "channels", "avisador.state.json"), { ...state, last_inbound_at: new Date(Date.now() - 25 * HOUR).toISOString() });
   await s.restart();
+  assert.equal(s.service.facts.silent, 24, "chat:status dice por qué no llega");
   const before = s.phone.seen.length;
   assert.equal(await s.service.deliver(), false);
   assert.equal(s.phone.seen.length, before);
   s.phone.write("/ayuda");
   await s.turn();
   assert.ok(s.phone.texts().includes("Terminé."));
+  await s.restart();
+  assert.equal(s.service.facts.silent, undefined);
   assert.ok(s.phone.texts().some((text) => text.startsWith("Soy Nilo, en tu equipo") && text.includes("**tienda**") && text.includes("/parar")));
 });
 

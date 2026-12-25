@@ -17,7 +17,9 @@ import { openChatProjects, updateChatProject } from "#chat/projects";
  */
 const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
 
-async function pick(id, { ui, channels, env }) {
+async function pick(id, { ui, channels: all, env }) {
+  // Uno en pruebas no se enseña: hay que escribir su nombre entero.
+  const channels = all.filter((channel) => !channel.trial);
   if (id === undefined) {
     const connected = new Set((await listConnections(env)).map((connection) => connection.id));
     ui.say([{ title: "¿Por dónde quieres hablar con Nilo?" }, { list: channels.map((channel, index) => `${index + 1}. ${channel.name}${connected.has(channel.id) ? " (conectado)" : ""}${channel.needs ? ` — ${channel.needs}` : ""}`) }]);
@@ -27,7 +29,7 @@ async function pick(id, { ui, channels, env }) {
   const typed = String(id).toLowerCase();
   // Basta con el principio de su nombre, si es de uno solo.
   const alike = channels.filter((entry) => typed && entry.id.startsWith(typed));
-  const channel = channels.find((entry) => entry.id === typed) ?? (alike.length === 1 ? alike[0] : undefined);
+  const channel = all.find((entry) => entry.id === typed) ?? (alike.length === 1 ? alike[0] : undefined);
   if (!channel) throw failure("CHAT-CHANNEL-UNKNOWN", `no hay ningún canal ${id}; los que hay: ${channels.map((entry) => entry.id).join(", ") || "ninguno"}`);
   return channel;
 }
@@ -64,10 +66,10 @@ async function credentials(channel, ui, env) {
 }
 
 /** El código en la terminal: con el enlace dibujado, si se puede, y siempre también escrito. */
-async function showCode(ui, { link, code, minutes, to }) {
+async function showCode(ui, { link, code, minutes, to, action = "pulsa el botón de empezar" }) {
   const drawn = link ? await qrLines(link, ui.terminal) : null;
   ui.say([{ title: "Falta saber que eres tú" },
-    `${link ? `${drawn ? "Apunta con la cámara de tu celular, o abre este enlace en él," : "Abre este enlace en tu celular"} y pulsa el botón de empezar` : `Escribe este código a ${to}`}, en los próximos ${minutes} minutos:`]);
+    `${link ? `${drawn ? "Apunta con la cámara de tu celular, o abre este enlace en él," : "Abre este enlace en tu celular"} y ${action}` : `Escribe este código a ${to}`}, en los próximos ${minutes} minutos:`]);
   if (drawn) ui.print(drawn.join("\n"));
   ui.print(link ? `  ${link}\n  (o mándale el código ${code})` : `  ${code}`);
 }
@@ -93,7 +95,7 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     const link = checked.link?.(secretCode) ?? null;
     ui.say([{ status: "ok", text: `${channel.name} responde${checked.identity ? `: ${checked.identity}` : ""}.` }, ...(checked.notes ?? [])]);
     if (ui.pairing) await ui.pairing({ name: channel.name, identity: checked.identity ?? null, link, code: secretCode, expires_at: new Date(now() + pairingMs).toISOString() });
-    else await showCode(ui, { link, code: secretCode, minutes: Math.round(pairingMs / 60_000), to: checked.identity ?? channel.name });
+    else await showCode(ui, { link, code: secretCode, minutes: Math.round(pairingMs / 60_000), to: checked.identity ?? channel.name, action: checked.action });
     let cursor = checked.cursor ?? null;
     const next = door?.next ?? (async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; });
     const { owner } = await waitForOwner({ next, code: secretCode, expiresAt: now() + pairingMs, now, signal: ui.signal });

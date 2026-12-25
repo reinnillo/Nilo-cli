@@ -179,6 +179,7 @@ const FORMS = Object.freeze({
   "chat:status": (value) => (!value.connected ? [{ status: "info", text: "No hay ningún canal conectado" }, { next: value.next, text: "Para hablar con Nilo desde tu celular:" }]
     : [value.listening ? { status: "ok", text: `Nilo escucha desde ${when(value.since)}` } : { status: "warn", text: `Nilo no escucha: ${value.why}` },
       ...value.channels.flatMap((channel) => [{ title: channel.name }, channel.problem ? { status: "warn", text: `No contesta desde ${when(channel.problem.since)}: ${channel.problem.why}` } : null,
+        channel.silent ? { status: "warn", text: `Hace más de ${channel.silent} horas que no escribes ahí, y ese chat no deja escribirte hasta que lo hagas: lo pendiente espera` } : null,
         { pairs: [["te escribe", channel.account], ["obedece a", channel.owner], ["último contacto", channel.last_contact_at && when(channel.last_contact_at)], ["mensajes de otros, ignorados", channel.ignored || null], ["por enviar", channel.waiting || null], ["no se pudo enviar", channel.undelivered?.why]] }, ...Object.entries(channel.unread ?? {}).map(([project, why]) => ({ status: "warn", text: `No pude mirar ${project} para avisarte: ${why}` }))]),
       noticeLine(value.notify),
       { title: "Proyectos abiertos al chat" }, some(value.projects) ? { list: value.projects } : { next: "nilo chat:project --allow", text: "Ninguno. En la carpeta de uno:" }]),

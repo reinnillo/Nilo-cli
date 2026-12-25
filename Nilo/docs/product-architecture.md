@@ -1147,6 +1147,9 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   escucha, sólo en 127.0.0.1, y sólo atiende a quien va a esa dirección o a la que el propietario declaró; llegar desde fuera,
   y quién llega, lo pone él delante. Quién es lo comprueba el canal: la página propia (`webchat`) usa los mismos navegadores
   autorizados que la vista (`#autonomy/browsers`), con su propia lista, y no sirve un mensaje sin ellos.
+- **WhatsApp, en pruebas (WA1, 1.8.0).** Usa la misma puerta y sólo atiende avisos con la firma de la aplicación del
+  propietario, comparada en tiempo constante; el id de cada mensaje evita atenderlo dos veces, y si no se pudo guardar se
+  falla para que Meta lo repita. `trial` lo deja fuera de toda lista hasta que alguien lo recorra con un número real.
 
 ## Garantías y no garantías
 

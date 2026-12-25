@@ -133,7 +133,7 @@ const NAMES = Object.freeze({
   },
   async guides() { return [...(await import("#agents/guides")).GUIDE_TOPICS]; },
   async conversations() { return (await (await import("#chat/conversation")).listConversations()).map((conversation) => conversation.id); },
-  async channels() { return (await import("#chat/channels")).CHANNELS.map((channel) => channel.id); },
+  async channels() { return (await import("#chat/channels")).CHANNELS.filter((channel) => !channel.trial).map((channel) => channel.id); },
   async commands() { return [...offered(), ...Object.keys(COMMAND_GROUPS)]; },
   async shells() { return SHELLS; },
 });

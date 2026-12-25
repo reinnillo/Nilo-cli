@@ -32,6 +32,9 @@ function openFence(text) {
   return open;
 }
 
+/** ¿Se puede escribir ahora? Hay canales que lo cierran si el propietario lleva horas sin hablar. */
+export const windowOpen = ({ window_hours: hours }, { last_inbound_at: last }, now = Date.now()) => !hours || (Boolean(last) && now - Date.parse(last) < hours * 60 * 60_000);
+
 /**
  * Parte un texto en trozos de `max` caracteres, por párrafos o líneas si puede. Un bloque
  * de código que queda a medias se cierra y se vuelve a abrir en el trozo siguiente.
@@ -93,12 +96,6 @@ export class Outbox {
     ask.outcome = outcome;
     this.state.queue = this.state.queue.filter((item) => item.ask !== ask.id);
     if (ask.message !== null && this.capabilities.edit) this.state.queue.push({ thread: ask.thread, edit: ask.message, text: `${ask.text}\n\n**${outcome}**` });
-  }
-
-  /** ¿Se puede escribir ahora? Hay canales que lo cierran si el propietario lleva horas sin hablar. */
-  window(now = Date.now()) {
-    const hours = this.capabilities.window_hours;
-    return !hours || (this.state.last_inbound_at !== null && now - Date.parse(this.state.last_inbound_at) < hours * 60 * 60_000);
   }
 
   /** Una llamada al canal, a su ritmo. Lo que ya no se podrá mandar nunca se deja dicho y no frena lo demás. */
@@ -184,7 +181,7 @@ export class Outbox {
 
   /** Manda lo que haya que mandar. Devuelve si el canal contestó a algo. */
   async deliver() {
-    if (!this.window()) return false;
+    if (!windowOpen(this.capabilities, this.state)) return false;
     const before = this.sent_at;
     await this.flush();
     for (const conversation of await this.conversations()) {
