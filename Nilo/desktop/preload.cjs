@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld("nilo", Object.freeze({
   connectAccount: (provider, name) => invoke("connect-account", provider, name),
   openApp: (provider) => invoke("open-app", provider),
   openView: () => invoke("open-view"),
+  improve: (answer) => invoke("improve", answer),
   finish: () => invoke("finish"),
 }));

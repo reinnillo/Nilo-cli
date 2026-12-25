@@ -78,6 +78,7 @@ import { SUMMARY_FILE, inspectionSummary } from "#knowledge/inspection-summary";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { autonomyOffer } from "#autonomy/offer";
 import { updateNotice } from "#runtime/update-record";
+import { RECEIVER } from "#core/improve-ledger";
 import { architectureQuestionDue } from "#work/architecture-question";
 import { suggestionDue } from "#work/suggestions";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
@@ -1793,6 +1794,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // Una versión nueva de Nilo se avisa a la sesión del propietario (U3, 1.0.22): next sólo lee lo que guardó update --save, nunca la red.
     // Al abrir ya se lo dice Nilo a él (AV1, 1.8.0); esto sigue para donde su programa no enseñe ese mensaje.
     ...(orchestrator && !orchestrator.unattended && !agentId ? await updateAvailablePayload() : {}),
+    // Ayudar a mejorar Nilo se le propone cuando algo ya ha fallado (TL1, 1.8.0), y no retiene nada.
+    ...(orchestrator && !orchestrator.unattended && !agentId ? await improveOfferPayload() : {}),
     ...(interruptedRuns.length ? { external_interrupted: interruptedRuns.map((run) => pruneEmpty({ run: run.run_id, provider: run.provider,
       unit: run.work_item_id, orphan_pid: run.interrupted.orphan_pid })) } : {}),
     ...explorationPayload(exploration),
@@ -1885,6 +1888,12 @@ async function suggestionPayload(root, orchestrator, options) {
 async function updateAvailablePayload() {
   const notice = await updateNotice();
   return notice ? { update_available: notice } : {};
+}
+
+/** La propuesta de ayudar a mejorar Nilo (TL1, 1.8.0), si toca. Sin quien la reciba ni se carga. */
+async function improveOfferPayload() {
+  const offer = RECEIVER ? await (await import("#runtime/improve")).improveOffer().catch(() => null) : null;
+  return offer ? { improve_offer: offer } : {};
 }
 
 /** La propuesta de autonomía, si toca: `autonomyOffer` decide sin efectos. */

@@ -878,6 +878,11 @@ Uso:
     Comprueba que la copia que dejo un upgrade esta entera.
   nilo upgrade:rollback --backup ABSOLUTE [--apply]
     Vuelve al estado de esa copia. Sin --apply enseña que cambiaria.
+  nilo improve [--yes|--decline|--later] [--send]
+    Ayudar a mejorar Nilo, si tu quieres: enseña el envio exacto (que errores da, en que version y sistema; nunca un
+    mensaje, una ruta ni nada de tu proyecto) y el ultimo que salio. --yes lo acepta, y solo puede el propietario;
+    --decline lo apaga y borra lo pendiente; --later lo deja para otro dia. Sin un si no sale nada. Hoy no hay quien lo
+    reciba: Nilo ni cuenta, ni pregunta, ni envia. --send lo lanza Nilo al abrir sesion, como mucho una vez al dia.
   nilo harness:feedback --title TEXT --detail TEXT [--kind bug|regression|proposal|question]
     [--command TEXT] [--output-file PATH] [--unit ID] [--project PATH]
     Compone el informe (secretos redactados, versiones del launcher y del .Nilo, cabecera de contenido no confiable)

@@ -147,6 +147,8 @@ gone.
 - Autonomy and permissions depend on your settings and on the provider. In Codex, hook protection requires trusting the
   project and approving the hooks. `nilo agents:doctor` shows what your integration can do.
 - Agents use your own Claude or Codex account and its limits.
+- **Nothing about you or your projects reaches Nilo's maintainers.** The day you can help improve it by sending which errors
+  it gives, Nilo will ask you first: `nilo improve` shows the exact report.
 - Tests and audits help find problems; they do not guarantee that the result is free of errors.
 
 ## Components

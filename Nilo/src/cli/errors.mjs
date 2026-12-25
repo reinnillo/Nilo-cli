@@ -1,5 +1,6 @@
 import { BOOLEAN_FLAGS } from "#cli/arguments";
 import { contractGaps, usageContracts } from "#cli/usage";
+import { noteForImprove } from "#core/improve-ledger";
 import { humanReads, render, terminal } from "#core/terminal";
 
 /**
@@ -63,6 +64,7 @@ const personError = ({ message, missing, fix }, ui) => render([{ status: "fail",
 /** Frontera de la CLI: escribe el error en el modo pedido y fija el código de salida. */
 export function reportCliError(error, args = [], { stream = process.stderr, env = process.env } = {}) {
   const report = describeCliError(error, args);
+  noteForImprove({ command: args[0], code: report.code }, { env });
   if (args.includes("--json-errors") || env.NILO_JSON_ERRORS === "1") {
     const { code, message, missing, fix } = report;
     stream.write(`${JSON.stringify({ error: { code, message, missing, fix } })}\n`);

@@ -18,7 +18,7 @@ async function screen(api) {
   const nodes = Object.fromEntries(["#content", "#message", "#next", "#back", "#cancel"].map((name) => [name, new Element()]));
   const document = { querySelector: (name) => nodes[name], querySelectorAll: (name) => Array.from({ length: name.includes("progress") ? 4 : 3 }, () => new Element()), createElement: (tag) => new Element(tag) };
   const source = await readFile(new URL("../desktop/renderer.js", import.meta.url), "utf8");
-  const transport = Object.fromEntries(Object.entries(api).map(([name, fn]) => [name, async (...args) => {
+  const transport = Object.fromEntries(Object.entries({ improve: async () => null, ...api }).map(([name, fn]) => [name, async (...args) => {
     try { return { ok: true, value: await fn(...args) }; }
     catch (error) { return { ok: false, message: error.message, code: error.code }; }
   }]));
@@ -146,6 +146,24 @@ test("en Linux, obtener Node da las órdenes de nvm y advierte del nodejs de apt
   assert.doesNotMatch(windowsText, /nvm/);
   await find(windows["#content"], "Obtener Node.js").onclick();
   assert.deepEqual(opened, ["node"]);
+});
+
+test("ayudar a mejorar Nilo se pregunta al final, con el envío a la vista, sólo si hay quien lo reciba", async () => {
+  const at = async (improve) => {
+    const nodes = await screen({ requirements: async () => ready(), chooseProject: async () => "carpeta", preview: async () => ({ root: "carpeta", scm: "none", actions: [], integrationFiles: [] }), confirm: async () => ({}), improve });
+    await nodes["#next"].onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+    await find(nodes["#content"], "Elegir carpeta").onclick(); await nodes["#next"].onclick(); await nodes["#next"].onclick();
+    return nodes;
+  };
+  const shipment = { format: 1, rows: [] };
+  for (const [label, expected] of [["Sí, quiero ayudar", true], ["Ahora no", false]]) {
+    const answers = [];
+    const nodes = await at(async (answer) => { if (answer === undefined) return { receiver: { name: "Alguien", notice: "https://example.com" }, shipment }; answers.push(answer); return {}; });
+    assert.ok(find(nodes["#content"], JSON.stringify(shipment)));
+    await find(nodes["#content"], label).onclick();
+    assert.deepEqual(answers, [expected]); assert.equal(find(nodes["#content"], label), undefined, "no se pregunta otra vez");
+  }
+  for (const improve of [async () => null, async () => { throw new Error("sin permiso"); }]) { const nodes = await at(improve); assert.ok(find(nodes["#content"], "Ver el panel de Nilo")); assert.equal(find(nodes["#content"], "Sí, quiero ayudar"), undefined); }
 });
 
 test("la pantalla final separa abrir el agente con la petición de ver el panel, sin mostrar direcciones técnicas", async () => {

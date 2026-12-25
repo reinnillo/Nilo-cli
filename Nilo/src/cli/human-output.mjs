@@ -132,6 +132,11 @@ const FORMS = Object.freeze({
     return value.update_available ? [{ status: "warn", text: `Hay una versión nueva del programa: ${value.latest} (tienes ${value.current})` }, { next: "nilo update --apply" }]
       : [{ status: "ok", text: value.detail ?? `El programa está al día: Nilo ${value.current ?? value.latest} es la última versión` }];
   },
+  improve: (value) => [{ title: "Ayudar a mejorar Nilo" }, { status: value.status === "accepted" ? "ok" : "info", text: value.why },
+    value.receiver ? { text: `Lo recibe ${value.receiver.name}. Qué hace con ello: ${value.receiver.notice}`, color: "dim" } : null,
+    ...(value.shipment ? [{ title: value.sent ? "Lo que ha salido" : "El envío" }, { text: JSON.stringify(value.shipment, null, 2) }] : []),
+    ...(value.last_sent ? [{ title: `El último que salió, ${when(value.last_sent.at)}` }, { text: JSON.stringify(value.last_sent.shipment, null, 2) }] : []),
+    ["unanswered", "later"].includes(value.status) && value.shipment ? { next: "nilo improve --yes", text: "Para aceptarlo (o --decline para que no se pregunte más):" } : null],
   "account:list": ({ accounts }) => {
     const shown = accounts.filter((account) => account.credential !== "session" || account.principal || account.this_terminal || account.projects.length);
     const unread = shown.filter((account) => !account.limits && !account.limits_problem).map((account) => account.account);

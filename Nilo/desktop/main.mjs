@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { guidedCliSource, inspectGuidedRequirements, installAgentCli, installGuidedCli } from "../src/install/guided.mjs";
 import { AGENT_PROVIDERS, FIRST_REQUEST, providerOfKind } from "../src/install/agent-providers.mjs";
 import { VERSION } from "../src/core/version.mjs";
+import { RECEIVER } from "../src/core/improve-ledger.mjs";
 import { startViewServer } from "../src/view/server.mjs";
 import { createInstallWorker, globalNiloRoot } from "./worker-client.mjs";
 import { installerWindowSize } from "./window-size.mjs";
@@ -124,6 +125,14 @@ function registerActions(window) {
   handle("connect-account", async (provider, name) => {
     if (!installedProject) throw new Error("Primero prepara el proyecto");
     return launchAccountConnect({ provider, name, project: installedProject });
+  });
+  // Ayudar a mejorar Nilo (TL1, 1.8.0): sin respuesta, lo que se enseña; null si no hay quien lo reciba.
+  handle("improve", async (answer = null) => {
+    if (!RECEIVER) return null;
+    const { answerImprove, improveStatus } = await import("../src/runtime/improve.mjs");
+    if (answer !== null) return answerImprove({ answer: answer === true ? "accepted" : "later" });
+    const { status, shipment } = await improveStatus();
+    return status === "unanswered" ? { receiver: { name: RECEIVER.name, notice: RECEIVER.notice }, shipment } : null;
   });
   handle("finish", () => { setImmediate(() => window.close()); });
   handle("open-view", async () => {

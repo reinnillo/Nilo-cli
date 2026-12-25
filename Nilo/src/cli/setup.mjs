@@ -42,6 +42,8 @@ async function projectFolder({ project, cwd, home, ui }) {
 const guideLoader = async () => (await import("#autonomy/account-guide")).offerGuide;
 /** La propuesta de hablarle desde el celular (CI1, 1.8.0). */
 const chatLoader = async () => (await import("#chat/offer")).offerChat;
+/** La pregunta de si quiere ayudar a mejorar Nilo (TL1, 1.8.0). */
+const improveLoader = async () => (await import("#runtime/improve")).askImprove;
 const isAgentCli = (id) => AGENT_PROVIDERS[id]?.kind === "cli";
 
 const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuidedInstall, installCli: installGuidedCli, installAgent: installAgentCli, location: installLocation,
@@ -50,7 +52,7 @@ const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuided
     await refreshAgentAccounts(root);
     return doctor(root);
   },
-  accounts: guideLoader, chat: chatLoader };
+  accounts: guideLoader, chat: chatLoader, improve: improveLoader };
 
 /** `nilo setup`: qué falta, qué va a hacer, y hecho. Devuelve lo que pasó. */
 export async function guidedSetup({ project, ui, env = process.env, cwd = process.cwd(), home = homedir(), ...injected }) {
@@ -107,6 +109,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   ui.print(humanOutput("doctor", { ...report, checks: report.checks.filter((check) => check.status !== "INFO") }, ui.terminal, { detail: false }));
   const connected = isAgentCli(agent) ? await (await deps.accounts())({ ui, env }) : [];
   const chat = isAgentCli(agent) ? await (await deps.chat())({ ui, env, project: plan.root }) : null;
+  const improve = await (await deps.improve())({ ui, env });
   const command = isAgentCli(agent) ? AGENT_PROVIDERS[agent].command : null;
   const elsewhere = await resolveProject(cwd) !== plan.root;
   ui.say([{ title: "Listo. Ahora, a trabajar" },
@@ -118,12 +121,12 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
     { text: "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.", color: "dim" },
     // Nilo es uno por equipo: quien abre otro proyecto no lo instala otra vez (TX1, 1.8.0).
     { text: "Nilo está una vez en este equipo. Para otro proyecto, abre su carpeta y repite nilo setup.", color: "dim" }]);
-  return { status: "ready", root: plan.root, ok: report.ok, connected, chat };
+  return { status: "ready", root: plan.root, ok: report.ok, connected, chat, ...(improve ? { improve } : {}) };
 }
 
 /* ---------- Actualizar ---------- */
 
-const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader, chat: chatLoader,
+const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader, chat: chatLoader, improve: improveLoader,
   /** Quién trabaja en un proyecto. Uno que esta versión no sabe leer no lo dice: lo juzgará su `upgrade`. */
   async workers() {
     const [{ liveNow }, { retireSubagents }, { settledAgents }] = await Promise.all([import("#view/project-view"), import("#runtime/live-subagents"), import("#agents/delegation-store")]);
@@ -194,5 +197,6 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   else if (ready.length) say([{ next: "nilo update", text: "Cuando quieras ponerlos al día:" }]);
   const connected = ui && !yes ? await offerAccounts({ ui, env }) : [];
   const chat = ui && !yes ? await offerChat({ ui, env, project: project ?? "." }) : null;
+  if (ui && !yes) await (await deps.improve())({ ui, env });
   return { ...result, ...(connected.length ? { connected } : {}), ...(chat ? { chat } : {}), failed: count("failed") > 0 };
 }

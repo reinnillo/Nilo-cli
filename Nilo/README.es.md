@@ -146,6 +146,8 @@ has gastado el 80 % de tu cupo.
 - La autonomía y los permisos dependen de tu configuración y del proveedor. En Codex, la protección con hooks requiere
   confiar en el proyecto y aprobarlos; Claude y Codex no dan las mismas señales de seguimiento. `nilo agents:doctor`
   enseña lo que tu integración puede hacer.
+- **A quien mantiene Nilo no le llega nada** de ti ni de tus proyectos. El día que se pueda ayudar a mejorarlo enviándole
+  qué errores da, Nilo te lo preguntará antes: `nilo improve` enseña el envío exacto.
 - Las pruebas y las auditorías ayudan a detectar problemas, pero no garantizan que el resultado esté libre de errores.
 
 ## Componentes y comprobaciones

@@ -39,6 +39,8 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "resume:run",
   // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
   "chat:connect", "chat:disconnect", "chat:open", "chat:turn", "chat:project", "chat:notify", "chat:listen", "chat:status",
+  // Lo que se envía para mejorar Nilo es de la máquina (TL1, 1.8.0).
+  "improve",
   // Corre como validación en el árbol aislado de un bloque, que no es una instalación (E1, 22.8.0).
   "structure:check"]);
 export const PROJECT_RESOLUTION = Object.freeze({ installing: INSTALLING, optional: INSTALLATION_OPTIONAL });
@@ -1610,6 +1612,12 @@ export async function runCli(args) {
     }
     const { runUpdate } = await import("#runtime/self-update");
     printJson(await runUpdate({ apply: options.apply, save: options.save, project: options.project }));
+    return;
+  }
+  if (command === "improve") {
+    const { answerImprove, improveStatus, sendImprove } = await import("#runtime/improve");
+    const answer = options.yes ? "accepted" : options.decline ? "declined" : options.later ? "later" : null;
+    printJson(options.send ? await sendImprove() : answer ? await answerImprove({ answer }) : await improveStatus());
     return;
   }
   if (command === "harness:feedback") {

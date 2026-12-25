@@ -8,6 +8,7 @@ import { assertString, canonicalJson, readJson, sha256, writeJsonAtomic } from "
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { blockDeliveryPath, unitDeliveryPath } from "#execution/delivery-input";
 import { unitFile } from "#work/unit-ref";
+import { RECEIVER } from "#core/improve-ledger";
 import { withLock } from "#core/lock";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -239,6 +240,8 @@ async function takeUnattendedLease(root, sessionId, unattendedId) {
 async function updateForOwner(root, { input, env, checkUpdates }) {
   if (input.source === "compact" || env[UNATTENDED_ENV] || env[CHAT_ENV] || env[EXTERNAL_ENV]) return null;
   await (checkUpdates ?? (await import("#runtime/self-update")).launchUpdateCheck)({ env });
+  // Lo que el propietario aceptó enviar sale aparte, y sin quien lo reciba ni se carga (TL1, 1.8.0).
+  if (RECEIVER) await (await import("#runtime/improve")).launchImprove({ env });
   return updateMessage(root, env);
 }
 

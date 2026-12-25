@@ -3,6 +3,7 @@ import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "nod
 import { basename, dirname, join } from "node:path";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
+import { noteForImprove } from "#core/improve-ledger";
 import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
@@ -2026,6 +2027,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     return current;
   });
   if (held) return documentAfterAudit;
+  noteForImprove({ causes: classification?.causes });
   const rootAfterAudit = await resolveProject(project);
   // Lo que el auditor verificó corregido queda resuelto con este PASS, sobre el candidato ya commiteado (U2, U3).
   if (result === "PASS") {
