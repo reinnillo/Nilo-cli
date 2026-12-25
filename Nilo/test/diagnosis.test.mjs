@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { diagnose, diagnoseStages, united } from "#runtime/diagnosis";
+import { readGuide } from "#agents/guides";
+import { TIME_KINDS, diagnose, diagnoseStages, united } from "#runtime/diagnosis";
 import { recordStages } from "#runtime/timing-ledger";
 import { startViewServer } from "#view/server";
+import { WAIT_CAUSES } from "#work/wait-cause";
 import { UNIT, auditar, entregar, proyecto } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -77,4 +79,17 @@ test("por unit, por initiative y por periodo, desde los registros de un proyecto
   assert.equal(shown.status, 200);
   assert.equal((await shown.json()).unit, UNIT);
   assert.equal((await fetch(`${server.url.replace(/\/$/, "")}/api/time?unit=no`)).status, 400);
+});
+
+// D1 (1.8.0): la guía nombra lo que el código da; si un campo o una causa cambian de nombre, se entera aquí.
+test("la guía `timing` sólo nombra causas, tipos y campos que existen", async () => {
+  const { content } = await readGuide({ topic: "timing" });
+  const section = (title) => content.slice(content.indexOf(title)).split("\n## ")[0];
+  const named = (text) => [...text.matchAll(/`([a-z][a-z_+-]+)`/g)].map((match) => match[1]);
+  const causes = named(section("## Por qué está parado")).filter((name) => !["cause", "waits", "next"].includes(name));
+  assert.ok(causes.length > 10);
+  for (const cause of causes) assert.ok(Object.hasOwn(WAIT_CAUSES, cause), `${cause} no es una causa de espera`);
+  const result = run([stage("model", 0, 30), stage("model", 10, 40), stage("tool", 50, null)]);
+  const known = new Set([...Object.keys(result), ...Object.keys(result.unknown), ...Object.keys(TIME_KINDS), "queued_ms", "account_pauses_ms", "summarized_until"]);
+  for (const name of named(section("## En qué se fue el tiempo"))) assert.ok(known.has(name), `diagnose no da ${name}`);
 });

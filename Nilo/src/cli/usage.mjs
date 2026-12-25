@@ -907,7 +907,7 @@ Uso:
     Duracion, rondas, auditorias y consumo de las units, y la comparacion por perfil y por ejecutor. Con --id, una.
   nilo diagnose [--id UNIT] [--initiative ID] [--since ISO] [--until ISO] [--project PATH]
     En que se fue el tiempo de una unit, de una initiative o de un periodo: modelo, herramientas, pruebas, esperas y pausas,
-    con que parte del reloj explican, los huecos que nadie midio y las etapas fallidas. Lo solapado se une, no se suma.
+    con que parte del reloj explican, los huecos que nadie midio y las etapas fallidas. Lo solapado se une, no se suma. Como leerlo: nilo guide timing.
   nilo metrics:flow [--since ISO] [--until ISO] [--initiative ID] [--project PATH]
     Si el trabajo de agentes mejoró, para comparar antes y después: tokens por unit terminada y por subagente, units
     por despertar y despertares EXHAUSTED, % de fallos de aceptación PREEXISTENTE, units registradas con
