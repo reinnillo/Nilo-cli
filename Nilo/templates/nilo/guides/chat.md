@@ -5,8 +5,9 @@ Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puer
 
 ## Ponerlo en marcha
 
-1. `nilo chat:connect`, en una terminal: enseña los canales que hay y guía paso a paso. Termina con un código de un
-   solo uso, que caduca en 10 minutos: quien lo manda por ese canal es el propietario, y nadie más.
+1. `nilo chat:connect`, en una terminal, enseña los canales que hay y guía paso a paso; `nilo setup` y `nilo update` lo
+   ofrecen también, una vez por equipo. Termina con un código de un solo uso, que caduca en 10 minutos: quien lo manda
+   por ese canal es el propietario, y nadie más.
 2. `nilo chat:project --allow`, en la carpeta de cada proyecto que quiera alcanzar desde el chat. Ninguno lo está hasta
    que él lo abre; `nilo chat:project --deny` lo cierra. `nilo chat:project --allow --all` enseña los de ese equipo, deja
    quitar los que no quiera y abre los demás de una vez; los que se instalen después no se abren solos.

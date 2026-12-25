@@ -159,6 +159,10 @@ export function wallEnvironment(env, { account = true } = {}) {
 /** Los programas a los que la puerta ocupa el sitio: todas las rutas por las que se llega a ellos desde el PATH. */
 const placesOf = (name, path) => [...new Set(String(path ?? "").split(delimiter).filter((directory) => directory.startsWith("/")).map((directory) => real(join(directory, name))).filter(Boolean))];
 
+/** Lo que el sistema no deja hacer desde el chat, sin mirar nada más; null si ahí puede trabajar. */
+export const platformLimit = (platform = process.platform) => (platform === "linux" ? null
+  : `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
+
 const unavailable = (cause, why, steps = []) => ({ available: false, cause, why, steps });
 
 /** Por qué no arranca bubblewrap aquí, y lo que hace quien administra el equipo para arreglarlo. */
@@ -184,7 +188,8 @@ async function explainFailure(env, output) {
  * - `covered` y `exposed`, los ficheros con claves que tapó y los que no puede tapar, porque los guarda git.
  */
 export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, platform = process.platform } = {}) {
-  if (platform !== "linux") return unavailable("platform", `desde el chat, en ${platform === "win32" ? "Windows" : platform === "darwin" ? "Mac" : "este sistema"} Nilo sólo puede consultar`);
+  const limit = platformLimit(platform);
+  if (limit) return unavailable("platform", limit);
   const home = real(env.HOME || homedir()) ?? homedir();
   const nilo = machinePaths(env).home;
   if ([home, nilo].some((folder) => inside(folder, root)) || inside(root, nilo)) return unavailable("project-too-wide", "la carpeta del proyecto contiene tu carpeta personal, y encerrar al agente en ella no protegería nada");

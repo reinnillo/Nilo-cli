@@ -20,7 +20,7 @@ npx nilo-cli
 ```
 
 It checks what you have, shows what it is going to do and, once you say yes, installs it, connects your accounts if you
-have several and gives you the line to start. With Nilo already installed it is `nilo setup`; for a script,
+have several, offers to connect your phone and gives you the line to start. With Nilo already installed it is `nilo setup`; for a script,
 `npm install -g nilo-cli` and `nilo init`, which asks nothing (`--dry-run` shows what would change).
 
 Then open Claude Code or Codex in that folder and talk to it. In Codex, approve Nilo's hooks in `/hooks`.

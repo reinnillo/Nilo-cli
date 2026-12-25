@@ -1,28 +1,16 @@
-import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
-import { exists } from "#core/paths";
-import { EXTERNAL_ENV } from "#agents/roles";
-import { CHAT_ENV, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, UNATTENDED_ENV, assertAttended, canonicalAccount, machinePaths, markedAccount, namedAccounts, readRegistry, sharedAccounts } from "#autonomy/machine";
+import { nobodyToAsk, readOffers, writeOffers } from "#autonomy/offers";
+import { CHAT_ENV, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, assertAttended, canonicalAccount, markedAccount, namedAccounts, readRegistry, sharedAccounts } from "#autonomy/machine";
 
 /**
  * Si toca proponer algo sobre las cuentas y qué contestó el propietario (CU6 y
  * CU5, 1.7.4): conectar otra (`connect`) o repartir los agentes entre las que ya
- * tiene (`share`). Es de la máquina, no de un proyecto: vive en
- * `NILO_HOME/account-offers.json`. «Nunca» vale hasta que él lo pida, y «más
+ * tiene (`share`). Es de la máquina, no de un proyecto (`#autonomy/offers`). «Nunca» vale hasta que él lo pida, y «más
  * tarde», los días que dijo. En la terminal pregunta la guía
  * (`#autonomy/account-guide`); quien no pasa por ella lo oye de su sesión
  * (`accountProposal`), una vez.
  */
 
 const DAY = 86_400_000;
-const offersPath = (env) => join(machinePaths(env).home, "account-offers.json");
-
-async function readOffers(env) {
-  const path = offersPath(env);
-  return (await exists(path)) ? (await readJson(path).catch(() => null))?.offers ?? {} : {};
-}
-
-const writeOffers = async (env, change) => writeJsonAtomic(offersPath(env), { schema_version: "1.0.0", offers: { ...await readOffers(env), ...change } });
 
 /** Lo que se le puede proponer a esta máquina: conectar una cuenta, repartir entre las que hay, o nada (null). */
 export async function pendingOffer(env = process.env) {
@@ -40,7 +28,7 @@ const reached = (answer, now) => answer.answer === "later" && now.getTime() >= D
 
 /** ¿Toca preguntar `topic` en la terminal? No, a un trabajo que lanzó Nilo, ni con una respuesta vigente. */
 export async function offerDue(topic, { env = process.env, now = new Date() } = {}) {
-  if (env[UNATTENDED_ENV] || env[EXTERNAL_ENV] || (await pendingOffer(env)) !== topic) return false;
+  if (nobodyToAsk(env) || (await pendingOffer(env)) !== topic) return false;
   const answer = (await readOffers(env))[topic];
   return !answer || answer.answer === "proposed" || reached(answer, now);
 }
@@ -60,7 +48,7 @@ const PROPOSALS = Object.freeze({
  * que se dijo, así que cada conversación lo repetiría.
  */
 export async function accountProposal({ env = process.env, now = new Date(), exhausted = false } = {}) {
-  if (env[UNATTENDED_ENV] || env[EXTERNAL_ENV] || env[CHAT_ENV]) return null;
+  if (nobodyToAsk(env) || env[CHAT_ENV]) return null;
   const pending = await pendingOffer(env);
   if (!pending) return null;
   const offers = await readOffers(env);

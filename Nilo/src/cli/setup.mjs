@@ -40,6 +40,8 @@ async function projectFolder({ project, cwd, home, ui }) {
 
 /** La propuesta de conectar cuentas y su guía (CU6, 1.7.4). */
 const guideLoader = async () => (await import("#autonomy/account-guide")).offerGuide;
+/** La propuesta de hablarle desde el celular (CI1, 1.8.0). */
+const chatLoader = async () => (await import("#chat/offer")).offerChat;
 const isAgentCli = (id) => AGENT_PROVIDERS[id]?.kind === "cli";
 
 const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuidedInstall, installCli: installGuidedCli, installAgent: installAgentCli, location: installLocation,
@@ -48,7 +50,7 @@ const systemDeps = { inspect: inspectGuidedRequirements, installer: createGuided
     await refreshAgentAccounts(root);
     return doctor(root);
   },
-  accounts: guideLoader };
+  accounts: guideLoader, chat: chatLoader };
 
 /** `nilo setup`: qué falta, qué va a hacer, y hecho. Devuelve lo que pasó. */
 export async function guidedSetup({ project, ui, env = process.env, cwd = process.cwd(), home = homedir(), ...injected }) {
@@ -104,6 +106,7 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
   const report = await deps.doctor(plan.root);
   ui.print(humanOutput("doctor", { ...report, checks: report.checks.filter((check) => check.status !== "INFO") }, ui.terminal, { detail: false }));
   const connected = isAgentCli(agent) ? await (await deps.accounts())({ ui, env }) : [];
+  const chat = isAgentCli(agent) ? await (await deps.chat())({ ui, env, project: plan.root }) : null;
   const command = isAgentCli(agent) ? AGENT_PROVIDERS[agent].command : null;
   const elsewhere = await resolveProject(cwd) !== plan.root;
   ui.say([{ title: "Listo. Ahora, a trabajar" },
@@ -113,12 +116,12 @@ export async function guidedSetup({ project, ui, env = process.env, cwd = proces
     { text: `Si quieres que antes conozca tu proyecto, empieza por: «${FIRST_REQUEST}»`, color: "dim" },
     agent === "codex" ? "La primera vez, aprueba los hooks de Nilo en /hooks." : null,
     { text: "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.", color: "dim" }]);
-  return { status: "ready", root: plan.root, ok: report.ok, connected };
+  return { status: "ready", root: plan.root, ok: report.ok, connected, chat };
 }
 
 /* ---------- Actualizar ---------- */
 
-const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader,
+const systemUpdate = { check: checkUpdate, install: applyUpdate, around: projectsAround, upgrade: upgradeProject, accounts: guideLoader, chat: chatLoader,
   /** Quién trabaja en un proyecto. Uno que esta versión no sabe leer no lo dice: lo juzgará su `upgrade`. */
   async workers() {
     const [{ liveNow }, { retireSubagents }, { settledAgents }] = await Promise.all([import("#view/project-view"), import("#runtime/live-subagents"), import("#agents/delegation-store")]);
@@ -146,7 +149,7 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   const say = (blocks) => ui?.say(blocks);
   assertOwnerUpdates(env);
   // Antes de instalar: npm cambia los ficheros de esta misma instalación, y lo que se cargara después sería de la otra versión.
-  const [workers, offerAccounts] = await Promise.all([deps.workers(), deps.accounts()]);
+  const [workers, offerAccounts, offerChat] = await Promise.all([deps.workers(), deps.accounts(), deps.chat()]);
   const check = await deps.check({ env });
   let version = VERSION;
   const result = { ...check, applied: false, projects: [] };
@@ -188,5 +191,6 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
   if (ready.length && mode !== "none") say([{ title: "Resumen" }, { pairs: [["al día", count("updated")], ["con fallos", count("failed") || null], ["sin tocar", count("declined") + count("skipped") || null]] }]);
   else if (ready.length) say([{ next: "nilo update", text: "Cuando quieras ponerlos al día:" }]);
   const connected = ui && !yes ? await offerAccounts({ ui, env }) : [];
-  return { ...result, ...(connected.length ? { connected } : {}), failed: count("failed") > 0 };
+  const chat = ui && !yes ? await offerChat({ ui, env, project: project ?? "." }) : null;
+  return { ...result, ...(connected.length ? { connected } : {}), ...(chat ? { chat } : {}), failed: count("failed") > 0 };
 }

@@ -10,6 +10,7 @@ import { installedProjects } from "#autonomy/installed-projects";
 import { exists, resolveProject } from "#core/paths";
 import { render, terminal } from "#core/terminal";
 import { VERSION } from "#core/version";
+import { humanOutput } from "#cli/human-output";
 import { guidedSetup, guidedUpdate } from "#cli/setup";
 import { projectsAround, upgradeProject } from "#runtime/self-update";
 import "./support/without-agents.mjs";
@@ -39,7 +40,7 @@ const PROVIDERS = [{ id: "claude", label: "Claude Code (terminal)", kind: "cli" 
 const machine = (more = {}) => async () => ({ providers: PROVIDERS, nodeRequirement: ">=20", node: { state: "available", version: "22.1.0" }, git: { state: "available", version: "2.50" },
   nilo: { state: "available", version: VERSION }, npm: { state: "available" }, claude: { state: "available", version: "3.0.1", session: "credentials-present" }, codex: { state: "missing", session: "unknown" }, ...more });
 // El doctor de verdad corre en la primera prueba; en las demás tarda más que todo lo que comprueban.
-const deps = (more = {}) => ({ doctor: async () => ({ ok: true, checks: [{ id: "node", status: "PASS", detail: "bien" }] }), inspect: machine(), location: () => ({ kind: "global" }), ...more });
+const deps = (more = {}) => ({ doctor: async () => ({ ok: true, checks: [{ id: "node", status: "PASS", detail: "bien" }] }), inspect: machine(), location: () => ({ kind: "global" }), chat: async () => async () => null, ...more });
 
 test("en una carpeta vacía y en un repositorio con sus instrucciones, acaba instalado, comprobado y con la orden para empezar", async (t) => {
   for (const kind of ["vacia", "repo"]) {
@@ -100,7 +101,7 @@ test("desde npx instala también la orden nilo y el agente que falte; si algo fa
 /** Dos proyectos atrasados, uno con agentes trabajando y otro de una versión posterior. */
 function updates({ available = true, broken = null } = {}) {
   const calls = [];
-  return { calls, accounts: async () => async () => [], check: async () => ({ current: VERSION, latest: available ? NEWER : VERSION, update_available: available }),
+  return { calls, accounts: async () => async () => [], chat: async () => async () => null, check: async () => ({ current: VERSION, latest: available ? NEWER : VERSION, update_available: available }),
     install: async () => { calls.push("install"); return { applied: true, installed: NEWER, notes: "## X\n- **El tabulador completa.** Sí.\n" }; },
     around: async (version) => { calls.push(`around ${version}`); return { behind: ["/a", "/b", "/ocupado"].map((root) => ({ root, version: OLDER, apply: `nilo upgrade --project ${root} --apply` })), ahead: [{ root: "/nuevo", version: "9.0.0" }] }; },
     workers: async () => async (root) => (root === "/ocupado" ? [{ role: "developer", target: "pagos/U-003", since: "2026-12-24T10:00:00.000Z" }, { role: null, target: null, since: null }] : []),
@@ -145,6 +146,23 @@ test("nilo update instala, pone al día y comprueba todos los proyectos; el fall
   const quiet = await guidedUpdate({ yes: true, env: {}, ...current });
   assert.deepEqual([current.calls, quiet.failed], [[`around ${VERSION}`, "/a", "/b"], false]);
   await assert.rejects(guidedUpdate({ yes: true, env: { NILO_UNATTENDED: "1" }, ...updates() }), { code: "UPDATE-UNATTENDED" });
+});
+
+test("CI1: instalar y actualizar ofrecen el chat al terminar, con su proyecto; con --yes, no", async (t) => {
+  const { root, env } = await folder(t, "proyecto");
+  const offered = [];
+  const chat = async () => async ({ project }) => { offered.push(project); return "telegram"; };
+  assert.equal((await guidedSetup({ ui: owner("s"), env, cwd: root, home: "/", ...deps({ accounts: async () => async () => [], chat }) })).chat, "telegram");
+  const run = updates({ available: false });
+  assert.equal((await guidedUpdate({ ui: owner("1"), env, project: root, ...run, chat })).chat, "telegram");
+  assert.deepEqual(offered, [root, root]);
+  await guidedUpdate({ yes: true, env, ...updates(), chat: async () => async () => assert.fail("--yes no pregunta") });
+  // `init` no pregunta: a una persona le nombra la orden.
+  const plan = { root, scm: "git" };
+  const result = { created: [], preserved: [], dryRun: false };
+  const said = (extra) => humanOutput("init", { plan, result, environment: null, ready: null, ...extra }, owner().terminal);
+  assert.match(said({ chat: true }), /nilo chat:connect/);
+  assert.doesNotMatch(said({ chat: false }), /chat:connect/);
 });
 
 test("un proyecto atrasado de verdad queda al día y comprobado por otro proceso, y uno roto dice por qué", async (t) => {

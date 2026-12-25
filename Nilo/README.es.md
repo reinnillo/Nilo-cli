@@ -26,8 +26,8 @@ cd mi-proyecto
 npx nilo-cli
 ```
 
-Mira qué tienes, te enseña lo que va a hacer y, cuando dices que sí, lo instala, conecta tus cuentas si tienes varias y
-te da la línea para empezar. Con Nilo ya instalado es `nilo setup`; para un script, `npm install -g nilo-cli` y
+Mira qué tienes, te enseña lo que va a hacer y, cuando dices que sí, lo instala, conecta tus cuentas si tienes varias, te
+ofrece hablarle desde el celular y te da la línea para empezar. Con Nilo ya instalado es `nilo setup`; para un script, `npm install -g nilo-cli` y
 `nilo init`, que no pregunta nada (`--dry-run` enseña qué cambiaría).
 
 Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprueba los hooks de Nilo en `/hooks`.

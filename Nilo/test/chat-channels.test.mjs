@@ -13,9 +13,12 @@ import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#cha
 import { connectChannel, disconnectChannel } from "#chat/connect";
 import { readChannelState, readConnection, saveChannelState, saveConnection } from "#chat/connection";
 import { appendMessage, conversationDirectory, listConversations, readConversation, updateConversation } from "#chat/conversation";
+import { offerChat } from "#chat/offer";
 import { splitMessage } from "#chat/outbox";
 import { createCode, ownerFrom, waitForOwner } from "#chat/pairing";
-import { configureChatProject, openAllProjects, openChatProjects, projectName } from "#chat/projects";
+import { configureChatProject, openAllProjects, openChatProjects, projectName, updateChatProject } from "#chat/projects";
+import { answerAccountOffer } from "#autonomy/account-offer";
+import { readOffers } from "#autonomy/offers";
 import { installedProjects, rememberProject } from "#autonomy/installed-projects";
 import { OWNER, bareChannel, fullChannel, pushChannel } from "./support/fake-channels.mjs";
 import { nextcloudChannel } from "./support/fake-nextcloud.mjs";
@@ -479,6 +482,35 @@ test("conectar guía, prueba y no guarda nada hasta saber quién manda; desconec
   const off = await disconnectChannel({ channel: "basico", env: s.env, channels: [s.channel], stop: async () => { stopped += 1; } });
   assert.ok(stopped === 1 && /sin red para \[REDACTED\]/.test(off.warnings[0]));
   assert.equal(await readConnection("basico", s.env), null);
+});
+
+test("CI1: el chat se ofrece una vez por equipo; un no se recuerda, y dejarlo a medias o un fallo no", async (t) => {
+  const s = await scene(t, bareChannel);
+  const offer = async (answers, options = {}) => {
+    const shown = []; const asked = [];
+    const ui = { say: (blocks) => shown.push(JSON.stringify(blocks)), print: (text) => shown.push(text), secret: async () => "buena-clave-999",
+      ask: async (question) => { asked.push(question); if (!answers.length) throw Object.assign(new Error("CANCELLED"), { code: "CANCELLED" }); return answers.shift(); } };
+    const channel = await offerChat({ ui, env: s.env, project: s.roots[0], connect: (more) => connectChannel({ ...more, channel: "basico", channels: [s.channel], code: "ABCD2345", start: async () => {} }), ...options });
+    return { channel, asked: asked.length, text: shown.join("\n") };
+  };
+  assert.deepEqual(await offer(["s"]), { channel: null, asked: 0, text: "" }, "ya hay un canal");
+  await disconnectChannel({ channel: "basico", env: s.env, channels: [s.channel], stop: async () => {} });
+  await updateChatProject(s.roots[0], (project) => { project.open = false; }, s.env);
+  for (const mark of ["NILO_UNATTENDED", "NILO_EXTERNAL_RUN"]) assert.equal((await offer(["s"], { env: { ...s.env, [mark]: "x" } })).asked, 0);
+  assert.match((await offer([])).text, /Para seguir otro día: nilo chat:connect/);
+  assert.match((await offer(["s"], { connect: async () => { throw new Error("el canal no responde"); } })).text, /el canal no responde. Para intentarlo otra vez/);
+  assert.match((await offer([], { platform: "win32" })).text, /en Windows Nilo sólo puede consultar/);
+  assert.doesNotMatch((await offer([], { platform: "linux" })).text, /sólo puede consultar/);
+  // El sí conecta y deja abierto el proyecto que eligió.
+  s.phone.write("ABCD2345");
+  assert.equal((await offer(["s", "s"])).channel, "basico");
+  assert.deepEqual(await openChatProjects(s.env), [s.roots[0]]);
+  await disconnectChannel({ channel: "basico", env: s.env, channels: [s.channel], stop: async () => {} });
+  // El no vale para todo el equipo, y no borra lo que contestó de las cuentas.
+  await answerAccountOffer({ decline: true, topic: "share", env: s.env });
+  assert.match((await offer(["n"])).text, /Cuando quieras hacerlo: nilo chat:connect/);
+  assert.equal((await offer(["s"], { project: s.directory })).asked, 0);
+  assert.deepEqual(Object.keys(await readOffers(s.env)).sort(), ["chat", "share"]);
 });
 
 test("la clave de un canal no sale en sus errores, en su estado ni en lo que dice el agente", async (t) => {

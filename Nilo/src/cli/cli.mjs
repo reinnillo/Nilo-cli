@@ -132,8 +132,8 @@ async function readProjectJsonInput(project, path, label, { fromRoot = false } =
   return { value: await readJson(absolute), relativePath };
 }
 
-function printInstall(plan, result, environment, ready) {
-  if (output.human) { console.log(output.human({ plan, result, environment, ready }, { detail: false })); return; }
+function printInstall(plan, result, environment, ready, { chat = false } = {}) {
+  if (output.human) { console.log(output.human({ plan, result, environment, ready, chat }, { detail: false })); return; }
   const verb = result.dryRun ? "CREARIA" : "CREADO";
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
@@ -233,7 +233,9 @@ export async function runCli(args) {
     const result = await applyInstallPlan(plan, options);
     const { scmFor } = await import("#core/scm");
     const ready = result.dryRun ? null : await scmFor(plan.root).readiness();
-    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }), ready);
+    // init no pregunta nada (TR6, 1.7.3): a una persona le nombra la orden del chat, si no lo tiene ya (CI1, 1.8.0).
+    const chat = Boolean(output.human) && !(await (await import("#chat/connection")).listConnections()).length;
+    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }), ready, { chat });
     return;
   }
 

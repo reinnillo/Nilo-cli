@@ -263,14 +263,15 @@ const FORMS = Object.freeze({
       ...by("INFO").map(line("info")), ...value.checks.filter((check) => !["FAIL", "WARN", "PASS", "INFO"].includes(check.status)).map(line("info")),
       well.length ? { text: `Bien: ${well.map((check) => check.id).join(", ")}`, color: "dim" } : null];
   },
-  init: ({ plan, result, environment, ready }) => [{ status: result.dryRun ? "info" : "ok", text: result.dryRun ? `Nilo escribiría ${plural(result.created.length, "fichero")} en ${plan.root}` : `Nilo está instalado en ${plan.root}` },
+  init: ({ plan, result, environment, ready, chat }) => [{ status: result.dryRun ? "info" : "ok", text: result.dryRun ? `Nilo escribiría ${plural(result.created.length, "fichero")} en ${plan.root}` : `Nilo está instalado en ${plan.root}` },
     { pairs: [["ficheros", result.dryRun ? null : plural(result.created.length, "nuevo")], ["sin tocar", result.preserved.length || null], ["reemplazados", some(result.replaced)?.join(", ")], ["actualizados", some(result.updated)?.join(", ")],
       ["control de versiones", plan.scm === "none" ? "ninguno: Nilo guarda sus propias instantáneas" : null]] },
     ...(result.preservedInstructions ?? []).map((entry) => ({ status: "info", text: `Tus instrucciones de ${entry.path} se conservan${entry.preserved_at ? ` en ${entry.preserved_at}` : ""}` })),
     ...(environment?.missing ?? []).map((entry) => ({ status: "warn", text: `${entry.tool} ${entry.state === "unsupported" ? "tiene una versión no soportada" : "no está"}: ${entry.why}. ${entry.remedy}` })),
     ready?.ok === false ? { status: "warn", text: `Antes del primer encargo: ${ready.detail}` } : null,
     ready?.ok === false ? { next: ready.command, text: "La orden:" } : null,
-    result.dryRun ? { next: "nilo init", text: "Nada se ha escrito. Para instalarlo:" } : "Abre Claude Code o Codex en esa carpeta y pídele lo que quieras hacer. Lo primero que hará es explorar el proyecto."],
+    result.dryRun ? { next: "nilo init", text: "Nada se ha escrito. Para instalarlo:" } : "Abre Claude Code o Codex en esa carpeta y pídele lo que quieras hacer. Si quieres que antes conozca el proyecto, pídele que lo explore.",
+    chat && !result.dryRun ? { next: "nilo chat:connect", text: "Y si quieres hablarle también desde tu celular:" } : null],
 });
 const SAME_FORM = Object.freeze({ mount: "init" });
 
