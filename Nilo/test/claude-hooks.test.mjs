@@ -8,8 +8,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { NEXT_TIME_BUDGET_MS, NILO_RULE, NILO_RULES, statuslineCommand, syncAgentIntegration } from "#agents/hooks";
-import { REMOTE_SHELL_DENY } from "#autonomy/machine";
+import { NEXT_TIME_BUDGET_MS, NILO_DENY, NILO_RULE, NILO_RULES, statuslineCommand, syncAgentIntegration } from "#agents/hooks";
 import { claimWorkItem } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
@@ -276,9 +275,9 @@ test("el sync autoriza todos los comandos de Nilo con una sola regla", async (t)
   const allow = (await settingsOf(data.root)).permissions.allow;
   // Una regla por herramienta de shell (1.3.0): en Windows sin Git Bash los comandos van por PowerShell.
   assert.deepEqual(allow.filter((rule) => /^(Bash|PowerShell)\(nilo/.test(rule)), ["Bash(nilo:*)", "PowerShell(nilo *)"]);
-  assert.deepEqual(applied.permissions, { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...REMOTE_SHELL_DENY] });
+  assert.deepEqual(applied.permissions, { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...NILO_DENY] });
   // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0).
-  assert.deepEqual((await settingsOf(data.root)).permissions.deny, [...REMOTE_SHELL_DENY]);
+  assert.deepEqual((await settingsOf(data.root)).permissions.deny, [...NILO_DENY]);
   const cli = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
   const help = execFileSync(process.execPath, [cli, "help", "--all"], { encoding: "utf8" });
   const commands = [...help.matchAll(/^\s{2}nilo ([a-z0-9:_-]+)/gm)].map((match) => match[1]);
@@ -301,7 +300,7 @@ test("el sync conserva los permisos ajenos, quita las reglas por comando anterio
   const repetido = await syncAgentIntegration({ project: data.root, apply: true });
   const allow = (await settingsOf(data.root)).permissions.allow;
   assert.deepEqual(allow, ["Bash(git status)", ...NILO_RULES]);
-  assert.deepEqual((await settingsOf(data.root)).permissions.deny, ["Bash(rm:*)", ...REMOTE_SHELL_DENY], "lo ajeno se conserva y las de Nilo no se duplican");
+  assert.deepEqual((await settingsOf(data.root)).permissions.deny, ["Bash(rm:*)", ...NILO_DENY], "lo ajeno se conserva y las de Nilo no se duplican");
   assert.equal(repetido.status, "configured");
 });
 

@@ -4,6 +4,7 @@ import { writeDecision } from "#work/reservations";
 import { CLAIM_COMMAND, assertWorkSession } from "#agents/session-purpose";
 import { hookAgentId } from "#agents/roles";
 import { isShellTool } from "#agents/shell-tools";
+import { delicateDecision } from "#execution/delicate-gate";
 
 /**
  * La protección del run de un rol, una sola política para todos los proveedores
@@ -55,7 +56,7 @@ export function shellCommand(toolName, input) {
  * de rol, el de su entorno). Shell: la guarda de Git (identidad, y en el run de un
  * rol, Git que muta).
  */
-export async function toolDecision(root, input, { env = process.env } = {}) {
+export async function toolDecision(root, input, { env = process.env, host = "claude" } = {}) {
   const agentId = hookAgentId(input, env);
   const notices = [];
   for (const path of toolWrites(input?.tool_name, input?.tool_input)) {
@@ -75,6 +76,9 @@ export async function toolDecision(root, input, { env = process.env } = {}) {
     const verdict = await guardGitIdentity({ project: root, hook: "claude", command, agentId: input?.agent_id ?? null, sessionId: input?.session_id ?? null, env });
     if (verdict.ok === false) return { decision: "deny", reason: verdict.message ?? `Nilo: ${verdict.reasons.join("; ")}. Arréglalo con \`${verdict.fix}\`.` };
   }
+  // Lo que no tiene vuelta atrás (PX1, 1.8.0), al final: una negativa pesa más que una pregunta.
+  const delicate = command ? await delicateDecision(root, { host, command, cwd: input?.cwd, env }) : null;
+  if (delicate) return { ...delicate, reason: `Nilo: ${delicate.reason}` };
   return { decision: "allow", notices };
 }
 
@@ -87,6 +91,10 @@ export async function toolDecision(root, input, { env = process.env } = {}) {
 export function hostOutput(host, verdict) {
   if (verdict.decision === "deny") {
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
+  }
+  // Sólo Claude Code sabe preguntar desde un hook.
+  if (host === "claude" && verdict.decision === "ask") {
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: verdict.reason } };
   }
   if (host === "claude" && verdict.notices?.length) return { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: verdict.notices.join(" ") } };
   return null;

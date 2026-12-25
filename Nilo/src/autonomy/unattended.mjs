@@ -8,6 +8,7 @@ import { HEARTBEAT_MS, superviseProcess } from "#core/processes";
 import { EXTERNAL_AGENTS, detachNilo, profileLaunch, runCli, runEnding, runnerOf } from "#agents/external-agents";
 import { projectRoleProfile } from "#agents/model-profile";
 import { shellRules } from "#agents/shell-tools";
+import { SECRET_READ_RULES, delicatePrefixes } from "#governance/delicate-actions";
 import { parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
 import { releaseLease, transferLeases, takeLease } from "#agents/relay-state";
@@ -78,7 +79,7 @@ export const INSPECT_PROMPT = [
  * sin red (`sandbox_workspace_write.network_access=false`), que deja fuera el
  * push, los despliegues y las migraciones contra una base remota.
  */
-export const UNATTENDED_DENY = Object.freeze([
+export const UNATTENDED_DENY = Object.freeze([...new Set([
   // Publicar
   ...shellRules("git push", "nilo deploy"),
   // Lo que es del propietario: su autonomía, su timer y sus prioridades
@@ -90,7 +91,9 @@ export const UNATTENDED_DENY = Object.freeze([
     "knex migrate", "npx knex migrate", "alembic upgrade", "rails db:migrate", "python manage.py migrate"),
   // Otra máquina (X1, 22.0.0): ningún Nilo trabaja sobre otra por ssh
   ...REMOTE_SHELL_DENY,
-]);
+  // Todo lo que con el propietario delante se le pregunta (PX1, 1.8.0): aquí no hay a quién.
+  ...shellRules(...delicatePrefixes()), ...SECRET_READ_RULES,
+])]);
 
 /**
  * Lo que además se niega a la sesión de inspección (AU2, 1.3.0): escribir

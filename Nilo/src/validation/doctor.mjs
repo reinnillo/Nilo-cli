@@ -7,6 +7,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { agentReach } from "#governance/agent-reach";
 import { PROTECTION_REMEDY, checkProtection, describeProtection, pendingProtection } from "#governance/host-protection";
 import { minimumFreeMemory } from "#agents/admission";
 import { agentAccounts } from "#agents/agent-accounts";
@@ -202,6 +203,10 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(outside.length ? { id: "agent-protection", status: "WARN", detail: `cambió por fuera de Nilo lo que vigila a los agentes: ${describeProtection(outside)}. Si lo reconoces, la orden lo da por bueno; si no, devuélvelo`, command: PROTECTION_REMEDY }
       : { id: "agent-protection", status: "PASS", detail: session.length ? `lo cambió una sesión tuya, no un agente: ${describeProtection(session)}` : "nadie cambió por fuera los permisos ni los hooks que vigilan a los agentes" });
   }
+  // Lo que alcanza la cuenta con que corren los agentes (PX1, 1.8.0): las reglas de Nilo evitan un descuido; el límite son sus permisos.
+  const reach = agentReach(root);
+  checks.push({ id: "agent-reach", status: "INFO", detail: reach.length ? `un agente en este equipo podría ${reach.map(({ what, how, remedy }) => `${what} (${how}; para quitárselo: ${remedy})`).join("; ")}. Nilo te pregunta antes de lo que no tiene vuelta atrás, pero eso evita un descuido, no a quien quiera saltárselo`
+    : "la cuenta de este equipo no llega a Docker, ni a administrarlo, ni a publicar en npm o GitHub, ni a claves de producción" });
   // Lo que dejó un Nilo que murió con pruebas en marcha (RC1, 1.8.0): sólo se cuenta; lo cierra la siguiente orden que pruebe algo.
   const { commands, trees } = await abandonedWork();
   checks.push(commands.length || trees.length

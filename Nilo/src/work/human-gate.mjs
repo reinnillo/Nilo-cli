@@ -199,6 +199,8 @@ export async function addQuestions(root, initiativeId, questions, { source, open
   // La que nace en un turno de chat dice de qué conversación es (CH5, 1.7.5): allí se avisa y allí sigue el trabajo.
   if (env[CHAT_ENV]) openedBy = { ...openedBy, conversation: env[CHAT_ENV] };
   questions.forEach((input, index) => assertPlainLanguage(input, `la pregunta ${index + 1}`));
+  // La orden exacta que se autoriza la pone Nilo tal cual, y no es prosa (PX1, 1.8.0): va en el texto, que es lo que se enseña en todas partes.
+  if (source === "nilo") questions = questions.map(({ order, ...input }) => (order ? { ...input, question: `«${order}»: ${input.question}` } : input));
   return withLock(harnessPaths(root).locks, "control", async () => {
     const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });

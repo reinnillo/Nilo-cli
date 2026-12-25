@@ -1,4 +1,5 @@
 import { INSPECT_DENY } from "#autonomy/unattended";
+import { SECRET_READ_RULES } from "#governance/delicate-actions";
 
 /**
  * Cómo se le habla a cada CLI en un turno de chat y cómo se lee lo que va
@@ -37,7 +38,7 @@ const text = (value) => (typeof value === "string" && value.trim() ? [{ kind: "t
 const attached = (prompt, images) => (images.length ? `${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
 
 /** Los ficheros con claves de un proyecto. `.env.example` no está: se escribe para leerse. */
-const SECRET_FILES = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", ".env.staging", ".env.test", "*.pem"];
+const SECRET_FILES = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", ".env.staging", ".env.test"];
 
 /**
  * Las reglas de Claude en un turno. Encerrado, no se le pregunta nada: el límite es el
@@ -46,8 +47,8 @@ const SECRET_FILES = [".env", ".env.local", ".env.*.local", ".env.production", "
  */
 export const chatPermissions = (walled) => (walled ? {
   allow: ["Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Skill", "TodoWrite"],
-  deny: SECRET_FILES.flatMap((name) => [`Read(**/${name})`, `Edit(**/${name})`]),
-} : { deny: [...INSPECT_DENY] });
+  deny: [...SECRET_FILES.flatMap((name) => [`Read(**/${name})`, `Edit(**/${name})`]), ...SECRET_READ_RULES, "Edit(**/*.pem)"],
+} : { deny: [...INSPECT_DENY, ...SECRET_READ_RULES] });
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({

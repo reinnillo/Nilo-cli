@@ -1,4 +1,5 @@
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { DELICATE_FILTER, SECRET_READ_RULES } from "#governance/delicate-actions";
 import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -38,7 +39,9 @@ import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
 const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
-const GIT_PUBLISHES = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}`;
+const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_FILTER}`;
+/** Lo que toda sesión de Nilo tiene negado: trabajar sobre otra máquina (X1, 22.0.0) y abrir claves de producción (PX1, 1.8.0). */
+export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
 const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
@@ -181,7 +184,7 @@ export const HANDLERS = Object.freeze({
   // La misma decisión que en Codex (PX2, 1.8.0): `match` y `matchAgent` sólo evitan arrancar la CLI en lo que no le concierne,
   // y en el run de un agente le concierne también el Git que muta y quitarse sus protecciones.
   git: { file: "claude-git-guard.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "claude"], timeout: 30,
-    match: GIT_PUBLISHES, matchAgent: `\\bgit\\b|${GH_ORDER}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
+    match: CONCERNS, matchAgent: `\\bgit\\b|${CONCERNS}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -447,7 +450,7 @@ function withoutNiloEntries(document) {
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
   if (document.permissions) {
     const allow = (document.permissions.allow ?? []).filter((rule) => !isNiloRule(rule));
-    const deny = (document.permissions.deny ?? []).filter((rule) => !REMOTE_SHELL_DENY.includes(rule));
+    const deny = (document.permissions.deny ?? []).filter((rule) => !NILO_DENY.includes(rule));
     next.permissions = { ...document.permissions, allow, deny };
     if (!allow.length) delete next.permissions.allow;
     if (!deny.length) delete next.permissions.deny;
@@ -558,7 +561,7 @@ async function renderHandlers(root) {
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", definition.matchAgent ?? definition.match ?? "")
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
         .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV) };
   }
@@ -728,7 +731,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   const replaced = (keys) => keys.some((key) => previousSettings.claude[key] !== undefined);
   const next = withClaudeValues({ ...base, hooks,
     // Ninguna sesión trabaja sobre otra máquina por ssh (X1, 22.0.0); los subagentes heredan estas reglas.
-    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, ...NILO_RULES], deny: [...(base.permissions?.deny ?? []), ...REMOTE_SHELL_DENY] },
+    permissions: { ...(base.permissions ?? {}), allow: [...preservedAllow, ...NILO_RULES], deny: [...(base.permissions?.deny ?? []), ...NILO_DENY] },
     // refreshInterval (s): la línea sigue a los subagentes en background mientras la
     // sesión principal espera; sin él sólo se repinta con cada evento.
     statusLine: { type: "command", command: statuslineCommand(handlers.statusline.path), padding: 0, refreshInterval: STATUSLINE_REFRESH_SECONDS } }, claudeApplied.values);
@@ -746,7 +749,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     // Nunca autoaprueba (C4, 21.0.0): lo que no deniega lo decide el host.
     write_gate: "deny-with-remedy|host-decides; deny-owner-profile",
     // Ningún comando de Nilo pide permiso; lo que es del propietario va al Human-Gate.
-    permissions: { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...REMOTE_SHELL_DENY] },
+    permissions: { rule: NILO_RULE, rules: [...NILO_RULES], deny: [...NILO_DENY] },
     preserved_hooks: Object.fromEntries(events.map(({ event }) => [event, (base.hooks?.[event] ?? []).length])),
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     session: { ...sessionModelSettings(modelProfile), profile: modelProfile.profile, replaced: replaced(Object.keys(sessionModelSettings(modelProfile))) },

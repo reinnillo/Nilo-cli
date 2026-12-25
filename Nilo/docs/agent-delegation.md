@@ -921,6 +921,25 @@ una sesión, y avisa de lo que cambió hasta que el propietario lo da por bueno 
 una barrera. Los permisos concretos que el anfitrión añade cuando el propietario
 responde «no volver a preguntar» no son un aviso; uno que lo abre todo, sí.
 
+### Lo que no tiene vuelta atrás
+
+Antes de una lista corta de órdenes, Nilo para al agente (PX1, 1.8.0): publicar o
+enviar algo en tu nombre, cambiar una base de datos que no parece local, tocar
+servicios, permisos o la red del equipo, borrar fuera del proyecto o reescribir lo
+publicado, y leer claves de producción. El catálogo es `src/governance/delicate-actions.mjs`.
+
+- **Claude Code**, contigo delante: te pregunta en el momento, con la orden exacta.
+- **Codex** y el **chat**: la orden se niega y la pregunta queda en el Human-Gate del
+  proyecto. Tu sí vale una vez, para esa orden exacta y en esa carpeta.
+- **El run de un rol** y **lo desatendido**: se niega; queda escrito para ti.
+- **Leer claves de producción** (`.env.production`, `*.pem`, llaves privadas): se niega
+  siempre. El `.env` de desarrollo se puede leer en una sesión normal.
+
+`git push` sin forzar, `npm test`, borrar `dist` o migrar una base local no preguntan, y
+`--dry-run` tampoco. Son reglas de texto: evitan un descuido, no a quien quiera
+saltárselas con un script. El límite de verdad son los permisos de tu cuenta:
+`nilo doctor` (`agent-reach`) dice a qué llega un agente y cómo quitárselo.
+
 ### Lo que un agente deja abierto
 
 Lo que un agente lanza por su terminal hereda la marca de su sesión o de su run

@@ -62,11 +62,12 @@ export async function commandAuthorization(root, { scope, command, configPath })
 }
 
 /** Añade al gate del proyecto la pregunta de `command`, si no hay una sin responder. Devuelve la pregunta. */
-export async function askCommandAuthorization(root, { scope, command, header, question }) {
+export async function askCommandAuthorization(root, { scope, command, header, question, order = null }) {
   const key = authorizationKey(scope, command.trim());
+  // La de una sola orden no retiene trabajo: lo único que espera es ella.
   const existing = (await readHumanGate(root, PROJECT_GATE)).questions.find((entry) => entry.key === key && !entry.answer);
   if (existing) return existing;
-  const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header, question, key }],
+  const gate = await addQuestions(root, PROJECT_GATE, [{ kind: "authorization", header, question, key, ...(order ? { order, retains: false } : {}) }],
     { source: "nilo", openedBy: { role: "nilo", agent_id: "nilo" } });
   return gate.questions.at(-1);
 }

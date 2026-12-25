@@ -1176,7 +1176,7 @@ export async function runCli(args) {
     const { hostOutput, toolDecision } = await import("#agents/tool-policy");
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    const verdict = await toolDecision(await resolveProject(options.project), JSON.parse(raw || "{}"));
+    const verdict = await toolDecision(await resolveProject(options.project), JSON.parse(raw || "{}"), { host: options.host ?? "claude" });
     process.stdout.write(JSON.stringify(hostOutput(options.host ?? "claude", verdict) ?? {}));
     return;
   }
