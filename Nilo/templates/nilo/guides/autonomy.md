@@ -176,6 +176,9 @@ Apagar la inspección no borra lo que ya creó: los hallazgos, y el trabajo que 
   sesión se lanza con reglas de denegación del proveedor para push, servicios y migraciones (en Codex, su sandbox de
   escritura sin red).
 - Lo que es del propietario va al Human-Gate y espera: no lo decide ella.
+- Lo de riesgo alto lo juzga siempre un auditor en su propio proceso, nunca un subagente suyo. Si no se puede lanzar
+  (cupo, tope, presupuesto), esa entrega espera (`auditor-unavailable`) y lo demás sigue; cada despertar lo reintenta
+  sin abrir una sesión. No lo juzgues tú ni lo rodees.
 - El propietario gana: en cuanto escribe en su sesión, toma el mando, la desatendida deja de empujar y su supervisor
   la termina.
 
@@ -183,7 +186,8 @@ Apagar la inspección no borra lo que ya creó: los hallazgos, y el trabajo que 
 
 - `nilo report` trae el parte: la lista y su estado, la inspección del proyecto, los
   despertares (los que lanzaron o fallaron, con su motivo, y los demás contados por motivo) y lo que hizo cada sesión
-  desatendida, con su rama.
+  desatendida, con su rama. `risky_approved` nombra cada unit de riesgo alto que se aprobó y quién la juzgó: díselo
+  siempre, con sus palabras.
 - En la sesión del propietario, `next` nombra una vez cada sesión desatendida que terminó (`unattended_finished`):
   cuéntaselo en pocas líneas, revisa su trabajo en su rama antes de integrarlo y deja que él decida qué publicar.
 - Lo urgente no espera al parte: un build roto en la última auditoría de un bloque, una cuenta sin sesión o todo el

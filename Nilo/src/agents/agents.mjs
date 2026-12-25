@@ -33,7 +33,7 @@ import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { readModelCatalog } from "#agents/model-catalog";
 import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/model-profile";
-import { detachedExecutor, roleExecutor } from "#agents/role-executor";
+import { detachedExecutor, observeDetached, roleExecutor } from "#agents/role-executor";
 import { startRoleRun } from "#agents/external-agents";
 import { profileLaunch } from "#agents/external-catalog";
 import { checkProtection, protectionNotice } from "#governance/host-protection";
@@ -334,8 +334,12 @@ async function dispatchRoleRun(root, delegation, { provider, roleProfile, env, s
  * Prepara la delegación y, si su ejecutor es una CLI, la lanza. `detached` (VF5,
  * 1.7.0) es la que lanza Nilo sin la sesión: corre siempre como run de rol, no
  * necesita que la sesión pueda crear subagentes y cuenta contra el presupuesto.
+ *
+ * El auditor de un bloque que encarga una sesión desatendida corre siempre así
+ * (RA1, 1.8.0): sin el propietario delante, lo delicado no lo juzga un subagente
+ * de la misma sesión que lo hizo. Si no se puede lanzar, espera.
  */
-export async function createDelegation({ project = ".", sessionId, id, block: blockRef, plan, role, agentId, mode = "background", objective = "", model, compactMemory, detached = false,
+export async function createDelegation({ project = ".", sessionId, id, block: blockRef, plan, role, agentId, mode = "background", objective = "", model, compactMemory, detached: byNilo = false,
   env = process.env, startRun = startRoleRun } = {}) {
   assertString(sessionId, "session-id");
   const targets = [id, blockRef, plan].filter((value) => value !== undefined);
@@ -356,6 +360,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const session = await readJson(sessionPath);
   if (session.default_role !== "orchestrator") throw new Error("Sólo orchestrator puede delegar");
   const capability = session.subagent_capability;
+  const apart = !byNilo && Boolean(session.unattended) && role === "auditor" && blockRef !== undefined;
+  const detached = byNilo || apart;
   if (!detached && (capability?.state !== "reported_available" || !capability.runtime)) throw delegationBlocked(session);
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role, agentId);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
@@ -395,8 +401,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const risk = highestRisk(delegated.map((entry) => entry.risk));
   // Quién lo ejecuta (E1, 22.5.0): la otra CLI para developer y explorer si puede; si no, el subagente, con el motivo.
   const who = { role, principal: session.provider, initiative: unitInitiative ?? scope ?? null, unit: id ?? null, block: block?.ref ?? null };
+  if (apart) await observeDetached(root, { role, principal: session.provider, env });
   const executor = detached ? await detachedExecutor(root, { ...who, risk, env }) : await roleExecutor(root, { ...who, risk, env });
-  if (!executor.provider) throw new Error(`DELEGATION-NOT-DETACHABLE: ${executor.why}`);
+  if (!executor.provider) {
+    throw new Error(apart ? `DELEGATION-AUDITOR-WAITS: sin el propietario delante, lo entregado de ${blockRef} lo juzga un auditor en su propio proceso y ahora no se puede lanzar: `
+      + `${executor.why}. Espera; Nilo lo vuelve a intentar en cada despertar` : `DELEGATION-NOT-DETACHABLE: ${executor.why}`);
+  }
   const external = executor.surface === "external-cli";
   if (external && model !== undefined) throw new Error("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil");
   // Un subagente gasta de la cuenta de la sesión que lo lanza; si no consta cuál es, no se dice ninguna (CU3, 1.7.4).
@@ -492,7 +502,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     await recordDelegationTiming(root, delegation);
   });
   // Delegar es empezar a trabajarla: el fin de turno sigue con ella (SS1, 1.8.0). Lo que lanza Nilo en nombre de una sesión no: puede estar cerrada.
-  if (!detached) await carryInitiative(root, session, delegation.initiative_id);
+  if (!byNilo) await carryInitiative(root, session, delegation.initiative_id);
   // Admitida, y no antes: una delegación rechazada no deja un ciclo abierto ni congela su base.
   if (opensRun) {
     try {

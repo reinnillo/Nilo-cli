@@ -12,7 +12,9 @@ import { startRoleRun, superviseExternalRun } from "#agents/external-agents";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { syncAgentIntegration } from "#agents/hooks";
 import { detachedExecutor } from "#agents/role-executor";
-import { launchAuditor } from "#execution/auditor-launch";
+import { launchAuditor, launchWaitingAuditors } from "#execution/auditor-launch";
+import { createDelegation } from "#agents/agents";
+import { absenceReport } from "#agents/relay";
 import { auditBlock } from "#execution/block-audit";
 import { launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
 import { newBlockRunId, writeBlockRun } from "#work/block-runs";
@@ -160,4 +162,60 @@ test("VF5: corre en la CLI que eligió el propietario, sin caer a otra, y no en 
   await configurar(root, { external: { confinement: "restricted" } });
   assert.match((await quien("codex")).why, /no puede commitear/);
   assert.equal((await quien("claude")).provider, "claude", "Claude no corre en un sandbox");
+});
+
+/** Marca la sesión que firmó la unit como desatendida, como la deja `wake`. */
+async function sinPropietario(root, sessionId) {
+  const path = join(harnessPaths(root).agents, "sessions", `${sessionId}.json`);
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), unattended: "una-prueba-abcdef",
+    subagent_capability: { state: "reported_available", runtime: "claude-code" } }));
+}
+
+test("RA1: sin el propietario, lo delicado sin sitio para su auditor espera, y al volver el sitio se lanza solo", async (t) => {
+  const { root, block, env, auditor } = await entregada(t, { config: { agent_runtime: { limits: { claude: { external_runs: 1 } } } } });
+  await sinPropietario(root, CERRADA);
+  const at = new Date().toISOString();
+  const ocupado = { schema_version: "1.0.0", run_id: "ext-vivo-abcdef", provider: "claude", account: "default", initiative_id: "otra", access: "read", status: "RUNNING", started_at: at, heartbeat_at: at };
+  await writeExternalRun(root, ocupado);
+  const encargar = () => createDelegation({ project: root, sessionId: CERRADA, block, role: "auditor", agentId: "auditor-dentro", objective: "Juzgar lo entregado del bloque",
+    env, startRun: (where, delegation, options) => startRoleRun(where, delegation, { ...options, supervise: async () => {} }) });
+
+  const { next } = await nextAction({ project: root, sessionId: CERRADA, unattended: true });
+  assert.equal(next.cause.code, "auditor-unavailable");
+  assert.match(next.why, /runs de claude vivos y el límite es 1/);
+  assert.doesNotMatch(JSON.stringify(next), /delegation:add/);
+  await assert.rejects(encargar(), /runs de claude vivos|DELEGATION-A/, "tampoco lo delega dentro de ella a mano");
+  assert.deepEqual(await auditores(root), []);
+  const [initiative] = block.split("/");
+  const reintentar = (scope) => launchWaitingAuditors(root, { scope, env, launch: auditor });
+  assert.equal((await reintentar([initiative]))[0].launched, false);
+  // Con él delante nada cambia: la sesión atendida puede delegarlo.
+  assert.match((await siguiente(root)).command, /delegation:add .*--role auditor/);
+
+  await writeExternalRun(root, { ...ocupado, status: "COMPLETED", finished_at: new Date().toISOString() });
+  assert.deepEqual(await reintentar(["otra-lista"]), [], "sólo lo que el propietario autorizó");
+  const [lanzado] = await reintentar([initiative]);
+  assert.equal(lanzado.launched, true, lanzado.reason);
+  assert.deepEqual(await reintentar([initiative]), [], "una vez lanzado no se lanza otro");
+  const [delegation] = await auditores(root);
+  assert.deepEqual([delegation.session_id, delegation.executor.surface], [CERRADA, "external-cli"]);
+
+  const claim = await claimBlock({ project: root, block, owner: delegation.agent_id, role: "auditor", ttlSeconds: 900 });
+  await auditBlock({ project: root, block, agentId: delegation.agent_id, claimId: claim.claim_id, delegationId: delegation.delegation_id,
+    checkResults: [{ unit: UNIT, ...PASS_CHECK }], runCommand: ejecuta() });
+  const [aprobada, ...resto] = (await absenceReport({ project: root })).risky_approved;
+  assert.deepEqual(resto, []);
+  assert.deepEqual([aprobada.unit, aprobada.risk, aprobada.auditor, aprobada.own_process, aprobada.provider], [UNIT, "high", delegation.agent_id, true, "claude"]);
+  assert.match(aprobada.commit, /^[0-9a-f]{40}$/);
+});
+
+test("RA1: con sitio, el auditor que encarga una sesión desatendida corre en su propio proceso", async (t) => {
+  const { root, block, env } = await entregada(t);
+  await sinPropietario(root, CERRADA);
+  const { next } = await nextAction({ project: root, sessionId: CERRADA, unattended: true });
+  assert.match(next.command, /delegation:add .*--role auditor/);
+  assert.equal(next.delegation.executor.surface, "external-cli");
+  const delegation = await createDelegation({ project: root, sessionId: CERRADA, block, role: "auditor", agentId: "auditor-aparte", objective: "Juzgar lo entregado del bloque", env,
+    startRun: (where, entry, options) => startRoleRun(where, entry, { ...options, supervise: async () => {} }) });
+  assert.deepEqual([delegation.status, delegation.executor.surface], ["DISPATCHED", "external-cli"]);
 });

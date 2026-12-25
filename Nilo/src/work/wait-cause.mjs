@@ -19,6 +19,7 @@ export const WAIT_CAUSES = Object.freeze({
   "acceptance-overlap": "otra unit en curso se juzga con el mismo comando",
   "outside-writes": "escribe fuera de la instalación",
   "unit-blocked": "quien la trabajaba la devolvió y falta una decisión",
+  "auditor-unavailable": "es de riesgo alto, el propietario no está y su auditor aparte no se puede lanzar ahora",
   "agent-working": "la tiene un subagente, que es quien da el siguiente paso",
   "other-session": "la trabaja otra sesión viva",
   "external-running": "corre en un proceso externo que sigue vivo",

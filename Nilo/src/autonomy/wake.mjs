@@ -11,6 +11,7 @@ import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { executableStep } from "#agents/relay";
 import { admissionCapacity } from "#agents/admission";
 import { describeBudget } from "#runtime/usage-budget";
+import { launchWaitingAuditors } from "#execution/auditor-launch";
 import { nextAction } from "#work/next";
 import { initiativePriority } from "#work/work-plan";
 import { comparePriority } from "#work/priority";
@@ -50,7 +51,7 @@ async function accountPause(project, now, env) {
 const skip = (reason, why, extra = {}) => ({ outcome: "skipped", reason, why, ...extra });
 
 /** Lo que decide un proyecto en este tick, sin lanzar nada todavía. */
-async function decideProject(project, { now, scope, env, off = null }) {
+async function decideProject(project, { now, scope, env, off = null, retryAuditors }) {
   const base = { root: project.root, account: project.account };
   const root = await containingProject(project.root).catch(() => null);
   if (!root || !sameRoot(root, project.root)) return { ...base, ...skip("missing", `${project.root} ya no es un proyecto de Nilo: quítalo con nilo autonomy:uninstall --project ${project.root}`) };
@@ -68,26 +69,32 @@ async function decideProject(project, { now, scope, env, off = null }) {
       tokens_per_window: budget.tokens_per_window, window_hours: budget.window_hours, reopens_at: budget.reopens_at } }) };
   }
   let payload;
+  // Lo que decide es si abrir una sesión sin el propietario: `next` contesta como a una de ellas (RA1, 1.8.0).
+  const decide = () => nextAction({ project: root, maintenanceNow: now.getTime(), scope, unattended: true });
+  let auditors = [];
   try {
+    // El auditor aparte que antes no cabía se lanza aquí, sin gastar una sesión en pedirlo.
+    auditors = await retryAuditors(root, { scope, env, now });
     // Recuperar una operación interrumpida restaura la memoria antes de leerla;
     // no abre una sesión ni amplía las initiatives autorizadas.
     if (await memoryTransactionPending(root)) await recoverMemory({ project: root });
-    payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
+    payload = await decide();
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:recover") {
       await recoverMemory({ project: root });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
+      payload = await decide();
     }
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review:check") {
       await checkMemorySources({ project: root, now: () => now });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
+      payload = await decide();
     }
     if (payload.next?.maintenance === "memory" && payload.next.command === "nilo memory:review") {
       await prepareMemoryReview({ project: root, now: () => now });
-      payload = await nextAction({ project: root, maintenanceNow: now.getTime(), scope });
+      payload = await decide();
     }
   } catch (error) {
     return { ...base, outcome: "failed", reason: "next-failed", why: `next no respondió: ${error.message}` };
   }
+  if (auditors.length) base.auditors = auditors;
   const executable = executableStep(payload);
   // Todo lo ejecutable espera al Human-Gate: es lo que A2 avisa con un issue.
   const waiting = payload.next?.owner_decision && payload.human_gate?.pending ? { owner_waiting: { pending: payload.human_gate.pending, initiatives: payload.human_gate.initiatives } } : {};
@@ -148,7 +155,7 @@ async function pcReason(machine, probe) {
  * Un tick. `launch` abre la sesión desatendida de un proyecto (W2) y devuelve su
  * resumen; `probe` lee la PC. Los dos se sustituyen en las pruebas.
  */
-export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub, takeMail = takeMailbox } = {}) {
+export async function runWake({ env: timerEnv = process.env, now = () => new Date(), launch, probe = () => probeMachine(), gh = systemGh, syncHub = wakeHub, takeMail = takeMailbox, retryAuditors = launchWaitingAuditors } = {}) {
   if (typeof launch !== "function") throw new Error("WAKE-LAUNCHER-REQUIRED: wake necesita con qué lanzar la sesión desatendida");
   const env = await machineEnvironment(timerEnv);
   const wakeId = newWakeId();
@@ -178,7 +185,7 @@ export async function runWake({ env: timerEnv = process.env, now = () => new Dat
           ? await completeIfFinished(project.root, { env, now: at }) : null;
         const off = !state.active ? { reason: "autonomy-off", why: state.why }
           : finished?.completed ? { reason: "autonomy-completed", why: finished.autonomy.why } : null;
-        const decision = await decideProject(project, { now: at, scope: state.initiatives, env, off });
+        const decision = await decideProject(project, { now: at, scope: state.initiatives, env, off, retryAuditors });
         const idle = ["nothing-executable", "owner-waiting"].includes(decision.reason) || (off && decision.reason === off.reason && inspectionOf(project).enabled);
         projects.push(idle ? await inspectionDecision(project, decision, { env, now: at }) : decision);
       }

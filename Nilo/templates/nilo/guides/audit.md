@@ -6,7 +6,8 @@ entrega (`nilo code:block:accept` la lanza a mano), por el mismo camino.
 
 A lo de riesgo alto Nilo le lanza su auditor en cuanto llega la entrega, como proceso de la CLI y sin esperar a la
 sesión: `next` da su run (`nilo external:status --run RUN --wait`) y no hay que delegar otro. Si no puede (cuenta en
-pausa, tope o presupuesto llenos, CLI sin sesión), `next` propone delegarlo y dice por qué. Si su run termina sin
+pausa, tope o presupuesto llenos, CLI sin sesión), `next` propone delegarlo y dice por qué; en una sesión
+desatendida no hay a quién delegarlo dentro de ella: espera y se reintenta (guía `autonomy`). Si su run termina sin
 veredicto, `next` lo vuelve a encargar.
 
 Una unit que depende de una hermana se juzga con ella o cuando se cierra (`waits_for`), y las que comparten ficheros,

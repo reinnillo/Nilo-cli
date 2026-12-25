@@ -14,6 +14,7 @@ import { chatPaths, listConversations, readConversation } from "#chat/conversati
 import { openChatProjects } from "#chat/projects";
 import { accountLabel, sendMessage, turnAlive } from "#chat/turn";
 import { PROJECT_GATE, answerQuestions, listHumanGates, pendingQuestions, readHumanGate } from "#work/human-gate";
+import { riskyApprovals } from "#work/risky-approvals";
 
 /**
  * Lo que Nilo le cuenta al propietario sin que pregunte (CH5, 1.7.5): las preguntas que
@@ -65,6 +66,13 @@ const clock = (iso) => new Date(iso).toLocaleString("es", { weekday: "long", hou
 const lasted = (ms) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`; };
 const count = (total, one, many) => `${total} ${total === 1 ? one : many}`;
 const choiceText = (choice) => (choice?.other !== undefined ? choice.other : [choice].flat().join(", "));
+/** Lo delicado que se aprobó sin él (RA1, 1.8.0): cuántos cambios, cuáles y si los juzgó un agente aparte. */
+function riskyText(approved, brief) {
+  if (!approved.length) return "";
+  const apart = approved.every((entry) => entry.own_process);
+  const head = `Se ${approved.length === 1 ? "aprobó un cambio delicado" : `aprobaron ${approved.length} cambios delicados`}${apart ? `, ${approved.length === 1 ? "revisado" : "revisados"} por un agente aparte` : ""}`;
+  return brief ? `${head}.` : `${head}: ${approved.slice(0, TOGETHER).map((entry) => `«${excerpt(entry.goal)}»`).join(", ")}${approved.length > TOGETHER ? ` y ${approved.length - TOGETHER} más` : ""}.`;
+}
 const newest = (dates) => Math.max(0, ...dates.map((date) => Date.parse(date ?? "") || 0));
 
 const WHY = Object.freeze({ EXHAUSTED: "la cuenta se quedó sin cupo", AUTH: "la cuenta perdió la sesión", INTERRUPTED: "se detuvo antes de acabar", TIMED_OUT: "llegó a su límite de tiempo", FAILED: "falló" });
@@ -251,8 +259,9 @@ export class Notices {
       const { active, state } = await projectAutonomy(root, { env: this.env });
       if (!active || this.now() - endOf(last) >= NEXT_WAKE_MS) {
         const spent = ended.reduce((sum, session) => sum + Math.max(0, endOf(session) - Date.parse(session.started_at)), 0);
+        const risky = riskyText(await riskyApprovals(root, ended.map((session) => session.started_at).sort()[0]), brief);
         const why = last.status === "COMPLETED" ? "" : ` La última vez no acabó bien: ${WHY[last.status === "RUNNING" ? "INTERRUPTED" : last.status] ?? "no terminó"}.`;
-        found.push({ keys: ended.map(keyOf), text: [`Nilo trabajó solo en ${name} ${lasted(spent)}${ended.length > 1 ? `, en ${ended.length} sesiones` : ""}, y ya paró.${state === "completed" ? " Terminó la lista que le dejaste." : ""}${why}`, brief ? "" : excerpt(last.last_message)].filter(Boolean).join("\n") });
+        found.push({ keys: ended.map(keyOf), text: [`Nilo trabajó solo en ${name} ${lasted(spent)}${ended.length > 1 ? `, en ${ended.length} sesiones` : ""}, y ya paró.${state === "completed" ? " Terminó la lista que le dejaste." : ""}${why}`, risky, brief ? "" : excerpt(last.last_message)].filter(Boolean).join("\n") });
       }
     }
     for (const [session, entry] of Object.entries(owner.sessions)) {

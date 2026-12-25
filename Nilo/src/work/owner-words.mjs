@@ -22,6 +22,7 @@ export const OWNER_WORDS = Object.freeze({
   "acceptance-overlap": `Dos tareas se comprueban de la misma forma y van de una en una. ${NOTHING}`,
   "outside-writes": `Una tarea quería escribir fuera del proyecto: el agente va a corregir su plan. ${NOTHING}`,
   "unit-blocked": "Una tarea se atascó y falta decidir cómo seguir: el agente lo resuelve, o te lo pregunta.",
+  "auditor-unavailable": `Un cambio delicado espera a que lo revise un agente aparte, y ahora no se puede abrir: sigue solo cuando se pueda. ${NOTHING}`,
   "agent-working": `Hay un agente trabajando en ello. ${NOTHING}`,
   "other-session": `Hay otra sesión trabajando. ${NOTHING}`,
   "external-running": `Otro programa de IA está trabajando en ello. ${NOTHING}`,

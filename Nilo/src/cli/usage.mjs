@@ -56,8 +56,8 @@ Uso:
   nilo report [--project PATH]
     Parte de ausencia: units que cambiaron, commits, preguntas del Human-Gate sin responder y paso actual desde la
     ultima vez que el propietario escribio. Sale del estado de Nilo y de git, no de la conversacion. Incluye la
-    autonomia: la lista autorizada, los despertares de nilo wake, lo que hizo cada sesion desatendida y los
-    tokens de cuenta a punto de caducar.
+    autonomia: la lista autorizada, los despertares de nilo wake, lo que hizo cada sesion desatendida, lo de riesgo
+    alto que se aprobo y quien lo juzgo (risky_approved), y los tokens de cuenta a punto de caducar.
   nilo agents:autonomy [--project PATH] [--on|--off] [--presence-minutes N]
     Activa o desactiva el trabajo autonomo del proyecto y fija cuantos minutos sin mensajes del propietario
     cuentan como ausencia (10 por defecto). Sin flags, muestra la configuracion.

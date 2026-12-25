@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { scmFor } from "#core/scm";
+import { riskyApprovals } from "#work/risky-approvals";
 import { measureUnownedChanges, recordUnownedMeasure } from "#work/unowned-changes";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, ownerHome, resolveProject } from "#core/paths";
@@ -176,7 +177,10 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const work = await workSince(root, presence?.snapshot ?? null);
   const payload = await nextAction({ project: root, observer: true });
   const tokens = await tokenWarnings({ root });
-  return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
+  const risky = await riskyApprovals(root, presence?.last_prompt_at ?? null);
+  return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits,
+    // Lo delicado que se aprobó sin él y quién lo juzgó (RA1, 1.8.0).
+    ...(risky.length ? { risky_approved: risky } : {}), human_gate: await pendingHumanGate(root),
     // Lo que hizo la autonomía mientras no estaba: la lista, los despertares y cada sesión desatendida.
     autonomy: await autonomyReport(root, presence?.last_prompt_at ?? null),
     ...(tokens.length ? { token_warnings: tokens.map(({ account, expires_at: expires, days_left: days, why, command }) => ({ account, expires_at: expires, days_left: days, why, command })) } : {}),
