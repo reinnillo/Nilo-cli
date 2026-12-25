@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Generado por `nilo agents:integration`; fuente de verdad: .Nilo. No editar.
 //
-// Hook PostToolUse de Bash (9.0.0): cuando un subagente acaba de tomar un claim
-// con `nilo claim`, `nilo claim:hook` lo liga a su `agent_id`. Es lo que el gate
-// de escritura recibe para saber de qué unit es cada escritura. Cualquier otro
-// comando sale aquí mismo, sin arrancar Nilo: este hook corre tras cada Bash.
+// Hook PostToolUse de Bash (9.0.0): tras un `nilo claim`, `nilo claim:hook` lo
+// liga al `agent_id` del subagente que lo tomó, que es lo que el gate de escritura
+// recibe para saber de qué unit es cada escritura, y anota que la sesión trabaja
+// esa initiative (SS1, 1.8.0). Cualquier otro comando sale aquí mismo, sin
+// arrancar Nilo: este hook corre tras cada Bash.
 //
 // Contrato del hook: JSON por stdin, JSON por stdout y SIEMPRE código 0. Un
 // fallo no bloquea la sesión; queda en .Nilo/runtime/hooks/errors.log.
@@ -32,7 +33,7 @@ function readStdin() {
 const raw = await readStdin();
 let input = {};
 try { input = JSON.parse(raw || "{}"); } catch { process.exit(0); }
-if (!input.agent_id || !CLAIM_COMMAND.test(String(input.tool_input?.command ?? ""))) process.exit(0);
+if (!CLAIM_COMMAND.test(String(input.tool_input?.command ?? ""))) process.exit(0);
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));

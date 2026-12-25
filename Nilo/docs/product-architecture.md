@@ -216,7 +216,7 @@ orchestrator sí toma claims para lo que trabaja él: una unit que tiene asignad
 `code:block:accept`. Es asignable, pero no se delega.
 
 Un claim vive lo que vive el subagente que lo tomó. Al tomarlo, el hook
-PostToolUse de `nilo claim` lo liga al `agent_id` del subagente (`claim:hook`; en
+PostToolUse de `nilo claim` anota que la sesión lleva esa initiative y lo liga al `agent_id` del subagente (`claim:hook`; en
 Claude y, desde 1.3.0, en Codex, cuyo gate de escritura exige el vínculo: la
 salida de su shell se lee como texto o como objeto con `output`), y
 SubagentStop suelta los claims ligados a quien termina: su unit vuelve a su estado
@@ -560,7 +560,10 @@ que la sesión sigue en el mismo sitio. `HANDOFF.md` se escribe sólo al pedirlo
 Al terminar cada turno, el hook Stop (`autonomy:hook`) pide `next`. Sin trabajo en
 segundo plano, con la autonomía activa (`agent_runtime.autonomy`, `nilo
 agents:autonomy`) y un paso ejecutable (no es preguntar el Human-Gate), la sesión
-sigue con ese paso mientras el trabajo avance; dos bloqueos seguidos sin progreso
+sigue con ese paso mientras el trabajo avance, y sólo dentro de lo que ya llevaba
+(SS1, 1.8.0): las initiatives que reclamó, delegó o planificó (`carryInitiative`,
+`#agents/session-carry`, que toma su lease si está libre) o el frente que se le
+fijó. Lo que quede fuera se nombra una vez, sin empezarlo; dos bloqueos seguidos sin progreso
 la dejan parar; si el paso es de un subagente, lo nombra para relanzarlo en vez de
 pedir al orchestrator su comando. UserPromptSubmit registra la presencia del
 propietario con una foto del estado, le trae lo que la memoria sabe de su

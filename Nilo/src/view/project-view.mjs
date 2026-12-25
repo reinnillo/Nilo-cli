@@ -285,7 +285,7 @@ export async function liveNow(project = ".") {
 
 export async function livePlan(project = ".") {
   const root = await resolveProject(project);
-  const [next, { trees, items }] = await Promise.all([nextAction({ project: root }), initiativeTrees(root)]);
+  const [next, { trees, items }] = await Promise.all([nextAction({ project: root, observer: true }), initiativeTrees(root)]);
   const units = trees.flatMap((tree) => (tree.phases ?? []).flatMap((phase) => (phase.blocks ?? []).flatMap((block) => (block.units ?? [])
     .map((node) => ({ status: items.get(node.work_item_id)?.status ?? node.status })))));
   return { progress: progressOf(units), next: next.next ?? null,
@@ -296,7 +296,7 @@ export async function livePlan(project = ".") {
 export async function projectView(project = ".", { now = new Date() } = {}) {
   const root = await resolveProject(project);
   const [name, next, tree, delegations, registry, audits, gateView, explorationView, deploy, memory, owner, usage, notes] = await Promise.all([
-    projectName(root), nextAction({ project: root }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
+    projectName(root), nextAction({ project: root, observer: true }), initiativeTrees(root), listDelegations(root), allLiveSubagents(root),
     auditRecords(root), gate(root), exploration(root), readDeployState(root), memoryStatus({ project: root, readOnly: true }), loadOwnerProfile(root),
     usageView(root, {}, { now }), notesView(root, { now }),
   ]);

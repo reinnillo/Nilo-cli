@@ -21,7 +21,8 @@ import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } 
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
-import { listDelegations, markHolderDelegationsEnded } from "#agents/delegation-store";
+import { listDelegations, markHolderDelegationsEnded, readAgentSession } from "#agents/delegation-store";
+import { carryInitiative } from "#agents/session-carry";
 import { delegationCovers } from "#agents/delegation-scope";
 import { expiredClaimNotice, isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
 import { liveBlockRunClaims } from "#work/block-runs";
@@ -516,11 +517,6 @@ export async function bindClaim({ project = ".", claimId, agentId }) {
 const CLAIM_COMMAND = /(?:^|[\s"'/\\])nilo(?:\.mjs)?["']?\s+claim(?:\s|$)/;
 
 /**
- * El hook PostToolUse de Bash (L1, 9.0.0): cuando un subagente acaba de tomar un
- * claim con `nilo claim`, lo liga a su `agent_id`. Lo demás pasa sin tocar nada:
- * el orchestrator no trae `agent_id`, y un claim que falló no dejó `claim_id`.
- */
-/**
  * La salida del comando de shell en la entrada de un PostToolUse, en la forma
  * de cada host (RS1, 1.3.0): Claude la da como `{ stdout, stderr }`; Codex, como
  * texto (con su cabecera de exit code) o como objeto con `output`. La única
@@ -532,13 +528,34 @@ function shellOutput(response) {
   return ["stdout", "output", "aggregated_output", "formatted_output"].map((field) => response[field]).filter((value) => typeof value === "string").join("\n");
 }
 
+/** La initiative del claim recién tomado: quien lo tomó empezó a trabajarla (SS1, 1.8.0). */
+async function claimedInitiative(root, claimId) {
+  const directory = harnessPaths(root).claims;
+  for (const name of await readdir(directory)) {
+    const claim = name.endsWith(".json") ? await readJson(join(directory, name)).catch(() => null) : null;
+    if (claim?.claim_id === claimId) return claim.work_item_id ? (await getWorkItem(root, claim.work_item_id)).initiative_id : claim.planning_context ?? null;
+  }
+  return null;
+}
+
+/**
+ * El hook PostToolUse de Bash (L1, 9.0.0): tras un `nilo claim` que salió bien,
+ * liga el claim al `agent_id` del subagente que lo tomó, y su sesión empieza a
+ * llevar esa initiative (SS1, 1.8.0). El orchestrator no trae `agent_id`: sólo lo
+ * segundo. Un claim que falló no dejó `claim_id`, y una sesión que Nilo no abrió
+ * (la de un run externo) no lleva nada: la lleva la que lo lanzó.
+ */
 export async function claimHook({ project = ".", input = {}, env = process.env } = {}) {
   const command = String(input.tool_input?.command ?? "");
-  const agentId = hookAgentId(input, env);
-  if (input.hook_event_name !== "PostToolUse" || !agentId || !CLAIM_COMMAND.test(command)) return { bound: [] };
+  if (input.hook_event_name !== "PostToolUse" || !CLAIM_COMMAND.test(command)) return { bound: [] };
   const claimId = shellOutput(input.tool_response).match(/"claim_id"\s*:\s*"([^"]+)"/)?.[1];
   if (!claimId) return { bound: [] };
-  return bindClaim({ project, claimId, agentId });
+  const root = await resolveProject(project);
+  const agentId = hookAgentId(input, env);
+  const bound = agentId ? await bindClaim({ project: root, claimId, agentId }) : { bound: [] };
+  const session = await readAgentSession(root, input.session_id);
+  if (session) await carryInitiative(root, session, await claimedInitiative(root, claimId));
+  return bound;
 }
 
 

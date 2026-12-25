@@ -13,6 +13,7 @@ import { listExternalRuns } from "#agents/external-runs";
 import { listUnattended } from "#autonomy/unattended-store";
 import { archiveDoneWork, readStreams } from "#work/work-plan";
 import { pauseStreams } from "#work/stream-pause";
+import { answerExplorationOffer } from "#knowledge/exploration-offer";
 import { updateRecordPath } from "#runtime/update-record";
 import { SESION_HISTORICA, proyectoGrande } from "./support/large-project.mjs";
 
@@ -76,8 +77,10 @@ test("N1: con un frente en pausa, next tampoco lee la historia del frente (FRE2)
   const vivo = await proyectoGrande(t, { units: UNITS });
   const historico = await proyectoGrande(t, { units: UNITS, history: HISTORY });
   await archiveDoneWork({ project: historico });
-  // El frente de lo vivo, con su historia archivada, queda en pausa en los dos.
+  // El frente de lo vivo, con su historia archivada, queda en pausa en los dos. La propuesta de explorar ya está contestada:
+  // se anota una sola vez, donde hay trabajo terminado, y esa escritura no es de cada decisión (EI1, 1.8.0).
   for (const root of [vivo, historico]) {
+    await answerExplorationOffer({ project: root, answer: "later", env: {} });
     const [stream] = (await readStreams(root)).streams;
     await pauseStreams({ project: root, streams: stream.id, env: {} });
   }

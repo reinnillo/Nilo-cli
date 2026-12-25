@@ -7,6 +7,7 @@ import { listWorkItems } from "#work/work-items";
 import { archivedUnitLocations, assertInitiativeAvailable, moveUnit, removeQueueInitiative, removeUnitFile, unitFiles, unitLocations, writeTree,
   writeUnit } from "#work/unit-storage";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { carryInitiative } from "#agents/session-carry";
 import { assertInitiativeTree, placeCommand, initiativeTreeErrors, mergedSequences, numberInitiativeTree, readArchivedTree, readInitiativeTree,
   treeBlocks, treeUnits } from "#work/unit-placement";
 import { NODE_DECLARATIONS, RESTRUCTURE_MARK, isMarkedForRestructure } from "#work/phase-kinds";
@@ -847,6 +848,7 @@ export async function writeWorkPlan({ project = ".", plan, sessionId, ...credent
     initiatives: normalized.initiatives.map((initiative) => initiative.id) });
   await generateWorkIndex(root);
   await archiveDoneWork({ project: root });
+  for (const initiative of authority.initiatives) await carryInitiative(root, authority.session, initiative);
   return normalized;
   });
 }

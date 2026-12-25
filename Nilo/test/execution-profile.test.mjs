@@ -408,7 +408,7 @@ test("una unit de código del agente UI/UX se delega, se reclama y abre su ciclo
   const { claimWorkItem } = await import("#work/claims");
   assert.equal((await readCodeRun(data.root, "UI-UNIT")).state, "DEVELOPING");
   const { nextAction } = await import("#work/next");
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo claim --id UI-UNIT --owner ui-1 --role ui-ux/);
+  assert.match((await nextAction({ project: data.root, observer: true })).next.command, /^nilo claim --id UI-UNIT --owner ui-1 --role ui-ux/);
   await assert.rejects(() => claimWorkItem({ project: data.root, id: "UI-UNIT", owner: "dev-1", role: "developer", ttlSeconds: 60 }), /requiere rol ui-ux/);
   // El developer no puede tomar una unit de código que no es suya, ni un rol ajeno al código asignarse una.
   await assert.rejects(() => addAuthorizedWorkItem({ ...unitInput(data.root, "UI-BAD"), assignedRole: "auditor" }), /no admite el rol auditor|kind=code se asigna/);

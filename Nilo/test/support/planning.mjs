@@ -1,3 +1,4 @@
+import { releaseLease } from "#agents/relay-state";
 import { startAgentSession } from "./simulated-delegation.mjs";
 import { addWorkItem, getWorkItem, reviewNewWorkItem, updateWorkItem } from "#work/work-items";
 import { archiveDoneWork, writeWorkPlan } from "#work/work-plan";
@@ -31,8 +32,12 @@ async function authority(project) {
   return authorities.get(project);
 }
 
+/** Planificar toma el lease de la initiative (SS1, 1.8.0); la sesión del fixture ya terminó cuando empieza la prueba. */
 async function withAuthority(project, operation) {
-  return operation(await authority(project));
+  const identity = await authority(project);
+  const done = await operation(identity);
+  await releaseLease(project, { holder: identity.sessionId });
+  return done;
 }
 
 /** La sesión del orchestrator con que planifican los fixtures de `project`. */

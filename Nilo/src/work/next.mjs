@@ -1338,7 +1338,7 @@ export async function measureNextSession(root, { contextTokens, contextLimit, se
 }
 
 async function decideNext({ project = ".", contextTokens, contextLimit, sessionId, transcriptPath, writePath, agentId = null, maintenanceNow = Date.now(), scope = null,
-  liveUnowned = false, unowned = undefined, sessionContext = undefined,
+  liveUnowned = false, unowned = undefined, sessionContext = undefined, observer = false,
   unattended = Boolean(process.env[UNATTENDED_ENV]) } = {}, effects, checkpoint) {
   const root = await resolveProject(project);
   if (scope === null && process.env[UNATTENDED_ENV]) scope = (await unattendedAuthority(root))?.scope ?? [];
@@ -1394,11 +1394,12 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const rank = (item) => order.get(item.id) ?? Infinity;
   const initiativeOf = new Map([...(await unitLocations(root)).values()].map((entry) => [entry.item.id, entry.initiative_id]));
   // Lo que trabaja otra sesión viva no es de esta (AU4, 1.3.0): el chat y la desatendida no se pisan una initiative.
+  // Quien sólo mira (la página, `top`, el parte) ve también el paso de esas: no va a tomarlo (SS1, 1.8.0).
   const heldElsewhere = await initiativesHeldByOthers(root, sessionId ?? null, { now: new Date(maintenanceNow) });
   // Lo que el propietario pausó no es de ninguna sesión (FRE2, 1.4.0): ni del chat, ni de la desatendida, ni de wake.
   const paused = await pausedInitiatives(root);
   const open = items.filter((item) => isOpenStatus(item.status) && (!scope || scope.includes(initiativeOf.get(item.id)))
-    && !heldElsewhere[initiativeOf.get(item.id)] && !paused.has(initiativeOf.get(item.id))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
+    && (observer || !heldElsewhere[initiativeOf.get(item.id)]) && !paused.has(initiativeOf.get(item.id))).sort((left, right) => (rank(left) - rank(right)) || left.id.localeCompare(right.id));
   const restructure = await restructurePending(root);
   const dependency = dependencyResolver(root, { units: items });
   // No adelantar una unit cuyo prerequisito sigue bloqueado: `claim` la va a

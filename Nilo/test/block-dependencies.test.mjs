@@ -134,7 +134,7 @@ async function hookQueRechaza(root, ruta) {
 }
 
 const estado = async (root, id) => (await getWorkItem(root, id)).item.status;
-const lanzables = async (root) => (await nextAction({ project: root })).launch;
+const lanzables = async (root) => (await nextAction({ project: root, observer: true })).launch;
 
 test("una cadena a → b → c dentro de un bloque se lanza y entrega sin intervención, se audita una sola vez y se commitea en orden de dependencias", async (t) => {
   // a depende de b y b de c: el orden del árbol es el contrario al de construcción.

@@ -152,7 +152,7 @@ async function writeLeases(root, initiatives) {
 }
 
 const alive = (lease, now) => {
-  const live = Boolean(lease) && Date.parse(lease.expires_at) > now.getTime();
+  const live = Boolean(lease) && !lease.released && Date.parse(lease.expires_at) > now.getTime();
   // Un lease vivo deja de serlo al vencer: la decisión que lo contó deja de valer entonces (RD3, 1.6.0).
   if (live) noteDeadline(lease.expires_at);
   return live;
@@ -164,14 +164,17 @@ export async function liveLeases(root, { now = new Date() } = {}) {
 }
 
 /**
- * La initiative que trabajaba una sesión que se acaba de cortar (MC7, 1.7.3), o
- * null. Vale aunque su lease haya vencido, porque un turno puede durar más que él
- * sin renovarlo, pero no si la sesión lo soltó.
+ * Las initiatives que lleva una sesión, la última primero (SS1, 1.8.0). Valen
+ * aunque su lease haya vencido, porque un turno puede durar más que él sin
+ * renovarlo, pero no si la sesión lo soltó o si otra la tomó después.
  */
-export async function heldInitiative(root, sessionId) {
+export async function carriedInitiatives(root, sessionId) {
   return Object.entries(await readLeases(root)).filter(([, lease]) => lease.holder === sessionId && !lease.released)
-    .sort(([, left], [, right]) => Date.parse(right.renewed_at) - Date.parse(left.renewed_at))[0]?.[0] ?? null;
+    .sort(([, left], [, right]) => Date.parse(right.renewed_at) - Date.parse(left.renewed_at)).map(([initiative]) => initiative);
 }
+
+/** La initiative que trabajaba una sesión que se acaba de cortar (MC7, 1.7.3), o null. */
+export const heldInitiative = async (root, sessionId) => (await carriedInitiatives(root, sessionId))[0] ?? null;
 
 /** Las initiatives que trabaja otra sesión viva que no es `sessionId`: las que `next` le deja fuera. */
 export async function initiativesHeldByOthers(root, sessionId, { now = new Date() } = {}) {

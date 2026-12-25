@@ -142,7 +142,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
   await ESTADOS.delegada(root, c, units);
 
   // Lo entregado se cierra sin esperar a sus hermanas (VF2, 1.7.0), y el segundo bloque se puede lanzar a la vez.
-  const cerrar = await nextAction({ project: root });
+  const cerrar = await nextAction({ project: root, observer: true });
   await comprobar(root, units, cerrar, "cerrar");
   assert.deepEqual(cerrar.in_flight.map((entry) => entry.unit), [a, b, c]);
   assert.deepEqual(cerrar.blocks, [{ block: (await blockOf(root, a)).ref, delivered: [b], working: [a, c], ready: "audit" }]);
@@ -152,7 +152,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
 
   // Cerrada, el primer bloque está entero con subagentes y el paso es lanzar el segundo.
   await updateWorkItem(root, b, { status: "DONE" });
-  const lanzar = await nextAction({ project: root });
+  const lanzar = await nextAction({ project: root, observer: true });
   await comprobar(root, units, lanzar, "lanzar");
   assert.equal(lanzar.active.unit_id, d);
   assert.match(lanzar.next.do, /^Lanzar el lote de 3 units/);
@@ -164,7 +164,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
   await ESTADOS.reclamada(root, d, units);
   await ESTADOS.reclamada(root, e, units);
   await ESTADOS.bloqueada(root, f);
-  const decidir = await nextAction({ project: root });
+  const decidir = await nextAction({ project: root, observer: true });
   await comprobar(root, units, decidir, "decidir");
   assert.equal(decidir.active.unit_id, f);
   assert.match(decidir.next.command, /^nilo decision:record --id \S+ --session-id \S+ --decision TEXT$/);
@@ -173,7 +173,7 @@ test("S1: con units en paralelo en estados distintos, todas aparecen en in_fligh
 
   // Con todo en manos de subagentes, lo único que queda es esperarlos: el paso dice a quién.
   await updateWorkItem(root, f, { status: "DONE" });
-  const esperar = await nextAction({ project: root });
+  const esperar = await nextAction({ project: root, observer: true });
   await comprobar(root, units, esperar, "esperar");
   assert.deepEqual(esperar.next.actor, { role: "developer", agent_id: agente(units, a) });
   assert.match(esperar.next.command, new RegExp(`^nilo code:run:develop --id ${a} --agent-id ${agente(units, a)} `));
@@ -191,7 +191,7 @@ for (const seed of [5, 17, 99, 2026]) {
     const units = await arbol(root, 2, 3);
     const nombres = Object.keys(ESTADOS);
     for (const unit of units) await ESTADOS[nombres[Math.floor(random() * nombres.length)]](root, unit, units);
-    await comprobar(root, units, await nextAction({ project: root }), `semilla ${seed}`);
+    await comprobar(root, units, await nextAction({ project: root, observer: true }), `semilla ${seed}`);
   });
 }
 
@@ -264,7 +264,7 @@ test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_pro
   await claimBlock({ project: root, block, owner: "aud-rp1", role: "auditor", ttlSeconds: 900 });
   const checks = blockDeliveryPath(block, "check-results");
   assert.equal(checks, `.Nilo/runtime/block-audits/${block}/check-results.json`);
-  assert.ok(JSON.stringify(await nextAction({ project: root })).includes(`--check-results ${checks}`));
+  assert.ok(JSON.stringify(await nextAction({ project: root, observer: true })).includes(`--check-results ${checks}`));
   const auditor = await createDelegation({ project: root, sessionId: session.session_id, block, role: "auditor", agentId: "aud-rp1",
     objective: "Auditar el bloque" });
   assert.ok(auditor.launch_prompt.includes(`Entrega en \`${checks}\``), auditor.launch_prompt);

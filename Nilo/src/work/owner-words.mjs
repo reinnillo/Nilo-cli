@@ -59,7 +59,7 @@ const quoted = (text) => `«${clip(String(text).replace(/\s+/g, " ").trim(), 100
 export function ownerStep(step, active = null) {
   if (!step) return null;
   const code = step.cause?.code ?? null;
-  if (code === "no-work" && step.wait) return `No queda trabajo autorizado que se pueda empezar. ${NOTHING}`;
+  if (code === "no-work" && step.wait) return "Lo que se podía hacer está hecho: dile al agente qué quieres a continuación.";
   if (code) return OWNER_WORDS[code];
   if (step.owner_decision) return "Hay algo que decides tú: el agente te lo va a preguntar.";
   if (step.maintenance) return `El agente va a repasar ${UPKEEP[step.maintenance] ?? "lo que Nilo guarda"}. ${NOTHING}`;

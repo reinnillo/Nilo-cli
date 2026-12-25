@@ -69,7 +69,7 @@ async function footprint(root) {
 
 /** El modelo dice lo mismo que los comandos sobre el mismo disco. */
 async function agreesWithCommands(root, view) {
-  const next = await nextAction({ project: root });
+  const next = await nextAction({ project: root, observer: true });
   assert.deepEqual(view.now.next, next.next);
   assert.equal(view.now.active?.unit_id ?? null, next.active?.unit_id ?? null);
   const live = await listWorkItems(root);
@@ -104,9 +104,10 @@ test("con el trabajo en manos de otra sesión, la página dice quién y qué, y 
   const view = await projectView(root);
   assert.equal(view.now.elsewhere[0].initiative, initiative);
   const page = now(view);
-  assert.match(page, /<h1 class="hero-line">Otra sesión trabaja en /);
-  assert.match(page, /En otras sesiones[\s\S]*tarea abierta/);
-  assert.match(page, /<p class="next-do">Hay otra sesión trabajando\. No tienes que hacer nada\.<\/p>/);
+  assert.equal(view.now.active.unit_id, UNIT, "quien mira ve en qué se trabaja, aunque lo lleve otra sesión");
+  assert.match(page, new RegExp(`<h1 class="hero-line">[^<]*${UNIT}`));
+  assert.match(page, /En otras sesiones[\s\S]*Una sesión<\/b> trabaja en «[^»]+»: 1 tarea abierta/);
+  await agreesWithCommands(root, view);
 });
 
 test("las partes siguen la prioridad y muestran el contrato y el último check de las apps afectadas", async (t) => {

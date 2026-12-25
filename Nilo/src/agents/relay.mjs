@@ -8,13 +8,13 @@ import { withReadScope } from "#core/read-scope";
 import { nextAction } from "#work/next";
 import { listWorkItems } from "#work/work-items";
 import { listHumanGates } from "#work/human-gate";
-import { autonomySettings, lastPresence, readPresence, recordPresence, recordTurnEnd, relayPaths, releaseLease, renewLeases, SESSION_END_LOCK_MS, takeLease } from "#agents/relay-state";
+import { autonomySettings, carriedInitiatives, lastPresence, readPresence, recordPresence, recordTurnEnd, relayPaths, releaseLease, renewLeases, SESSION_END_LOCK_MS, takeLease } from "#agents/relay-state";
 import { CHAT_ENV, UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
 import { recallForPrompt } from "#agents/memory-delivery";
-import { worksTheQueue } from "#agents/session-purpose";
+import { sessionPurpose, unclaimedWork, worksTheQueue } from "#agents/session-purpose";
 import { settleStatusline } from "#agents/statusline";
 import { isOpenStatus } from "#work/unit-states";
 
@@ -102,6 +102,21 @@ async function continueSession(root, input, payload) {
 }
 
 /**
+ * La sesión para con lo suyo hecho o esperando (SS1, 1.8.0): se nombra una vez lo
+ * que hay fuera, para que quien quiera seguir lo pida, y no cada vez que para.
+ */
+async function workLeftOut(root, input, carried) {
+  const left = await unclaimedWork(root, carried);
+  const path = relayPaths(root).progress(input.session_id);
+  const previous = (await exists(path)) ? await readJson(path).catch(() => null) : null;
+  const named = left.map((initiative) => initiative.id).sort().join(",");
+  if (!named || previous?.left_out === named) return {};
+  await writeJsonAtomic(path, { ...previous, left_out: named, at: new Date().toISOString() });
+  const titles = left.slice(0, 3).map((initiative) => `«${initiative.title}»`).join(", ");
+  return { systemMessage: `Nilo: esta sesión no empieza sola otro trabajo. Queda pendiente ${titles}${left.length > 3 ? ` y ${left.length - 3} más` : ""}: pídelo si quieres que siga con ello.` };
+}
+
+/**
  * Qué hacer al terminar un turno. Devuelve la respuesta del hook: `{}` deja
  * parar. La barra queda con el paso de ahora, no con el del principio del turno (EI3, 1.8.0).
  */
@@ -128,11 +143,16 @@ async function decideTurnEnd({ root, input, env = process.env, decided }) {
   // Una sesión desatendida sigue sólo con lo que la autoriza (la lista o la inspección encendida): si no, su supervisor la cierra.
   const authority = unattended ? await unattendedAuthority(root, { env }) : null;
   if (authority && !authority.active) return {};
+  // Una atendida sigue sólo con lo que ya llevaba (SS1, 1.8.0): empezar otra initiative es del propietario. Con un frente o
+  // una lista fijados, `next` ya se ciñe a ellos; la que aún no lleva ninguna puede tomar la primera.
+  const own = authority ? null : await sessionPurpose(root, input.session_id);
+  const carried = !own || own.stream || own.initiatives ? [] : await carriedInitiatives(root, input.session_id);
+  const scope = authority ? authority.scope : carried.length ? carried : null;
   // `next` deja fuera las initiatives que trabaja otra sesión viva (AU4, 1.3.0); la que elige, esta sesión la toma o la renueva.
   // El propietario escribiendo en su chat ya no detiene a la desatendida: sólo `autonomy:off` o el relevo.
-  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, unowned, ...(authority ? { scope: authority.scope } : {}) });
+  const payload = await nextAction({ project: root, sessionId: input.session_id, transcriptPath: input.transcript_path, unowned, ...(scope ? { scope } : {}) });
   decided(payload);
-  if (!executableStep(payload).ok) return {};
+  if (!executableStep(payload).ok) return carried.length ? workLeftOut(root, input, carried) : {};
   const initiative = payload.active?.initiative_id ?? null;
   if (initiative && !(await takeLease(root, input.session_id, { initiative, unattended })).held) return {};
   return continueSession(root, input, payload);
@@ -154,7 +174,7 @@ export async function absenceReport({ project = ".", since = null } = {}) {
   const root = await resolveProject(project);
   const presence = since ?? lastPresence(await readPresence(root));
   const work = await workSince(root, presence?.snapshot ?? null);
-  const payload = await nextAction({ project: root });
+  const payload = await nextAction({ project: root, observer: true });
   const tokens = await tokenWarnings({ root });
   return { since: presence?.last_prompt_at ?? null, units: work.units, commits: work.commits, human_gate: await pendingHumanGate(root),
     // Lo que hizo la autonomía mientras no estaba: la lista, los despertares y cada sesión desatendida.

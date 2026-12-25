@@ -370,14 +370,14 @@ test("el claim de un rol delegado lo toma el subagente: next delega primero y de
   assert.match((await nextAction({ project: data.root, sessionId: "S-61" })).next.command, /--session-id S-61 /, "la sesión que ya existe");
   const delegation = await createDelegation({ project: data.root, sessionId: "S-61", id: "UNIT-NEXT", role: "developer",
     agentId: "dev-61", objective: "Implementar la unit delegada" });
-  const conDelegacion = (await nextAction({ project: data.root })).next;
+  const conDelegacion = (await nextAction({ project: data.root, sessionId: "S-61" })).next;
   assert.equal(conDelegacion.command, "nilo claim --id UNIT-NEXT --owner dev-61 --role developer");
   assert.deepEqual(conDelegacion.actor, { role: "developer", agent_id: "dev-61", delegation_id: delegation.delegation_id });
   assert.match(conDelegacion.why, /lo ejecuta el subagente dev-61/);
   assert.ok(delegation.launch_prompt.includes(`\`${conDelegacion.command}\``), "el mismo claim que trae su launch_prompt");
 
   await claimWorkItem({ project: data.root, id: "UNIT-NEXT", owner: "dev-61", role: "developer", ttlSeconds: 900 });
-  assert.match((await nextAction({ project: data.root })).next.command, /^nilo code:run:develop --id UNIT-NEXT --agent-id dev-61 /);
+  assert.match((await nextAction({ project: data.root, sessionId: "S-61" })).next.command, /^nilo code:run:develop --id UNIT-NEXT --agent-id dev-61 /);
 });
 
 test("un rol sin asignar no pasa por delegation:add y uno asignado sí (#61)", async (t) => {

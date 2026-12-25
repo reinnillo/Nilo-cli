@@ -9,6 +9,7 @@ import { unitFile } from "#work/unit-ref";
 import { claimBlock, claimWorkItem, listClaims, releaseBlockClaim, releaseClaim } from "#work/claims";
 import { getWorkItem } from "#work/work-items";
 import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
+import { liveLeases, releaseLease } from "#agents/relay-state";
 import { completeUnitDelegations } from "#agents/delegation-store";
 import { developerBrief, openDebuggingTask, readCodeRun, recordDebuggerRound, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { nextAction } from "#work/next";
@@ -529,7 +530,7 @@ test("con dos units entregadas y otra sin empezar, next propone cerrar las entre
   const [a, b, c] = units;
   await entregar(root, a, units);
   await entregar(root, c, units);
-  const payload = await nextAction({ project: root });
+  const payload = await nextAction({ project: root, observer: true });
   assert.equal(payload.active.unit_id, a);
   assert.match(payload.next.command, new RegExp(`^nilo code:block:accept --block ${BLOCK} `));
   // El bloque en curso dice lo entregado y lo que falta (S1, 9.0.0).
@@ -612,11 +613,13 @@ test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y e
   assert.equal(estado.ready, "debug");
   assert.deepEqual(estado.suite_failures, [{ id: "suite", category: "unit", command: SUITE, exit_code: 1 }]);
   assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
+  // La sesión que delegó la auditoría termina y otra sigue (SS1, 1.8.0): mientras vivía, la initiative era suya.
+  for (const { holder } of Object.values(await liveLeases(root))) await releaseLease(root, { holder });
   assert.match((await nextAction({ project: root, sessionId: await planningSession(root) })).next.command, new RegExp(`^nilo delegation:add .*--block ${BLOCK} --role debugger `));
   await assert.rejects(auditarConSuite(root, units, ejecutorDeSuite([SUITE])), /BLOCK-AWAITS-DIAGNOSIS/);
 
   const debuggerActor = await debuggerDelBloque(root, units);
-  assert.match((await nextAction({ project: root })).next.command, new RegExp(`^nilo code:block:diagnose --block ${BLOCK} --agent-id dbg-bloque `));
+  assert.match((await nextAction({ project: root, observer: true })).next.command, new RegExp(`^nilo code:block:diagnose --block ${BLOCK} --agent-id dbg-bloque `));
   await assert.rejects(diagnoseBlock({ project: root, block: BLOCK, ...debuggerActor, diagnosis: DIAGNOSIS, culprit: "otra/U-009" }), /BLOCK-DIAGNOSIS-CULPRIT-INVALID/);
   const diagnostico = await diagnoseBlock({ project: root, block: BLOCK, ...debuggerActor, diagnosis: DIAGNOSIS, culprit: b });
   assert.equal(diagnostico.culprit, b);
@@ -641,7 +644,7 @@ test("con preexisting la suite no es del bloque: pasa a seguimiento, el bloque p
   assert.equal(resultado.verdict, "PASS");
   assert.deepEqual(resultado.follow_ups.map(({ kind, validation }) => [kind, validation]), [["preexisting-failure", "suite"]]);
   const [seguimiento] = resultado.follow_ups;
-  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  const aviso = (await nextAction({ project: root, observer: true })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
   assert.deepEqual([aviso.block, aviso.follow_up], [BLOCK, seguimiento.id]);
   assert.equal(aviso.command, "nilo work:add --from PATH --session-id SESSION");
   assert.match(aviso.why, new RegExp(`encauza ${seguimiento.id}: .*finding:add --finding-id ${seguimiento.id} --classification RELATED-FOLLOW-UP`));
@@ -655,7 +658,7 @@ test("con preexisting la suite no es del bloque: pasa a seguimiento, el bloque p
     tests: [arreglo.acceptance.test_command], codeUnit: arreglo, assignedRole: "developer" });
   await createFinding({ project: root, id: units[0], findingId: seguimiento.id, classification: "RELATED-FOLLOW-UP", summary: "La suite ya fallaba sin el bloque",
     causality: "La validación suite falla en la base, antes del bloque", paths: ["src/a/base.mjs"], evidence: ["src/a/base.mjs"], targetId: destino.id });
-  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+  assert.equal((await nextAction({ project: root, observer: true })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
 });
 
 test("una categoría que el riesgo exige sin validación no detiene el bloque: el planner la encauza y registrarla la cierra", async (t) => {
@@ -665,10 +668,10 @@ test("una categoría que el riesgo exige sin validación no detiene el bloque: e
   const resultado = await auditarConSuite(root, units, ejecutorDeSuite());
   assert.equal(resultado.verdict, "PASS", "la categoría que falta no detiene el bloque");
   assert.deepEqual(resultado.follow_ups.map(({ kind, category, units: exigen }) => [kind, category, exigen]), [["missing-validation", "integration", [...units].sort()]]);
-  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  const aviso = (await nextAction({ project: root, observer: true })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
   assert.match(aviso.detail, /exige una validación integration/);
   await conValidaciones(root, [{ id: "suite", category: "unit", scope: ".", command: SUITE }, { id: "integracion", category: "integration", scope: ".", command: INTEGRACION }]);
-  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+  assert.equal((await nextAction({ project: root, observer: true })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
 });
 
 // --- H3 (9.0.0): un comando que falla con lo instalado distinto del lockfile no es del candidato ---
@@ -695,7 +698,7 @@ test("en el bloque, una aceptación que falla con deriva no tiene culpable: next
   }
   assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
   assert.equal((await blockAuditState(root, BLOCK)).ready, "install");
-  const paso = (await nextAction({ project: root })).next;
+  const paso = (await nextAction({ project: root, observer: true })).next;
   assert.equal(paso.command, "npm install");
   assert.match(paso.why, /left-pad 1\.1\.0 \(fija 1\.3\.0\).*ninguna unit gastó ronda/);
 
@@ -820,7 +823,7 @@ test("un RELATED-FOLLOW-UP sin unit destino abre un seguimiento del bloque que e
   assert.equal(abierto.follow_up.kind, "finding");
   assert.match(abierto.next, new RegExp(`finding:add --id ${units[0].replace("/", ".")} --finding-id ${abierto.follow_up.id} .*--target-id UNIT`));
   assert.deepEqual(await listFindings(root, units[0]), [], "sin quien lo asuma no hay hallazgo en la unit");
-  const aviso = (await nextAction({ project: root })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
+  const aviso = (await nextAction({ project: root, observer: true })).blockers.find((entry) => entry.code === "BLOCK-FOLLOW-UP");
   assert.deepEqual([aviso.block, aviso.follow_up], [BLOCK, abierto.follow_up.id]);
   assert.match(aviso.detail, /DEUDA-A de .*: El helper a duplica la normalización de rutas/);
   // Repetirlo no abre otro.
@@ -833,7 +836,7 @@ test("un RELATED-FOLLOW-UP sin unit destino abre un seguimiento del bloque que e
     kind: "code", risk: "medium", readSet: arreglo.scope.read_paths, writeSet: arreglo.scope.write_paths, acceptance: arreglo.acceptance.checks,
     tests: [arreglo.acceptance.test_command], codeUnit: arreglo, assignedRole: "developer" });
   await createFinding({ project: root, id: units[0], findingId: abierto.follow_up.id, ...deuda, targetId: destino.id });
-  assert.equal((await nextAction({ project: root })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
+  assert.equal((await nextAction({ project: root, observer: true })).blockers.some((entry) => entry.code === "BLOCK-FOLLOW-UP"), false);
 });
 
 // --- S4 (12.1.0): sin git (scm.provider none) el bloque se mide, se audita y se cierra igual, con instantáneas ---

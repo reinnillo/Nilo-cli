@@ -28,6 +28,7 @@ import { executionRulesLine } from "#agents/briefs";
 import { admitDelegation } from "#agents/admission";
 import { UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
+import { carryInitiative, purposeOf } from "#agents/session-carry";
 import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { readModelCatalog } from "#agents/model-catalog";
@@ -43,7 +44,6 @@ import { sessionLimitNotice } from "#agents/session-limit";
 import { accountProposal } from "#autonomy/account-offer";
 import { memorySnapshot } from "#knowledge/memory";
 import { launchMemory } from "#agents/memory-delivery";
-import { purposeOf } from "#agents/session-purpose";
 import { findCodeRun, requireCycleUnit, startCodeRun } from "#execution/code-run";
 import { opensCycle } from "#work/code-run-step";
 import { HOST_LAUNCH, effectiveLaunch, launchSettings } from "#agents/launch-settings";
@@ -491,6 +491,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
     await recordDelegationTiming(root, delegation);
   });
+  // Delegar es empezar a trabajarla: el fin de turno sigue con ella (SS1, 1.8.0).
+  await carryInitiative(root, session, delegation.initiative_id);
   // Admitida, y no antes: una delegación rechazada no deja un ciclo abierto ni congela su base.
   if (opensRun) {
     try {

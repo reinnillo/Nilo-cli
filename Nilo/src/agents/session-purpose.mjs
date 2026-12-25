@@ -5,6 +5,7 @@ import { harnessPaths, resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { agentPaths, readAgentSession } from "#agents/delegation-store";
 import { liveLeases, releaseLease, takeLease } from "#agents/relay-state";
+import { purposeOf } from "#agents/session-carry";
 import { listHumanGates } from "#work/human-gate";
 import { liveInitiativeIds, liveStreams } from "#work/work-plan";
 import { pausedStreams } from "#work/stream-paused";
@@ -37,15 +38,6 @@ function purposeError(code, detail) {
   return Object.assign(new Error(`${code}: ${detail}`), { code });
 }
 
-/** El propósito de una sesión ya leída: `work`, `consult` o null (sin decidir). */
-export async function purposeOf(root, session) {
-  if (!session) return "work";
-  if (session.unattended) return "work";
-  if (Object.hasOwn(session, "purpose")) return session.purpose;
-  if (session.initiative_id) return "work";
-  return Object.values(await liveLeases(root)).some((lease) => lease.holder === session.session_id) ? "work" : null;
-}
-
 /** El propósito de la sesión `sessionId` y su registro (null si Nilo no la abrió). */
 export async function sessionPurpose(root, sessionId) {
   const session = sessionId ? await readAgentSession(root, String(sessionId)) : null;
@@ -64,6 +56,14 @@ export const CLAIM_COMMAND = /(^|[\s;&|(])nilo(\.cmd|\.mjs)?\s+claim(\s|$)/;
 /** ¿Recibe trabajo esta sesión? Sin sesión (la CLI, la vista, wake) siempre. */
 export async function worksTheQueue(root, sessionId) {
   return !sessionId || (await sessionPurpose(root, sessionId)).purpose === "work";
+}
+
+/** Los frentes con trabajo abierto que no lleva nadie: ni está en pausa, ni es de `carried`, ni lo trabaja otra sesión viva (SS1, 1.8.0). */
+export async function unclaimedWork(root, carried) {
+  const leases = await liveLeases(root);
+  return (await liveStreams(root)).filter((stream) => !stream.paused)
+    .flatMap((stream) => stream.initiatives.filter((initiative) => initiative.open && !carried.includes(initiative.id) && !leases[initiative.id])
+      .map((initiative) => ({ id: initiative.id, title: initiative.title ?? initiative.id })));
 }
 
 /**

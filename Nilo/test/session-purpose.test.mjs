@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { sessionHook } from "#agents/agents";
 import { autonomyHook } from "#agents/relay";
-import { liveLeases, takeLease } from "#agents/relay-state";
+import { carriedInitiatives, liveLeases, releaseLease, takeLease } from "#agents/relay-state";
 import { setSessionPurpose } from "#agents/session-purpose";
 import { renderStatusline } from "#agents/statusline";
 import { toolDecision } from "#agents/tool-policy";
@@ -18,6 +18,10 @@ import { nextAction } from "#work/next";
 import { writeDecision } from "#work/reservations";
 import { SESSION_ENV } from "#work/planning-authority";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { addQuestions } from "#work/human-gate";
+import { claimHook, claimWorkItem, releaseClaim } from "#work/claims";
+import { addWorkItem, updateWorkItem } from "#work/work-items";
+import { createDelegation, startAgentSession } from "./support/simulated-delegation.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-proposito-${process.pid}`);
 const bin = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
@@ -42,10 +46,85 @@ async function fixture(t) {
   return { root, estate, finance };
 }
 
+/** Lo que declara quien planifica una initiative nueva. */
+const PLANNED = { initiativePurpose: "Atender el pedido nuevo", initiativeRelease: "Los documentos del pedido", phaseDeliverable: "El análisis", phaseExitCriteria: "Está escrito", blockScope: ["docs/**"] };
+
 const open = (root, sessionId, host = "claude", env = {}) => sessionHook({ project: root, host, env,
   input: { hook_event_name: "SessionStart", session_id: sessionId, source: "startup" } });
 const stop = (root, sessionId, env = {}) => autonomyHook({ project: root, env, input: { hook_event_name: "Stop", session_id: sessionId, stop_hook_active: false } });
 const leasesOf = async (root, sessionId) => Object.entries(await liveLeases(root)).filter(([, lease]) => lease.holder === sessionId).map(([id]) => id);
+
+test("SS1: Stop no empieza otra iniciativa cuando la propia espera al propietario", async (t) => {
+  const { root } = await fixture(t);
+  await open(root, "S-FINANZAS");
+  await setSessionPurpose({ project: root, sessionId: "S-FINANZAS", purpose: "work", env: {} });
+  await takeLease(root, "S-FINANZAS", { initiative: FINANCE });
+  await addQuestions(root, FINANCE, [{ header: "Decisión", question: "¿Seguimos?", options: [{ label: "Sí", description: "Continuar" }, { label: "No", description: "Parar" }] }], { source: "orchestrator" });
+  // La otra iniciativa queda disponible cuando su sesión termina.
+  await releaseLease(root, { holder: "S-ROADMAP" });
+  const result = await stop(root, "S-FINANZAS");
+  assert.notEqual(result.decision, "block");
+  assert.match(result.systemMessage, /no empieza sola otro trabajo.*pídelo/);
+  assert.deepEqual(await leasesOf(root, "S-FINANZAS"), [FINANCE]);
+  assert.deepEqual(await stop(root, "S-FINANZAS"), {}, "lo que queda fuera se nombra una vez, no en cada turno");
+});
+
+test("SS1: lo que lleva una sesión es lo que empezó: un lease vencido por un turno largo cuenta, y uno que soltó o que tomó otra no", async (t) => {
+  const { root } = await fixture(t);
+  await takeLease(root, "S-LARGA", { initiative: FINANCE });
+  const past = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  await writeFile(join(root, ".Nilo", "runtime", "relay", "leases.json"), JSON.stringify({ schema_version: "2.0.0",
+    initiatives: { [FINANCE]: { holder: "S-LARGA", unattended: null, taken_at: past, renewed_at: past, expires_at: past } } }), "utf8");
+  assert.deepEqual(await carriedInitiatives(root, "S-LARGA"), [FINANCE], "vencido y sin soltar, sigue siendo lo suyo");
+  await takeLease(root, "S-OTRA", { initiative: FINANCE });
+  assert.deepEqual(await carriedInitiatives(root, "S-LARGA"), []);
+  await releaseLease(root, { holder: "S-OTRA" });
+  assert.deepEqual(await carriedInitiatives(root, "S-OTRA"), []);
+});
+
+for (const host of ["claude", "codex"]) {
+  test(`SS1 (${host}): reclamar, delegar y planificar toman el lease sin esperar al Stop, sólo si está libre y en una sesión de trabajo`, async (t) => {
+    const { root, estate, finance } = await fixture(t);
+    const claimed = async (sessionId, unitId, extra = {}) => {
+      const claim = await claimWorkItem({ project: root, id: unitId, owner: "orchestrator", role: "orchestrator" });
+      const stdout = JSON.stringify({ claim_id: claim.claim_id });
+      await claimHook({ project: root, env: {}, input: { hook_event_name: "PostToolUse", session_id: sessionId, tool_input: { command: `nilo claim --id ${unitId} --owner orchestrator --role orchestrator` },
+        tool_response: host === "claude" ? { stdout, stderr: "" } : `Exit code: 0\n${stdout}`, ...extra } });
+      await releaseClaim({ project: root, id: unitId, claimId: claim.claim_id, owner: "orchestrator" });
+    };
+    await open(root, "S-A", host);
+    await claimed("S-A", finance.id);
+    assert.deepEqual(await leasesOf(root, "S-A"), [], "sin propósito no toma nada");
+    await setSessionPurpose({ project: root, sessionId: "S-A", purpose: "work", env: {} });
+    await claimed("S-DE-NADIE", finance.id);
+    assert.deepEqual(await leasesOf(root, "S-DE-NADIE"), [], "la sesión de un run externo no se queda la initiative de quien lo lanzó");
+    await claimed("S-A", finance.id);
+    assert.deepEqual(await leasesOf(root, "S-A"), [FINANCE]);
+    await claimed("S-A", estate.id);
+    assert.deepEqual(await leasesOf(root, "S-ROADMAP"), [ESTATE], "a otra sesión viva no se lo quita");
+
+    await open(root, "S-B", host);
+    await setSessionPurpose({ project: root, sessionId: "S-B", purpose: "work", env: {} });
+    const planned = await addWorkItem({ project: root, sessionId: "S-B", ...unit("pedido-nuevo", "el pedido nuevo del propietario", { id: "pedido", title: "Pedido" }),
+      ...PLANNED });
+    assert.deepEqual(await leasesOf(root, "S-B"), ["pedido-nuevo"], "quien planifica lo lleva");
+    assert.equal((await stop(root, "S-B")).decision, "block", "y el fin de turno sigue con ello");
+    await updateWorkItem(root, planned.id, { status: "DONE" });
+    await releaseLease(root, { holder: "S-A" });
+    const done = await stop(root, "S-B");
+    assert.notEqual(done.decision, "block", "cerrada su última initiative, para");
+    assert.deepEqual(await leasesOf(root, "S-A"), []);
+  });
+}
+
+test("SS1: delegar toma el lease de la initiative de lo delegado", async (t) => {
+  const { root } = await fixture(t);
+  await startAgentSession({ project: root, provider: "claude", sessionId: "S-DELEGA" });
+  await setSessionPurpose({ project: root, sessionId: "S-DELEGA", purpose: "work", env: {} });
+  const code = await addAuthorizedWorkItem({ project: root, ...unit(FINANCE, "revisar el cierre", undefined), assignedRole: "hack", phaseTitle: "Seguridad", phaseKind: "verificacion" });
+  await createDelegation({ project: root, sessionId: "S-DELEGA", id: code.id, role: "hack", agentId: "hack-1", objective: "Revisar el cierre contable entero" });
+  assert.deepEqual(await leasesOf(root, "S-DELEGA"), [FINANCE]);
+});
 
 for (const host of ["claude", "codex"]) {
   test(`SES1 (${host}): una sesión nueva recibe un resumen y ningún paso; en consulta no sigue, no toma frentes, no reclama ni escribe código`, async (t) => {

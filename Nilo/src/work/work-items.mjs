@@ -17,6 +17,7 @@ import { isClosed, isOpenStatus, UNIT_STATUSES } from "#work/unit-states";
 import { admitsField, needsPlanningAuthority, TREE_FIELDS, UNIT_SCHEMA_VERSION } from "#work/unit-fields";
 import { pathMatchesPattern, patternsIntersect, reviewCodeUnit, scopeFitsWorkSet, validateCodeUnit } from "#execution/code-unit";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
+import { carryInitiative } from "#agents/session-carry";
 import { assertExecutionProfile, deriveExecutionProfile, isTestPath, normalizeSemanticProfile, semanticOf } from "#work/execution-profile";
 import { PLAN_LINT_SIGNALS, assertPlanSignals, signalAdvisories, unitPlanSignals } from "#work/plan-lint";
 import { validateExternalContractsForUnit } from "#knowledge/external-service-contracts";
@@ -466,10 +467,13 @@ export async function addWorkItem({ project = ".", id, goal, risk, readSet = [],
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, touches: [initiativeId],
     adds: initiativeId });
   const declaration = streamTitle === undefined ? stream : { id: stream, title: streamTitle };
-  return createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, stream: declaration, requireStream: true, securityMode, securityPhase,
+  const created = await createWorkItem(root, { id, goal, risk, readSet, writeSet, acceptance, tests, initiativeId, initiativePurpose, initiativeRelease, stream: declaration, requireStream: true, securityMode, securityPhase,
     securitySurfaces, rollback, safeTest, assignedRole, dependsOn, kind, codeUnit, visual, deliverable, executionProfile, needsExternal, structureDecision, notes, phase, phaseTitle,
     phaseKind, phaseDeliverable, phaseExitCriteria, session, sessionTitle, sessionGoal, block, blockTitle, blockScope, dryRun,
     createdBy: creatorOf(planningActor(authority)) });
+  // Quien planifica una initiative la lleva (SS1, 1.8.0): el fin de turno sigue con ella.
+  if (!dryRun) await carryInitiative(root, authority.session, initiativeId ?? (await getWorkItem(root, created.id)).initiative_id);
+  return created;
 }
 
 /**
