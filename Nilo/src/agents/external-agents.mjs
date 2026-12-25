@@ -80,8 +80,10 @@ const DRAIN_MS = 2_000;
  *
  * Con `onLine` (CH1, 1.7.5) cada línea de su salida se entrega en cuanto llega y no
  * se acumula: `stdout` vuelve vacío, y guardar lo que haga falta es de quien escucha.
+ * Con `keepInput` (ML2, 1.8.0) la entrada sigue abierta tras `input`, y cerrarla es de
+ * quien recibe el proceso en `onSpawn`.
  */
-export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null, prefix = null } = {}) {
+export function runCli(command, args, { cwd, env = process.env, input = "", timeoutMs, onSpawn, onLine = null, prefix = null, keepInput = false } = {}) {
   const windows = process.platform === "win32";
   const unsafe = [command, ...args].find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en una línea de comandos`);
@@ -125,7 +127,7 @@ export function runCli(command, args, { cwd, env = process.env, input = "", time
       finish({ code, stdout, stderr, error: terminationError, timedOut });
     });
     child.stdin.on("error", () => {});
-    child.stdin.end(input);
+    if (keepInput) child.stdin.write(input); else child.stdin.end(input);
     onSpawn?.(child);
   });
 }

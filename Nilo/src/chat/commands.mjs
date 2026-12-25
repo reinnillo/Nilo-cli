@@ -173,9 +173,9 @@ export class Desk {
     await this.allowed(await readConversation(id, this.env));
     const images = await this.images(id, event);
     const text = event.foreign && event.text ? quoted(event.text) : event.text;
-    const { status } = await sendMessage(id, { text, key: event.key, images }, this.options);
+    const { status, live } = await sendMessage(id, { text, key: event.key, images }, this.options);
     if (this.threads && thread === null) this.state.loose = { conversation: id, at: new Date(this.now()).toISOString() };
-    if (status === "queued") this.outbox.say(this.state.conversations[id].thread, "Lo leerá en cuanto termine lo que está haciendo.");
+    if (status === "queued") this.outbox.say(this.state.conversations[id].thread, live ? "Lo leerá en cuanto acabe el paso que está dando." : "Lo leerá en cuanto termine lo que está haciendo.");
   }
 
   async images(id, event) {

@@ -30,7 +30,9 @@ import { dirname, join } from "node:path";
  * Con `--output-format stream-json` va contando como un turno de chat (CH1, 1.7.5): la sesión, un paso, lo que recibió y el
  * resultado; Codex con `FAKE_CLI_STEPS` cuenta también su orden. Cada arranque deja una línea en `calls.jsonl`. `FAKE_CLI_FACT`
  * es lo que contestan de una sesión: `missing` (no la guardaron) o `taken` (ya existe), una sola vez. `FAKE_CLI_CHILD` arranca
- * un hijo que dura y deja su pid en ese fichero.
+ * un hijo que dura y deja su pid en ese fichero. Con `--input-format stream-json` empieza con el primer mensaje y lee los
+ * demás como Claude 2.1.355 (ML2, 1.8.0): al acabar el paso o, si ya terminó, como otro encargo; cada uno deja una línea en
+ * `heard.jsonl`. `FAKE_CLI_DEAF` no lee ninguno.
  */
 const PROGRAM = String.raw`
 import { spawn } from "node:child_process";
@@ -63,10 +65,25 @@ if (args[0] === "login" && args[1] === "status") { console.log(loggedOut ? "Not 
 if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: !loggedOut, authMethod: "claude.ai", orgId: process.env.FAKE_CLI_ORG ?? process.env.CLAUDE_CONFIG_DIR ?? "org-default", ...(process.env.FAKE_CLI_EMAIL ? { email: process.env.FAKE_CLI_EMAIL } : {}) })); process.exit(0); }
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const resumed = args[0] === "exec" && args[1] === "resume" ? args.find((value) => /^[0-9a-f]{8}-[0-9a-f-]+$/.test(value)) ?? args[2] : after("--resume");
+const live = after("--input-format") === "stream-json";
+const inbox = [];
 let stdin = "";
+let begun = false;
+let closed = false;
+let wake = () => {};
+const begin = () => { if (!live || (!begun && inbox.length)) { begun = true; work(live ? inbox.shift() : { text: stdin }); } };
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { stdin += chunk; });
-process.stdin.on("end", async () => {
+process.stdin.on("data", (chunk) => {
+  stdin += chunk;
+  if (!live) return;
+  const lines = stdin.split("\n");
+  stdin = lines.pop();
+  for (const line of lines.filter(Boolean)) { const { uuid, message } = JSON.parse(line); inbox.push({ uuid, text: message.content.map((block) => block.text).join("") }); }
+  if (!begun) begin();
+  wake();
+});
+process.stdin.on("end", () => { closed = true; if (!live) begin(); wake(); });
+async function work({ uuid: first, text: stdin }) {
   const log = process.env.FAKE_CLI_LOG;
   if (log) { mkdirSync(log, { recursive: true }); writeFileSync(join(log, name + ".json"), JSON.stringify({ args, cwd: process.cwd(), stdin, pid: process.pid, run: process.env.NILO_EXTERNAL_RUN ?? null, role_agent: process.env.NILO_ROLE_AGENT ?? null, unattended: process.env.NILO_UNATTENDED ?? null, token: process.env.CLAUDE_CODE_OAUTH_TOKEN ? "set" : null,
     credentials: Object.fromEntries(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY"].filter((key) => process.env[key]).map((key) => [key, process.env[key]])),
@@ -83,9 +100,13 @@ process.stdin.on("end", async () => {
     process.exit(1);
   }
   if (streams) say({ type: "system", subtype: "init", session_id: after("--session-id") ?? resumed });
+  const replay = ({ uuid, text }) => say({ type: "user", isReplay: true, uuid, message: { role: "user", content: [{ type: "text", text }] } });
+  const hear = () => { if (!process.env.FAKE_CLI_DEAF) for (const message of inbox.splice(0)) { replay(message); if (log) appendFileSync(join(log, "heard.jsonl"), JSON.stringify({ pid: process.pid, text: message.text, at: Date.now() }) + "\n"); } };
+  if (live) replay({ uuid: first, text: stdin });
   if (process.env.FAKE_CLI_CHILD) writeFileSync(process.env.FAKE_CLI_CHILD, String(spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" }).pid));
   const sleep = Number(process.env.FAKE_CLI_SLEEP_MS ?? 0);
   if (sleep) await new Promise((done) => setTimeout(done, sleep));
+  if (live) hear();
   if (process.env.FAKE_CLI_WRITE) writeFileSync(resolve(process.env.FAKE_CLI_WRITE), "producido por " + name);
   const badToken = process.env.FAKE_CLI_BAD_TOKEN && (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "").includes(process.env.FAKE_CLI_BAD_TOKEN);
   const failure = badToken ? "auth" : process.env.FAKE_CLI_ERROR ?? null;
@@ -119,16 +140,22 @@ process.stdin.on("end", async () => {
       if (failure) say({ type: "assistant", parent_tool_use_id: null, error: "authentication_failed", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
       else say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: process.env.FAKE_CLI_SAYS ?? text }] } });
     }
-    console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
+    const result = () => console.log(JSON.stringify({ type: "result", subtype: failure ? "error_during_execution" : "success", is_error: Boolean(failure),
       api_error_status: status, result: text, session_id: after("--session-id") ?? resumed, num_turns: 2, duration_ms: 4200, total_cost_usd: 0.05,
       usage: { input_tokens: 5, cache_creation_input_tokens: 300, cache_read_input_tokens: 700, output_tokens: 40 },
       modelUsage: { "claude-opus-5-5": { inputTokens: 5, outputTokens: 40, cacheReadInputTokens: 700, cacheCreationInputTokens: 300, thinkingTokens: 0, costUSD: 0.049 },
         "claude-haiku-5-5": { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, thinkingTokens: 0, costUSD: 0.001 } } }));
+    result();
+    while (live && !failure) {
+      if (inbox.length && !process.env.FAKE_CLI_DEAF) { hear(); say({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "atiendo lo último" }] } }); result(); }
+      else if (closed) break;
+      else await new Promise((done) => { wake = done; });
+    }
   } else console.log("salida de " + name);
   console.error("progreso de " + name);
   if (process.env.FAKE_CLI_STDERR) console.error(process.env.FAKE_CLI_STDERR);
   process.exit(failure ? 1 : Number(process.env.FAKE_CLI_EXIT ?? 0));
-});
+}
 `;
 
 /** Un directorio con las CLIs falsas `names` y un entorno cuyo PATH sólo las encuentra a ellas (y lo que el sistema necesita). */

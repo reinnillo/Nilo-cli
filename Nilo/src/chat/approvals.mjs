@@ -94,7 +94,7 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
     }
     if (status === "allowed") return runOrder(order, { ...context, wall: wall() });
     if (status === "pending") return { code: 75, stdout: "", stderr: "El propietario aún no contesta. La petición sigue en su chat: si la permite, Nilo ejecuta la orden y te llega el resultado. No la repitas; termina diciendo qué falta.\n" };
-    return no(status === "denied" ? "El propietario no lo permite. No lo intentes de otra forma." : "El propietario escribió otra cosa en vez de permitirlo. No repitas la orden: termina y te llegará su mensaje.");
+    return no(status === "denied" ? "El propietario no lo permite. No lo intentes de otra forma." : "El propietario escribió otra cosa en vez de permitirlo. No repitas la orden: te llega su mensaje, o termina para recibirlo.");
   };
 }
 

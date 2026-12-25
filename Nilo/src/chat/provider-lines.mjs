@@ -15,6 +15,12 @@ import { SECRET_RULES } from "#chat/secrets";
  *   sesión que no guardó, o crear una que ya existe. Con eso se sabe si una sesión
  *   quedó a medias, sin suponerlo.
  *
+ * - `live`, si la CLI recibe mensajes mientras trabaja (ML2, 1.8.0): `message` los
+ *   escribe con su código, `confirms` dice cuál acaba de leer el agente, `ends` si acabó
+ *   con lo que tenía, y `joined` junta en una las cuentas que dio en el mismo proceso.
+ *   Claude los lee al acabar la herramienta en marcha, comprobado con 2.1.355 el
+ *   2026-12-25: `usage` y `num_turns` son de cada final; `modelUsage` y el coste, de todos.
+ *
  * Contrastado el 2026-12-24 con Claude Code 2.1.355 y 2.1.357, y Codex 0.178.0.
  */
 
@@ -49,7 +55,7 @@ export const chatPermissions = (walled) => (walled ? {
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({
-    args: ({ session, started, settings, walled }) => ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", walled ? "acceptEdits" : "dontAsk",
+    args: ({ session, started, settings, walled }) => ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", walled ? "acceptEdits" : "dontAsk",
       "--settings", settings, started ? "--resume" : "--session-id", session],
     input: attached,
     read(event) {
@@ -61,6 +67,16 @@ export const CHAT_LINES = Object.freeze({
         : block.type === "tool_use" ? [{ kind: "step", text: describe(block.name, block.input) }] : []));
     },
     keeps: (event) => event.type === "result",
+    live: Object.freeze({
+      message: (uuid, prompt) => `${JSON.stringify({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text: prompt }] } })}\n`,
+      confirms: (event) => (event.type === "user" && event.isReplay ? event.uuid ?? null : null),
+      ends: (event) => (event.type === "result" ? { failed: event.is_error === true } : null),
+      joined(events) {
+        const last = events.at(-1);
+        const total = (key) => events.reduce((sum, event) => sum + (event[key] ?? 0), 0);
+        return last && events.length > 1 ? { ...last, num_turns: total("num_turns"), duration_ms: total("duration_ms") } : last;
+      },
+    }),
     missing: /No conversation found with session ID/i,
     taken: /Session ID \S+ is already in use/i,
   }),

@@ -13,6 +13,7 @@ import { providerPause } from "#agents/external-providers";
 import { readUsage } from "#runtime/usage-ledger";
 import { detachNilo } from "#agents/external-agents";
 import { chatPaths, conversationDirectory, listConversations, messagesSince, readConversation, receiveMessage, updateConversation } from "#chat/conversation";
+import { CHAT_LINES } from "#chat/provider-lines";
 import { changeAccount, openConversation, recoverTurns, runTurn, sendMessage, stopConversation, stopTurn, turnAlive } from "#chat/turn";
 import { fakeClis } from "./support/fake-cli.mjs";
 
@@ -46,11 +47,13 @@ async function scene(t, extra = {}) {
   await mkdir(accounts, { recursive: true });
   const connect = (name, line) => writeFile(join(accounts, `${name}.env`), `${line}\n`);
   /** El turno corre en este proceso: lo que se prueba es lo que hace, no cómo se desacopla. */
-  const detach = async (args) => { running.push(runTurn({ conversationId: args[2], env, beatMs: 50, pollMs: 50 })); running.at(-1).catch(() => {}); };
+  const detach = async (args) => { running.push(runTurn({ conversationId: args[2], env, beatMs: 50, pollMs: 50, unreadMs: 500 })); running.at(-1).catch(() => {}); };
   const send = (id, text, more = {}) => sendMessage(id, { text, ...more }, { env, detach });
   const settle = () => Promise.all(running.splice(0));
   const calls = async () => (await readFile(join(env.FAKE_CLI_LOG, "calls.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-  return { directory, env, root: await install("proyecto"), install, connect, send, settle, calls, detach, read: (id) => readConversation(id, env) };
+  /** Lo que la CLI leyó a mitad de un turno. */
+  const heard = async () => (await readFile(join(env.FAKE_CLI_LOG, "heard.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  return { directory, env, heard, root: await install("proyecto"), install, connect, send, settle, calls, detach, read: (id) => readConversation(id, env) };
 }
 const said = (conversation, role) => conversation.messages.filter((message) => message.role === role).map((message) => message.text);
 
@@ -91,9 +94,9 @@ for (const provider of ["claude", "codex"]) {
   });
 }
 
-test("lo que se escribe mientras trabaja lo recibe el mismo proceso al terminar", async (t) => {
+test("lo que se escribe mientras Codex trabaja lo recibe el mismo turno al terminar", async (t) => {
   const data = await scene(t, { FAKE_CLI_SLEEP_MS: "700" });
-  const { id } = await openConversation({ project: data.root, env: data.env });
+  const { id } = await openConversation({ project: data.root, provider: "codex", env: data.env });
   await data.send(id, "Primero");
   await until(async () => (await data.calls()).length === 1, "la primera llamada");
   assert.equal((await data.send(id, "Segundo")).status, "queued");
@@ -103,6 +106,51 @@ test("lo que se escribe mientras trabaja lo recibe el mismo proceso al terminar"
   assert.equal(calls.length, 2);
   assert.match(calls[1].stdin, /Segundo\n\nTercero/);
   assert.equal((await data.read(id)).turn, null);
+});
+
+test("ML2: lo que se escribe mientras Claude trabaja le llega al acabar el paso, en el mismo proceso y una vez", async (t) => {
+  const data = await scene(t, { FAKE_CLI_SLEEP_MS: "2500" });
+  const { id } = await openConversation({ project: data.root, env: data.env });
+  assert.deepEqual([(await data.send(id, "Arregla el carrito")).status], ["started"]);
+  await until(async () => (await data.calls()).length === 1, "que empiece");
+  const queued = await data.send(id, "Mejor en azul");
+  assert.deepEqual([queued.status, queued.live], ["queued", true]);
+  await data.settle();
+  assert.equal((await data.calls()).length, 1, "no hizo falta otro proceso");
+  assert.deepEqual((await data.heard()).map(({ text }) => text), ["Mejor en azul"]);
+  const conversation = await data.read(id);
+  const message = conversation.messages.find(({ seq }) => seq === queued.seq);
+  assert.equal(message.turn, conversation.last_turn.id);
+  assert.ok(Date.parse(message.read_at) >= Date.parse(message.at));
+  assert.equal(conversation.last_turn.status, "COMPLETED");
+
+  // Lo que llega justo cuando termina ni se pierde ni se repite, y el gasto se cuenta una vez.
+  data.env.FAKE_CLI_SLEEP_MS = "150";
+  const texts = Array.from({ length: 12 }, (_, index) => `mensaje-${index}.`);
+  for (const text of texts) { await data.send(id, text); await new Promise((done) => { setTimeout(done, 60); }); }
+  await until(async () => (await data.read(id)).turn === null, "que acabe");
+  await data.settle();
+  const everything = [...(await data.calls()).slice(1).map((call) => call.stdin), ...(await data.heard()).map(({ text }) => text)].join("\n");
+  for (const text of texts) assert.equal(everything.split(text).length - 1, 1, text);
+  assert.equal((await data.read(id)).messages.filter((entry) => entry.role === "user" && !entry.turn).length, 0);
+});
+
+test("ML2: el gasto de varios encargos en un proceso no se suma dos veces, y lo que la CLI no lee sigue pendiente", async (t) => {
+  const { live } = CHAT_LINES.claude;
+  const ended = [{ type: "result", num_turns: 3, duration_ms: 10, total_cost_usd: 1, modelUsage: { m: { inputTokens: 5, outputTokens: 1 } } }, { type: "result", num_turns: 1, duration_ms: 5, total_cost_usd: 1.5, modelUsage: { m: { inputTokens: 7, outputTokens: 2 } } }];
+  assert.deepEqual([live.joined(ended).num_turns, live.joined(ended).duration_ms, live.joined(ended).total_cost_usd, live.joined([])], [4, 15, 1.5, undefined]);
+
+  const data = await scene(t, { FAKE_CLI_SLEEP_MS: "1200", FAKE_CLI_DEAF: "1" });
+  const { id } = await openConversation({ project: data.root, env: data.env });
+  await data.send(id, "Uno");
+  await until(async () => (await data.calls()).length === 1, "que empiece");
+  await data.send(id, "Dos");
+  await until(async () => (await data.calls()).length === 2, "que lo reciba como siempre");
+  await data.settle();
+  const calls = await data.calls();
+  assert.deepEqual([calls.length, (await data.heard()).length], [2, 0]);
+  assert.match(calls[1].stdin, /Dos$/);
+  assert.equal((await data.read(id)).last_turn.status, "COMPLETED");
 });
 
 test("en un proyecto trabaja una conversación a la vez, y dos proyectos a la vez", async (t) => {

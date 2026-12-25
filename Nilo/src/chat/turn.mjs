@@ -42,6 +42,10 @@ import { readUsage, recordUsage } from "#runtime/usage-ledger";
  * fichero por turno que sólo escribe su proceso y que quita al terminar: así uno que
  * acaba no pisa el del que empieza.
  *
+ * Lo que él escribe durante el turno le llega al agente al acabar el paso en marcha, si
+ * su CLI lo admite (ML2, 1.8.0), y si no en cuanto termina. Se da por recibido cuando la
+ * CLI lo confirma: lo que no llegó a leer sigue pendiente.
+ *
  * En Linux trabaja encerrado en su proyecto (`#chat/wall`), y lo que sale de él pasa
  * por el propietario (`#chat/approvals`). Donde el encierro no arranca, sólo consulta.
  */
@@ -52,6 +56,8 @@ const POLL_MS = 1_000;
 const PERSIST_MS = 10_000;
 /** Lo que tarda como mucho en arrancar el proceso de un turno antes de darlo por perdido. */
 const STARTING_MS = 60_000;
+/** Cuánto se espera, ya terminado, a que la CLI empiece con lo último que se le mandó (ML2, 1.8.0). */
+const UNREAD_MS = 60_000;
 export const TURN_LIMIT_MS = 3 * 60 * 60_000;
 const ERROR_CHARS = 600;
 /** Lo que se repite de cada mensaje que queda guardado al parar. */
@@ -181,7 +187,7 @@ async function deliver(id, accept, { env = process.env, detach = detachNilo, now
   const outcome = await updateConversation(id, async (conversation) => {
     const { received, ...answered } = await accept(conversation, now);
     if (!received) return answered;
-    if (await turnAlive(conversation, { env })) return { status: "queued", seq: received.seq, turn_id: conversation.turn.id };
+    if (await turnAlive(conversation, { env })) return { status: "queued", seq: received.seq, turn_id: conversation.turn.id, live: Boolean(CHAT_LINES[conversation.provider].live) && conversation.turn.status === "RUNNING" };
     if (conversation.turn) closeLostTurn(conversation);
     const at = new Date().toISOString();
     conversation.turn = { id: turnId, status: "QUEUED", started_at: at };
@@ -258,7 +264,7 @@ const chatGuide = ({ available: walled, covered = [], exposed = [] }) => [
     "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan.",
     "Si algo necesita salir de ahí (reiniciar un servicio, Docker), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
-    "No puedes crear repositorios en GitHub, así que no lo ofrezcas: si el proyecto no tiene remoto, pídele que lo cree vacío en github.com/new y te mande su dirección.",
+    "Si el proyecto no está en GitHub y quiere subirlo, propónselo con `gh repo create NOMBRE --private` (o --public si lo pide él, y --description): ve la cuenta y el nombre antes de permitirlo. Después añade el remoto y sube.",
     ...(covered.length ? [`Los ficheros con claves están tapados y no se pueden leer: ${covered.slice(0, 20).join(", ")}. Si unas pruebas fallan por eso, no lo rodees: dile que puede permitirlo en ese equipo, en la carpeta del proyecto, con \`nilo chat:project --secrets\`.`] : []),
     `No leas ni enseñes ${exposed.length ? exposed.slice(0, 20).join(", ") : "los ficheros .env"}${covered.length && !exposed.length ? "" : ": los programas del proyecto sí los usan"}.]`,
   ] : ["En este turno sólo puedes consultar: no cambies archivos ni hagas commits. Si te pide un cambio, dile qué harías.]"]),
@@ -271,12 +277,12 @@ const relativeTo = (root, path) => relative(root, path).split(sep).join("/");
  * sitio en el proyecto, le da al agente lo que el propietario escribió, cuenta lo
  * que hace y sigue mientras queden mensajes sin recibir.
  */
-export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, enclose = openWall } = {}) {
+export async function runTurn({ conversationId: id, env = process.env, beatMs = BEAT_MS, pollMs = POLL_MS, limitMs = TURN_LIMIT_MS, waitMs = undefined, unreadMs = UNREAD_MS, enclose = openWall } = {}) {
   const opened = await readConversation(id, env);
   const queued = opened.turn ? await readTurn(id, opened.turn.id, env) : null;
   if (!queued || queued.runner) throw new Error(`CHAT-TURN-TAKEN: el turno de ${id} ya tiene quien lo lleve o ya terminó`);
   const root = opened.project;
-  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, enclose };
+  const turn = { id, turnId: opened.turn.id, root, env, beatMs, limitMs, record: { ...queued, runner: runnerOf(env), heartbeat_at: new Date().toISOString() }, written: 0, waitMs, unreadMs, enclose };
   await persistTurn(turn, turn.record, { force: true });
   const beating = setInterval(() => { persistTurn(turn, { ...turn.record, heartbeat_at: new Date().toISOString() }).catch(() => {}); }, PERSIST_MS);
   const stopped = () => exists(stopPath(id, turn.turnId, env));
@@ -420,6 +426,57 @@ async function converse(turn) {
   return closeRun(turn, batch, run);
 }
 
+/** Lo que el agente acaba de leer a mitad del turno. */
+const receiveNow = ({ id, turnId, env }, seqs) => updateConversation(id, (conversation) => {
+  for (const message of conversation.messages) if (seqs.includes(message.seq) && !message.withdrawn) { message.turn = turnId; message.read_at = new Date().toISOString(); }
+}, env);
+
+/**
+ * La entrada de la CLI mientras trabaja (ML2, 1.8.0): `feed` le manda lo que él haya
+ * escrito, `hear` atiende sus confirmaciones y cierra la entrada cuando acabó y no le
+ * queda nada por leer. Un permiso concedido no va por aquí: antes hay que correrlo.
+ */
+function talkWhileWorking({ turn, lines: { live, input }, bring, received }) {
+  const { id, env } = turn;
+  const sent = new Map();
+  let stdin = null;
+  let ended = null;
+  let feeding = null;
+  const close = () => { stdin?.end(); stdin = null; };
+  const unread = () => [...sent.values()].some((entry) => !entry.read);
+  const pass = async () => {
+    if (!stdin) return;
+    const known = [...sent.values()].flatMap(({ seqs }) => seqs);
+    for (const message of pendingMessages(await readConversation(id, env))) {
+      if (message.granted || known.includes(message.seq)) continue;
+      const text = input(message.text, await bring(message.images ?? []));
+      if (!stdin) return;
+      const uuid = randomUUID();
+      sent.set(uuid, { seqs: [message.seq], read: false });
+      stdin.write(live.message(uuid, text));
+    }
+  };
+  // De uno en uno: el latido y el final no mandan dos veces lo mismo.
+  const feed = () => (feeding ??= pass().finally(() => { feeding = null; }));
+  const settle = async () => {
+    await feed();
+    if (ended !== null && (!unread() || Date.now() - ended > turn.unreadMs)) close();
+  };
+  return {
+    first: (prompt) => { const uuid = randomUUID(); sent.set(uuid, { seqs: [], read: false }); return live.message(uuid, prompt); },
+    open: (child) => { stdin = child.stdin; child.once("close", () => { stdin = null; }); },
+    feed: () => settle().catch(() => {}),
+    hear(event) {
+      const read = sent.get(live.confirms(event));
+      if (read) { read.read = true; ended = null; if (read.seqs.length) received(read.seqs); }
+      const end = live.ends(event);
+      if (!end) return;
+      ended = Date.now();
+      if (end.failed) close(); else settle().catch(close);
+    },
+  };
+}
+
 /** Arranca la CLI con la cuenta de la conversación y guarda lo que va diciendo, en orden. */
 async function launch(turn, batch) {
   const { id, root, env } = turn;
@@ -432,15 +489,20 @@ async function launch(turn, batch) {
   const settings = join(directory, "settings.json");
   const walled = turn.wall.available;
   await writeJsonAtomic(settings, { permissions: chatPermissions(walled) });
-  const images = [];
-  for (const image of batch.images) { await copyFile(image, join(directory, basename(image))); images.push(relativeTo(root, join(directory, basename(image)))); }
+  const bring = async (paths) => {
+    for (const image of paths) await copyFile(image, join(directory, basename(image)));
+    return paths.map((image) => relativeTo(root, join(directory, basename(image))));
+  };
+  const images = await bring(batch.images);
   const own = await accountEnvironment(batch.provider, parseAccount(batch.account).name, env);
   let queue = updateConversation(id, (conversation) => { conversation.provider_session = session; conversation.session_started = batch.started; }, env);
   const kept = [];
+  const talk = lines.live ? talkWhileWorking({ turn, lines, bring, received: (seqs) => { queue = queue.then(() => receiveNow(turn, seqs)); queue.catch(() => {}); } }) : null;
   const onLine = (line) => {
     const event = parseLine(line);
     if (!event) return;
-    if (lines.keeps(event)) kept.push(line);
+    if (lines.keeps(event)) kept.push(event);
+    talk?.hear(event);
     const heard = lines.read(event);
     if (!heard.length) return;
     queue = queue.then(() => updateConversation(id, (conversation) => {
@@ -453,19 +515,25 @@ async function launch(turn, batch) {
     queue.catch(() => {});
   };
   const supervisor = superviseProcess({ ...turn.record, provider: batch.provider, status: "RUNNING" }, { root, persist: (snapshot) => persistTurn(turn, snapshot), beatMs: turn.beatMs,
-    onBeat: async () => ((await exists(stopPath(id, turn.turnId, env))) ? { by: "stop" } : null) });
+    onBeat: async () => {
+      if (await exists(stopPath(id, turn.turnId, env))) return { by: "stop" };
+      await talk?.feed();
+      return null;
+    } });
+  const prompt = `${chatGuide(turn.wall)}\n\n${batch.text}`;
   let result;
   let record;
   try {
     result = await runCli(agent.command, lines.args({ session, started: batch.started, settings: relativeTo(root, settings), images, walled }), {
       cwd: root, env: { ...(walled ? { ...wallEnvironment(own.env), ...turn.wall.environment } : own.env), [CHAT_ENV]: id }, ...(walled ? { prefix: turn.wall.agent() } : {}),
-      input: lines.input(`${chatGuide(turn.wall)}\n\n${batch.text}`, images), timeoutMs: turn.limitMs, onSpawn: (child) => supervisor.attach(child), onLine });
+      input: talk ? talk.first(lines.input(prompt, images)) : lines.input(prompt, images), keepInput: Boolean(talk), timeoutMs: turn.limitMs, onSpawn: (child) => { supervisor.attach(child); talk?.open(child); }, onLine });
   } finally {
     record = await supervisor.stop();
     await rm(directory, { recursive: true, force: true });
   }
   await queue;
-  const stdout = kept.join("\n");
+  const ended = lines.live ? [lines.live.joined(kept)].filter(Boolean) : kept;
+  const stdout = ended.map((event) => JSON.stringify(event)).join("\n");
   return { session, own, record, result: { ...result, stdout }, stdout, structured: parseStructured(agent.output.format, stdout) };
 }
 
