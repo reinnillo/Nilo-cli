@@ -1,38 +1,38 @@
-# Guía: depurar un ciclo escalado
+# Guide: debugging an escalated cycle
 
-- Un bloque que falló en la comprobación conjunta (la suite del proyecto o la aceptación de una unit ya cerrada, con
-  la última entrega) queda `BLOCKED` (`code:block:show` da
-  `ready: debug` y `suite_failures`). Ninguna unit gastó ronda. Toma el bloque con
-  `nilo claim --block BLOQUE --owner TU-ID --role debugger`, reproduce el fallo y registra
-  `nilo code:block:diagnose --block BLOQUE --agent-id TU-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
-  --culprit UNIT|preexisting`. Con una unit sin cerrar, el siguiente juicio le da el FAIL con tu diagnóstico. Con
-  `preexisting` (la suite ya fallaba sin el bloque), el fallo pasa a seguimiento de la sesión del orchestrator.
-- Mientras ese seguimiento siga abierto, otro bloque que falle en las mismas validaciones no necesita debugger:
-  `next` le da a la sesión `nilo code:block:diagnose --block BLOQUE --cite BLOQUE-CITADO --session-id ID` con las
-  dos salidas. Si es la misma falla, la cita; si no, delega el debugger como siempre.
+- A block that failed the joint check (the project's suite, or the acceptance of an already closed unit, with the last
+  delivery) stays `BLOCKED` (`code:block:show` gives `ready: debug` and `suite_failures`). No unit spent a round. Take
+  the block with `nilo claim --block BLOCK --owner YOUR-ID --role debugger`, reproduce the failure and record
+  `nilo code:block:diagnose --block BLOCK --agent-id YOUR-ID --claim-id UUID --delegation-id UUID --diagnosis PATH
+  --culprit UNIT|preexisting`. With an unclosed unit, the next judgment gives it the FAIL with your diagnosis. With
+  `preexisting` (the suite already failed without the block), the failure becomes follow-up work of the orchestrator
+  session.
+- While that follow-up is still open, another block that fails the same validations needs no debugger: `next` gives the
+  session `nilo code:block:diagnose --block BLOCK --cite CITED-BLOCK --session-id ID` with both outputs. If it is the
+  same failure, cite it; if not, delegate the debugger as usual.
 
-- `ESCALATED` y `DEBUGGING` dejan la unit en `BLOCKED` porque sólo el debugger continúa desde ahí. No es una
-  decisión del propietario: abre la tarea con `nilo code:run:debug:open --id UNIT`, reclama con
-  `--role debugger` y delega el diagnóstico. `nilo brief --role debugger --id UNIT` trae las rondas fallidas,
-  la clase, las hipótesis y los rangos de línea implicados.
-- A demanda: el developer, el auditor o el orchestrator abren la depuración sobre una unit en desarrollo o
-  esperando auditoría, en cualquier fase, riesgo o bloque, con `nilo code:run:debug:open --id UNIT
-  --claim-id UUID --reason TEXT`. Quien tiene el claim pasa su `--claim-id` y se suelta al abrir (el del
-  bloque si es del auditor). No gasta ronda. Cada run tiene 2 sesiones; con ellas gastadas, abrir otra
-  termina el run en `FAILED` y lo decide la sesión del orchestrator.
+- `ESCALATED` and `DEBUGGING` leave the unit `BLOCKED` because only the debugger continues from there. It is not an
+  owner decision: open the task with `nilo code:run:debug:open --id UNIT`, claim with `--role debugger` and delegate the
+  diagnosis. `nilo brief --role debugger --id UNIT` returns the failed rounds, the class, the hypotheses and the line
+  ranges involved.
+- On demand: the developer, the auditor or the orchestrator open debugging on a unit in development or waiting for
+  audit, at any phase, risk or block, with `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. Whoever
+  holds the claim passes their `--claim-id` and it is released on opening (the block's one if it is the auditor's). It
+  spends no round. Each run has 2 sessions; once they are spent, opening another ends the run in `FAILED` and the
+  orchestrator session decides it.
 - `nilo code:run:debug --id UNIT --agent-id AGENT_ID --claim-id UUID --delegation-id UUID --diagnosis PATH
-  --outcome DEVELOPING|AUDITING|FAILED`. El diagnóstico nombra causa, reproducción mínima y cambio propuesto. Su
-  PATH, como el de `code:block:diagnose`, es el que traen `next` y tu `launch_prompt`, dentro de `.Nilo/runtime/`:
-  no lo dejes en `/tmp` ni en la raíz.
-  La sesión vuelve a quien la pidió y suelta el claim del debugger.
-- `--outcome DEVELOPING` (sólo si se abrió en desarrollo) devuelve la unit al developer en la misma ronda,
-  con el diagnóstico en su brief. `--outcome AUDITING` (desde auditoría o escalación) la devuelve a
-  auditoría: lo que corrijas lo juzga el auditor independiente. El debugger no cierra el run.
-- `FAILED` cierra el ciclo y la sesión del orchestrator decide con los hallazgos y los diagnósticos del dossier
-  (`code:run:show`): enmienda el contrato (`work:update`) o lo mantiene (`decision:record`), y al
-  volver a delegar la unit se abre el ciclo nuevo. Un FAIL sin presupuesto tras la segunda sesión también lo deja en
-  sus manos.
-- El debugger sigue sujeto al alcance de la unit salvo una autorización explícita del orquestador
+  --outcome DEVELOPING|AUDITING|FAILED`. The diagnosis names the cause, a minimal reproduction and the proposed change.
+  Its PATH, like that of `code:block:diagnose`, is the one `next` and your `launch_prompt` give, inside
+  `.Nilo/runtime/`: do not leave it in `/tmp` or in the root.
+  The session goes back to whoever requested it and releases the debugger's claim.
+- `--outcome DEVELOPING` (only if it was opened in development) returns the unit to the developer in the same round,
+  with the diagnosis in their brief. `--outcome AUDITING` (from audit or escalation) returns it to audit: what you fix
+  is judged by the independent auditor. The debugger does not close the run.
+- `FAILED` closes the cycle and the orchestrator session decides with the dossier's findings and diagnoses
+  (`code:run:show`): it amends the contract (`work:update`) or keeps it (`decision:record`), and when the unit is
+  delegated again the new cycle opens. A FAIL with no budget left after the second session also leaves it in their
+  hands.
+- The debugger is still bound to the unit's scope unless the orchestrator explicitly authorizes otherwise
   (`--scope-authorization`).
-- Lo que cambió la unit es lo que cubre su reserva (su write-set y sus extensiones), frente a la base de su
-  candidato: lo que otra unit escribe en el mismo árbol no entra en su entrega.
+- What the unit changed is what its reservation covers (its write-set and its extensions), against its candidate's
+  base: what another unit writes in the same tree does not enter its delivery.

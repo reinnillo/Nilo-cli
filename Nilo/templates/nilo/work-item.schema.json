@@ -13,9 +13,9 @@
     "status": { "enum": ["READY", "IN_PROGRESS", "AWAITING_AUDIT", "AWAITING_SECURITY_RETEST", "BLOCKED", "DONE", "REMOVED"] },
     "risk": { "enum": ["docs", "low", "medium", "high", "critical", "l5"] },
     "kind": { "enum": ["general", "code"] },
-    "visual": { "type": "boolean", "description": "En kind=code: cambia lo que ve el usuario. false admite lógica en ui.paths sólo sin señales visuales; sin declarar conserva la reserva por rutas." },
+    "visual": { "type": "boolean", "description": "For kind=code: changes what the user sees. false allows logic in ui.paths only without visual signals; if undeclared, the path-based reservation stays." },
     "code_unit": { "$ref": "./code-unit.schema.json" },
-    "plan_signals": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["acceptance-broad", "acceptance-collision", "missing-dependency", "acceptance-template"] }, "description": "Las señales de la revisión del plan con que se registró la unit (ME1, 1.5.0). work:update no las cambia: nilo metrics:flow las compara con las de ahora." },
+    "plan_signals": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["acceptance-broad", "acceptance-collision", "missing-dependency", "acceptance-template"] }, "description": "Plan review signals the unit was registered with (ME1, 1.5.0). work:update doesn't change them: nilo metrics:flow compares them with the current ones." },
     "read_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "write_set": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "acceptance": { "type": "array", "items": { "type": "string", "minLength": 1 } },
@@ -35,7 +35,7 @@
       }
     },
     "assigned_role": { "type": ["string", "null"], "enum": [null, "orchestrator", "ui-ux", "developer", "auditor", "debugger", "hack", "explorer"] },
-    "depends_on": { "type": "array", "description": "Units de las que depende: la unit espera a que se terminen.", "items": { "type": "string",
+    "depends_on": { "type": "array", "description": "Units it depends on: the unit waits for them to finish.", "items": { "type": "string",
       "pattern":"^(?:(?:(?=[a-zA-Z0-9-]{3,80}(?![a-zA-Z0-9-]))[a-z][a-zA-Z0-9]*(?:-[a-zA-Z0-9]+)*|[A-Z0-9][A-Z0-9._-]{2,79})/U-\\d{3,}|[A-Z0-9][A-Z0-9._-]{2,79})$" }, "uniqueItems": true },
     "security": {
       "oneOf": [
@@ -56,19 +56,19 @@
         }
       ]
     },
-    "human_gate": { "type": ["string", "null"], "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
+    "human_gate": { "type": ["string", "null"], "description": "Legacy and read-only: nothing reads or writes it anymore; upgrade converts it in open units and keeps it in closed ones" },
     "deliverable": { "enum": ["code", "report", null] },
     "notes": {
-      "description": "Las notas que la unit resuelve (1.4.0): la nota pasa a en trabajo y queda resuelta cuando todas las units que la citan están DONE.",
+      "description": "Notes the unit resolves (1.4.0): the note moves to in progress and is resolved when all units citing it are DONE.",
       "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^N-[0-9]{3,}$" }
     },
     "structure_decision": {
-      "description": "Por qué no se reorganiza antes el archivo que acumula (hallazgo de estructura abierto) que la unit toca: lo decide y registra la sesión del orchestrator al planificar, sin firma del propietario.",
+      "description": "Why the accumulating file (open structure finding) the unit touches is not reorganized first: the orchestrator session decides and records it when planning, with no owner signature.",
       "type": "object", "additionalProperties": false, "required": ["decision", "decided_at"],
       "properties": { "decision": { "type": "string", "minLength": 12 }, "decided_at": { "type": "string", "minLength": 1 } }
     },
     "needs_external": {
-      "description": "Lo que la unit necesita de otro proveedor: next propone el run antes de delegar su rol.",
+      "description": "What the unit needs from another provider: next proposes the run before delegating its role.",
       "oneOf": [
         { "type": "null" },
         {
@@ -77,7 +77,7 @@
           "required": ["capability", "required", "purpose"],
           "properties": {
             "capability": { "enum": ["image-generation", "long-context", "long-reasoning", "code-review"] },
-            "required": { "type": "boolean", "description": "true: sin el insumo la unit espera; false: sigue sin él, con la decisión registrada" },
+            "required": { "type": "boolean", "description": "true: without the input the unit waits; false: it continues without it, with the decision recorded" },
             "purpose": { "type": "string", "minLength": 12 }
           }
         }
@@ -98,9 +98,9 @@
         "acceptance": { "type": "object", "additionalProperties": false, "required": ["deterministic", "commands"],
           "properties": { "deterministic": { "type": "boolean" },
             "commands": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "isolated": { "description": "Por qué la aceptación no lee lo que cambian las demás units (PL1, 1.5.0): justifica acceptance-broad y acceptance-collision, y el lote la lanza junto a otra con el mismo comando.",
+            "isolated": { "description": "Why the acceptance does not read what the other units change (PL1, 1.5.0): justifies acceptance-broad and acceptance-collision, and the batch launches it alongside another with the same command.",
               "type": "object", "additionalProperties": false, "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 12 } } } } },
-        "independent_of": { "description": "Units de la initiative cuyo write-set lee sin depender de ellas, con el motivo (PL1, 1.5.0): justifica missing-dependency.",
+        "independent_of": { "description": "Units in the initiative whose write-set it reads without depending on them, with the reason (PL1, 1.5.0): justifies missing-dependency.",
           "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["unit", "reason"],
             "properties": { "unit": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 12 } } } },
         "ambiguity": { "enum": ["low", "medium", "high"] },
@@ -111,7 +111,7 @@
       }
     },
     "awaiting_owner": {
-      "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas",
+      "description": "Legacy and read-only: nothing reads or writes it anymore; upgrade converts it in open units and keeps it in closed ones",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false,
@@ -121,16 +121,16 @@
             "human_gate": { "type": "string" } } }
       ]
     },
-    "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Heredado y de sólo lectura: ya nadie lo lee ni lo escribe; upgrade lo convierte en las units abiertas y lo conserva en las cerradas" },
+    "owner_decisions": { "type": "array", "items": { "type": "object" }, "description": "Legacy and read-only: nothing reads or writes it anymore; upgrade converts it in open units and keeps it in closed ones" },
     "decisions": { "type": "array", "items": { "type": "object", "required": ["role", "agent_id", "decision", "decided_at"],
-      "properties": { "role": { "enum": ["orchestrator", "planner", "architect", "owner"], "description": "orchestrator, con session_id; en decisiones viejas, planner con delegation_id, architect, y owner en las que convirtió upgrade" },
+      "properties": { "role": { "enum": ["orchestrator", "planner", "architect", "owner"], "description": "orchestrator, with session_id; in old decisions, planner with delegation_id, architect, and owner in those upgrade converted" },
         "session_id": { "type": "string" },
         "agent_id": { "type": "string" }, "delegation_id": { "type": "string" }, "decision": { "type": "string", "minLength": 12 },
         "migrated_from": { "const": "owner_decisions" },
         "decided_at": { "type": "string", "format": "date-time" } } } },
     "changes": {
       "type": "array",
-      "description": "Constancia de work:update, una entrada por cambio y sólo crece: los campos que cambiaron, sus valores anteriores, la razón, quien planifica (la sesión del orchestrator; en las viejas, el planner) y el run al que afectó. upgrade trae aquí las de work:amend (contract_amendments) y work:risk (risk_corrections) viejas, con su registro original en migrated_from.",
+      "description": "work:update record, one entry per change and append-only: the fields that changed, their previous values, the reason, who plans (the orchestrator session; in old ones, the planner) and the run affected. upgrade brings here the old work:amend (contract_amendments) and work:risk (risk_corrections) ones, with their original record in migrated_from.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -142,12 +142,12 @@
           "to_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "reason": { "type": "string", "minLength": 12 },
           "agent_id": { "type": "string", "minLength": 1 },
-          "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null en una entrada migrada que no la guardaba (work:risk nunca la guardó) o en la del orchestrator, que firma con session_id" },
-          "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que cambió una unit que escribió él" },
+          "delegation_id": { "type": ["string", "null"], "minLength": 1, "description": "null in a migrated entry that didn't keep it (work:risk never did) or in the orchestrator's, which signs with session_id" },
+          "session_id": { "type": "string", "minLength": 1, "description": "The orchestrator session that changed a unit it wrote itself" },
           "changed_at": { "type": "string", "format": "date-time" },
           "status_when_changed": { "type": "string" },
           "migrated_from": {
-            "description": "Sólo en una entrada que convirtió upgrade: de qué constancia venía y su registro tal cual. Sus hashes son los de ese registro: los de work:amend cubren el contrato entero, el que guardó el run que cerró.",
+            "description": "Only in an entry upgrade converted: which record it came from and the record as is. Its hashes are that record's: work:amend ones cover the whole contract, the one saved by the run it closed.",
             "type": "object", "additionalProperties": false, "required": ["record", "entry"],
             "properties": { "record": { "enum": ["contract_amendments", "risk_corrections"] }, "entry": { "type": "object" } }
           },
@@ -162,7 +162,7 @@
       }
     },
     "removal": {
-      "description": "Constancia de work:remove: por qué y quién retiró la unit, desde qué estado, el run que cerró y las rutas de su reserva con cambios sin commitear. Sólo en una unit REMOVED.",
+      "description": "work:remove record: why and who removed the unit, from what state, the run it closed and the paths in its reservation with uncommitted changes. Only on a REMOVED unit.",
       "type": "object",
       "additionalProperties": false,
       "required": ["reason", "agent_id", "removed_at", "status_when_removed", "run", "working_tree_changes"],
@@ -170,8 +170,8 @@
       "properties": {
         "reason": { "type": "string", "minLength": 12 },
         "agent_id": { "type": "string", "minLength": 1 },
-        "delegation_id": { "type": "string", "minLength": 1, "description": "La delegación del planner que la retiró, en registros viejos; ahora la retira la sesión y queda session_id" },
-        "session_id": { "type": "string", "minLength": 1, "description": "La sesión del orchestrator que retiró una unit que escribió él" },
+        "delegation_id": { "type": "string", "minLength": 1, "description": "The delegation of the planner that removed it, in old records; now the session removes it and session_id remains" },
+        "session_id": { "type": "string", "minLength": 1, "description": "The orchestrator session that removed a unit it wrote itself" },
         "removed_at": { "type": "string", "format": "date-time" },
         "status_when_removed": { "enum": ["READY", "IN_PROGRESS", "BLOCKED"] },
         "run": {
@@ -182,11 +182,11 @@
           ]
         },
         "working_tree_changes": { "type": "array", "items": { "type": "string" } },
-        "moved_to": { "type": "string", "minLength": 1, "description": "La unit que la sustituye en otra initiative, cuando la retiró work:split (PL2, 1.4.1)" }
+        "moved_to": { "type": "string", "minLength": 1, "description": "The unit replacing it in another initiative, when work:split removed it (PL2, 1.4.1)" }
       }
     },
     "moved_from": {
-      "description": "De qué unit viene la que work:split recreó en otra initiative (PL2, 1.4.1): su referencia, su initiative, por qué y cuándo.",
+      "description": "Which unit the one work:split recreated in another initiative comes from (PL2, 1.4.1): its reference, its initiative, why and when.",
       "type": "object",
       "additionalProperties": false,
       "required": ["work_item_id", "initiative_id", "reason", "moved_at"],
@@ -198,7 +198,7 @@
       }
     },
     "created_by": {
-      "description": "Quién creó la unit, de la autoridad que work:add comprobó: la sesión del orchestrator; en las viejas, el planner con su delegación. null: no se sabe. El instante es created_at.",
+      "description": "Who created the unit, from the authority work:add verified: the orchestrator session; in old ones, the planner with its delegation. null: unknown. The time is created_at.",
       "oneOf": [
         { "type": "null" },
         { "type": "object", "additionalProperties": false, "required": ["agent_id", "delegation_id", "planning_context"],

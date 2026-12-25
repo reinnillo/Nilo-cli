@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile } from "#agents/roles";
 import { projectRoleProfile } from "#agents/model-profile";
-import { t } from "#core/texts";
+import { t, toAgent } from "#core/texts";
 
 /**
  * Perfiles nativos de subagente de Claude Code (M3, 14.0.0): `.claude/agents/nilo-<rol>.md`.
@@ -38,7 +38,7 @@ async function expectedProfiles(root) {
     const prompt = await readText(join(root, ".Nilo", "prompts", `${role}.md`));
     if (prompt === null) { missing.push(role); continue; }
     const content = [
-      "---", `name: ${nativeProfileName(role)}`, t`description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`,
+      "---", `name: ${nativeProfileName(role)}`, toAgent(() => t`description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`),
       `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
       GENERATED_PROFILE_MARKER, "", prompt.trimEnd(), "",
     ].join("\n");

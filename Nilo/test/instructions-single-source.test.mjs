@@ -27,7 +27,7 @@ async function assertSingleSource(root) {
   const agents = await readFile(join(root, "AGENTS.md"), "utf8");
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), CLAUDE_IMPORT, "CLAUDE.md sólo importa AGENTS.md");
   assert.equal(CLAUDE_IMPORT, "@AGENTS.md\n");
-  assert.match(agents, /## Tu rol/, "AGENTS.md lleva el adaptador entero");
+  assert.match(agents, /## Your role/, "AGENTS.md lleva el adaptador entero");
   assert.doesNotMatch(agents, /@AGENTS\.md/, "AGENTS.md no se importa a sí mismo");
 }
 

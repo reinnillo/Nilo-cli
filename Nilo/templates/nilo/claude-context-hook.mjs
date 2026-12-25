@@ -63,14 +63,14 @@ function runNilo(args, cwd, { input = null, budget = NEXT_TIME_BUDGET_MS } = {})
     child.stderr?.on("data", (chunk) => { stderr += chunk; });
     const timer = setTimeout(() => {
       child.kill();
-      resolve({ cause: `nilo ${args[1]} no respondió en ${budget / 1000} s, su presupuesto` });
+      resolve({ cause: { command: args[1], seconds: budget / 1000 } });
     }, budget);
     timer.unref();
-    child.on("error", (error) => { clearTimeout(timer); resolve({ cause: `nilo ${args[1]} no arrancó: ${error.message}` }); });
+    child.on("error", (error) => { clearTimeout(timer); resolve({ cause: { command: args[1], launch: error.message } }); });
     if (input !== null) child.stdin.on("error", () => {}).end(input);
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve(code === 0 ? { stdout } : { cause: `nilo ${args[1]} terminó con código ${code}${firstLine(stderr) ? `: ${firstLine(stderr)}` : ""}` });
+      resolve(code === 0 ? { stdout } : { cause: { command: args[1], code, detail: firstLine(stderr) } });
     });
   });
 }
@@ -157,19 +157,21 @@ const path = input.session_id ? cachePath(input.session_id) : null;
 let payload = null;
 let cause = result.cause ?? null;
 if (!cause) {
-  try { payload = JSON.parse(result.stdout); } catch { cause = `nilo next no devolvió JSON: ${firstLine(result.stdout) || "salida vacía"}`; }
+  try { payload = JSON.parse(result.stdout); } catch { cause = { output: firstLine(result.stdout) }; }
 }
 if (!payload) {
   // Sin estado no hay con qué callar: la caché se anula para que el
   // siguiente turno que lo consiga lo entregue completo.
-  await writeCache(path, { hash: null, event, at: new Date().toISOString(), error: cause });
-  process.stdout.write(JSON.stringify({ systemMessage: `Nilo: no se pudo recalcular el estado (${cause}).`,
+  const { stateUnavailable } = await import(pathToFileURL(join(dirname(dirname(CLI)), "src", "work", "state-notice.mjs")).href);
+  const said = stateUnavailable(cause);
+  await writeCache(path, { hash: null, event, at: new Date().toISOString(), error: said.agent });
+  process.stdout.write(JSON.stringify({ systemMessage: said.owner,
     hookSpecificOutput: { hookEventName: event, additionalContext: [
-      "<nilo-estado-no-disponible>",
-      `Nilo no pudo recalcular el estado del proyecto: ${cause}.`,
-      "Lo que recuerdas del estado puede estar desfasado. No infieras el paso: ejecuta `nilo next --session-id ID` con el id de tu sesión y, si vuelve a",
-      "fallar, repórtalo con `nilo harness:feedback --kind bug` con esta causa.",
-      "</nilo-estado-no-disponible>",
+      "<nilo-state-unavailable>",
+      `Nilo could not recompute the state of the project: ${said.agent}.`,
+      "What you remember of the state may be out of date. Do not infer the step: run `nilo next --session-id ID` with your session's id and, if it fails",
+      "again, report it with `nilo harness:feedback --kind bug` and this cause.",
+      "</nilo-state-unavailable>",
     ].join("\n") } }));
   process.exit(0);
 }
@@ -184,24 +186,23 @@ const viewPrints = sectionPrints(view);
 // sesión (también tras /clear) y al compactar, que es cuando el agente no las
 // tiene. En los turnos intermedios sólo viaja lo que cambió.
 const full = [
-  "<nilo-estado-autoritativo>",
-  "Estado real del proyecto segun Nilo, recalculado ahora. Si tu contexto o el",
-  "resumen de una compactacion dicen otra cosa, manda este payload. Ejecuta el",
-  "comando de `next` en vez de inferir el siguiente paso de la documentacion.",
-  "Politica de sesion: `session` mide tu contexto real; al compactar, este estado vuelve con `next`.",
-  "En los turnos siguientes solo recibes lo que cambia y toca a tu trabajo, y solo las secciones que cambiaron:",
-  "las de `igual` siguen como las tienes y las de `quitado` ya no estan. Lo de otras initiatives, con `nilo next`.",
+  "<nilo-state>",
+  "The real state of the project according to Nilo, recomputed now. If your context or the summary of a compaction",
+  "says otherwise, this payload prevails. Run the command in `next` instead of inferring the next step from the docs.",
+  "Session policy: `session` measures your real context; after compacting, this state comes back with `next`.",
+  "In the following turns you only receive what changes and concerns your work, and only the sections that changed:",
+  "those in `same` are still as you have them and those in `gone` no longer exist. Other initiatives: `nilo next`.",
   state,
-  "</nilo-estado-autoritativo>",
+  "</nilo-state>",
 ].join("\n");
 
 // Una sesión que no trabaja la cola (SES1, 1.4.0) recibe el resumen del proyecto, no un paso que ejecutar.
 const purpose = payload.session_purpose?.state ?? null;
 const summary = [
-  "<nilo-resumen>",
-  "Resumen del proyecto segun Nilo, recalculado ahora. Esta sesion no trabaja la cola: no es una orden ni un paso.",
+  "<nilo-summary>",
+  "Summary of the project according to Nilo, recomputed now. This session does not work the queue: it is not an order or a step.",
   state,
-  "</nilo-resumen>",
+  "</nilo-summary>",
 ].join("\n");
 
 let context = purpose ? summary : full;
@@ -212,12 +213,12 @@ if (DELTA_EVENTS.has(event)) {
     const changed = Object.keys(viewPrints).filter((key) => cached.view[key] !== viewPrints[key]);
     const same = Object.keys(viewPrints).filter((key) => cached.view[key] === viewPrints[key]);
     const gone = Object.keys(cached.view).filter((key) => !(key in viewPrints));
-    const attributes = `cambio="si" igual="${same.join(",")}"${gone.length ? ` quitado="${gone.join(",")}"` : ""}`;
+    const attributes = `changed="yes" same="${same.join(",")}"${gone.length ? ` gone="${gone.join(",")}"` : ""}`;
     const delta = JSON.stringify(Object.fromEntries(changed.map((key) => [key, view[key]])));
     // Nada de lo suyo cambió: el mensaje no lleva nada.
-    context = !changed.length && !gone.length ? null : purpose ? `<nilo-resumen ${attributes}>\n${delta}\n</nilo-resumen>` : `<nilo-estado-autoritativo ${attributes}>\n${delta}\n</nilo-estado-autoritativo>`;
+    context = !changed.length && !gone.length ? null : purpose ? `<nilo-summary ${attributes}>\n${delta}\n</nilo-summary>` : `<nilo-state ${attributes}>\n${delta}\n</nilo-state>`;
   } else if (cached) {
-    context = purpose ? `<nilo-resumen cambio="si">\n${state}\n</nilo-resumen>` : `<nilo-estado-autoritativo cambio="si">\n${state}\n</nilo-estado-autoritativo>`;
+    context = purpose ? `<nilo-summary changed="yes">\n${state}\n</nilo-summary>` : `<nilo-state changed="yes">\n${state}\n</nilo-state>`;
   }
 }
 // Sin caché escrita, el turno siguiente no podría callar con fundamento: se

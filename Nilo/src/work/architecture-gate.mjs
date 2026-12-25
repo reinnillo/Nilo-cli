@@ -257,8 +257,8 @@ function describeDetection(detection) {
 }
 
 /** Cada clase de documento declarado, en palabras del propietario. */
-const DOCUMENT_NAMES = Object.freeze({ arquitectura: t("el documento de arquitectura del proyecto"), adr: t("una decisión que el equipo dejó escrita"),
-  readme: t("la presentación del proyecto"), contribucion: t("la guía para colaborar en el proyecto") });
+const DOCUMENT_NAMES = Object.freeze({ get arquitectura() { return t("el documento de arquitectura del proyecto"); }, get adr() { return t("una decisión que el equipo dejó escrita"); },
+  get readme() { return t("la presentación del proyecto"); }, get contribucion() { return t("la guía para colaborar en el proyecto"); } });
 
 /** Lo que dice de una alternativa la documentación del proyecto (P2, 1.0.23): qué documento la describe y en qué línea. */
 function declaredSentence(detection, architecture) {

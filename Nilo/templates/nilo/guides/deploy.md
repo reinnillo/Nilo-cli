@@ -1,29 +1,29 @@
-# Guía: desplegar lo aprobado
+# Guide: deploying what was approved
 
-El despliegue va detrás del juez: sólo sale lo que ya está commiteado y pasó la comprobación conjunta de su bloque. No hay
-modo urgente que despliegue antes; la velocidad sale de no tener saltos de más, no de saltarse al auditor.
+Deployment comes behind the judge: only what is already committed and passed its block's joint check goes out. There is
+no urgent mode that deploys earlier; speed comes from having no extra hops, not from skipping the auditor.
 
-- El proyecto declara cómo se despliega: `nilo deploy:config --command TEXT`. Sin comando, el PASS sólo
-  commitea y no hay nada que desplegar.
-- El propietario lo autoriza una vez, en el gate del proyecto (`nilo human-gate:list --initiative @proyecto`),
-  en el mismo lote que el resto del Human-Gate. Un comando nuevo vuelve a pedirla; un «No autorizar» deja los
-  PASS sin despliegue pendiente.
-- Con el PASS de la última entrega, Nilo deja el bloque pendiente de desplegar y `next` te da `nilo deploy`: lo ejecutas tú, una vez
-  para todo lo pendiente, desde la raíz del proyecto. El resultado, con la salida, queda en el registro de cada
-  bloque (`nilo code:block:show --block REF`).
-- `--verify TEXT` es un comando que sale con 0 cuando lo publicado responde (se repite hasta un minuto) y `--rollback TEXT`
-  el que vuelve a lo anterior si no. Volver atrás no deshace los cambios de una base de datos. Añadirlos pide otra
-  autorización.
-- Desde el chat, `nilo deploy` publica el commit actual desde una copia, no la carpeta de trabajo: le falta lo que git no
-  guarda (dependencias, datos, `.env`). Los ficheros que necesite se nombran con `--path`; las dependencias las instala el
-  comando, y los datos van con su ruta completa o desde `$NILO_DEPLOY_PROJECT`, la carpeta de siempre.
-  `$NILO_DEPLOY_COMMIT` es la versión que sale. Sin git no se publica desde el chat.
-- Si se publica con Docker, regístralo una vez: `nilo quality:container --file Dockerfile --port N --apply` (o `--file
-  compose.yml`). Desde entonces, al cerrar cada bloque que toque el contenedor Nilo lo construye sólo con lo que se guarda y
-  mira que arranque: el fichero olvidado sale ahí y no al publicar. Las variables que necesite salen de un ejemplo sin claves
-  de verdad (`--env-file .env.example`). Si no puede arrancar solo, `--build-only`.
-- Con Docker Compose, dos cosas que ya fallaron: Docker 29 borra la imagen anterior al construir la nueva, así que
-  nómbrala antes (`docker tag app:latest app:anterior`) y vuelve a ella en `--rollback`; y valida el fichero antes de
-  levantar nada (`docker compose config -q && …`), sin abrir puertos que el proyecto no necesita.
-- Si falla, no se cierra nada: lo pendiente sigue pendiente y `next` lo muestra como `DEPLOY-FAILED` con la
-  salida. Corrige la causa (una unit si es del código, la configuración si es del entorno) y vuelve a desplegar.
+- The project declares how it is deployed: `nilo deploy:config --command TEXT`. Without a command, the PASS only
+  commits and there is nothing to deploy.
+- The owner authorizes it once, at the project's gate (`nilo human-gate:list --initiative @proyecto`), in the same batch
+  as the rest of the Human-Gate. A new command asks for it again; a "Do not authorize" leaves the PASSes with no
+  pending deployment.
+- With the PASS of the last delivery, Nilo leaves the block pending deployment and `next` gives you `nilo deploy`: you
+  run it, once for everything pending, from the project root. The result, with the output, is kept in each block's
+  record (`nilo code:block:show --block REF`).
+- `--verify TEXT` is a command that exits with 0 when what was deployed responds (it is repeated for up to a minute) and
+  `--rollback TEXT` the one that goes back to the previous version if not. Going back does not undo a database's
+  changes. Adding them asks for another authorization.
+- From the chat, `nilo deploy` deploys the current commit from a copy, not the working folder: it lacks what git does
+  not keep (dependencies, data, `.env`). The files it needs are named with `--path`; the command installs the
+  dependencies, and data goes with its full path or from `$NILO_DEPLOY_PROJECT`, the usual folder.
+  `$NILO_DEPLOY_COMMIT` is the version going out. Without git there is no deploying from the chat.
+- If it is deployed with Docker, register it once: `nilo quality:container --file Dockerfile --port N --apply` (or
+  `--file compose.yml`). From then on, on closing each block that touches the container Nilo builds it only with what
+  gets saved and checks that it starts: a forgotten file shows up there and not on deploy. The variables it needs come
+  from an example without real keys (`--env-file .env.example`). If it cannot start on its own, `--build-only`.
+- With Docker Compose, two things have already failed: Docker 29 deletes the previous image when building the new one,
+  so name it first (`docker tag app:latest app:anterior`) and go back to it in `--rollback`; and validate the file
+  before bringing anything up (`docker compose config -q && …`), without opening ports the project does not need.
+- If it fails, nothing is closed: what was pending stays pending and `next` shows it as `DEPLOY-FAILED` with the output.
+  Fix the cause (a unit if it is in the code, the configuration if it is in the environment) and deploy again.

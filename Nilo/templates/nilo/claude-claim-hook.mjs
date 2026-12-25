@@ -42,7 +42,7 @@ const result = await new Promise((resolve) => {
   const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "claim:hook", "--project", ROOT],
     { cwd: ROOT, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
   let stderr = "";
-  const timer = setTimeout(() => { child.kill(); resolve({ code: null, stderr: `${stderr} sin respuesta en 20 s` }); }, 20_000);
+  const timer = setTimeout(() => { child.kill(); resolve({ code: null, stderr: `${stderr} no answer in 20 s` }); }, 20_000);
   timer.unref();
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   child.on("error", (error) => { clearTimeout(timer); resolve({ code: null, stderr: error.message }); });
@@ -53,7 +53,7 @@ const result = await new Promise((resolve) => {
 if (result.code !== 0) {
   try {
     await mkdir(LOG_DIRECTORY, { recursive: true });
-    await appendFile(join(LOG_DIRECTORY, "errors.log"), `${new Date().toISOString()} claim:hook ${input.session_id ?? "-"}: ${(result.stderr || `código ${result.code}`).trim()}\n`, "utf8");
+    await appendFile(join(LOG_DIRECTORY, "errors.log"), `${new Date().toISOString()} claim:hook ${input.session_id ?? "-"}: ${(result.stderr || `exit code ${result.code}`).trim()}\n`, "utf8");
   } catch { /* sin log no hay más que hacer: la sesión sigue */ }
 }
 process.exit(0);

@@ -6,7 +6,7 @@ import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { freeAccounts, providerAccount, providerPause } from "#agents/external-providers";
 import { listAccounts } from "#autonomy/accounts";
 import { parseAccount } from "#autonomy/machine";
-import { either, t, toOwner } from "#core/texts";
+import { either, stored, t, toOwner, wordings } from "#core/texts";
 import { livePlan, liveNow } from "#view/project-view";
 import { cleanError } from "#chat/connection";
 import { conversationDirectory, readConversation } from "#chat/conversation";
@@ -42,8 +42,12 @@ const HANDLED_KEPT = 300;
 const SAID_CHARS = 160;
 const IMAGE_TYPES = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" });
 
-export const ORDERS = toOwner(() => Object.freeze({ "/nueva": t("empieza otra conversación; `/nueva PROYECTO`, en ese proyecto"), "/proyecto": t("cambia de proyecto"), "/cuenta": t("cambia la cuenta con que trabajo"),
-  "/parar": t("detiene lo que estoy haciendo"), "/seguir": t("sigue aquí lo que dejaste en la terminal"), "/terminal": t("cómo seguir esta conversación en tu equipo"), "/estado": t("quién trabaja, qué te espera y qué sigue"), "/ayuda": t("esta lista") }));
+const NAMES = Object.freeze({ again: stored("/nueva"), project: stored("/proyecto"), account: stored("/cuenta"), stop: stored("/parar"), resume: stored("/seguir"), terminal: stored("/terminal"), status: stored("/estado"), help: stored("/ayuda") });
+/** Las órdenes, con su nombre en el idioma del propietario. Se entienden siempre en los dos. */
+export const ORDERS = toOwner(() => Object.freeze(Object.fromEntries([[NAMES.again, t("empieza otra conversación; `/nueva PROYECTO`, en ese proyecto")], [NAMES.project, t("cambia de proyecto")], [NAMES.account, t("cambia la cuenta con que trabajo")],
+  [NAMES.stop, t("detiene lo que estoy haciendo")], [NAMES.resume, t("sigue aquí lo que dejaste en la terminal")], [NAMES.terminal, t("cómo seguir esta conversación en tu equipo")], [NAMES.status, t("quién trabaja, qué te espera y qué sigue")], [NAMES.help, t("esta lista")]]
+  .map(([name, text]) => [t(name), text]))));
+const orderOf = (name) => Object.values(NAMES).find((own) => wordings(own).includes(name)) ?? name;
 
 const plain = (error) => String(error.message).replace(/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: /, "");
 const fold = (text) => String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -250,25 +254,26 @@ export class Desk {
     this.outbox.ask(thread, { id: `project-${this.now().toString(36)}-${this.state.next_number}`, kind: "project", text: t("¿En qué proyecto?"), options: projects.map((path) => ({ label: projectName(path, projects) })), projects, event });
   }
 
-  async order({ name, rest }, event) {
+  async order({ name: written, rest }, event) {
+    const name = orderOf(written);
     const thread = event.thread ?? null;
-    if (name === "/start" || name === "/ayuda" || name === "/help") return this.outbox.say(thread, `${introduction(await openChatProjects(this.env))}\n\n${this.help()}`);
-    if (name === "/parar" || name === "/stop") {
+    if (name === "/start" || name === NAMES.help) return this.outbox.say(thread, `${introduction(await openChatProjects(this.env))}\n\n${this.help()}`);
+    if (name === NAMES.stop) {
       // Fuera de un hilo, lo último en lo que se trabajó.
       const id = this.bound(thread) ?? this.state.active;
       const { stopped } = id ? await stopTurn(id, { env: this.env }) : { stopped: false };
       return this.outbox.say(thread, stopped ? t("Parando…") : t("No hay nada en marcha aquí."));
     }
-    if (name === "/seguir") return this.offerSessions(thread);
-    if (name === "/terminal") {
+    if (name === NAMES.resume) return this.offerSessions(thread);
+    if (name === NAMES.terminal) {
       const id = this.bound(thread) ?? this.state.active;
       return this.outbox.say(thread, id ? t`Para seguirla en **${hostname()}**, en una terminal:\n\`nilo chat:open ${id}\`\nMientras la tengas abierta ahí, aquí espero.` : t("Aquí no hay ninguna conversación que seguir."));
     }
-    if (name === "/estado") return this.outbox.say(thread, await this.status());
-    if (name === "/nueva" || name === "/proyecto") {
+    if (name === NAMES.status) return this.outbox.say(thread, await this.status());
+    if (name === NAMES.again || name === NAMES.project) {
       const projects = await openChatProjects(this.env);
       if (!rest) {
-        if (name === "/nueva" || projects.length < 2) return this.start(thread);
+        if (name === NAMES.again || projects.length < 2) return this.start(thread);
         return this.chooseProject(thread, projects);
       }
       const named = projects.filter((path) => [basename(path), projectName(path, projects)].some((name) => fold(name) === fold(rest)));
@@ -276,7 +281,7 @@ export class Desk {
       if (found.length === 1) return this.start(thread, { project: found[0] });
       return this.outbox.say(thread, found.length ? t`Hay varios que empiezan así: ${found.map((path) => projectName(path, projects)).join(", ")}.` : t`No hay ningún proyecto «${rest}» abierto al chat${projects.length ? t`; están ${projects.map((path) => projectName(path, projects)).join(", ")}` : ""}.`);
     }
-    if (name === "/cuenta") {
+    if (name === NAMES.account) {
       const { accounts } = await listAccounts({ env: this.env });
       const usable = accounts.filter((entry) => entry.credential && CHAT_PROVIDERS.includes(parseAccount(entry.account).provider)).map((entry) => entry.account);
       const named = rest ? usable.filter((key) => [key, parseAccount(key).name].some((value) => fold(value) === fold(rest))) : [];
@@ -285,7 +290,7 @@ export class Desk {
       return this.outbox.ask(thread, { id: `account-${this.now().toString(36)}-${this.state.next_number}`, kind: "account", text: t("¿Con qué cuenta sigo?"), accounts: usable,
         options: usable.map((key) => ({ label: `${accountLabel(key)}${key.endsWith(":default") ? "" : ` · ${parseAccount(key).provider}`}` })) });
     }
-    return this.outbox.say(thread, t`No conozco ${name}.\n\n${this.help()}`);
+    return this.outbox.say(thread, t`No conozco ${written}.\n\n${this.help()}`);
   }
 
   help() { return [t("Escríbeme lo que necesitas y me pongo con ello."), "", ...Object.entries(ORDERS).map(([name, text]) => `${name} — ${text}`)].join("\n"); }

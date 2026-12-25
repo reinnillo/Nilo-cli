@@ -1,75 +1,81 @@
-# Guía: explorar el proyecto
+# Guide: explore the project
 
-La verdad es lo que corre, no lo que dicen los ficheros. Cada hallazgo se demuestra con una prueba contra el
-sistema vivo antes de clasificarlo, y nada se declara muerto por su nombre o su fecha. La exploración es de sólo
-lectura: detecta, prueba y propone. Lo que muta lo autoriza el propietario en el Human-Gate.
+The truth is what runs, not what the files say. Prove each finding with a test against the live system before
+classifying it, and declare nothing dead because of its name or date. Exploration is read-only: it detects, tests and
+proposes. The owner authorizes whatever mutates at the Human-Gate.
 
-El explorer responde «qué hay y en qué estado»; el hack, «qué podría hacer un atacante».
-Si lo observado requiere intención adversaria, registra `class: mejora` y en `action` pide evaluación por el hack;
-usa `category: seguridad` sólo en la dimensión `seguridad`. Describe la evidencia observable, sin afirmar
-una explotación no probada. La clasificación lleva la propuesta al propietario; aprobada, el orchestrator abre
-su initiative y la unit del hack. Una prueba activa conserva su autorización en el Human-Gate.
-El hack cita los hallazgos y sondas del explorer sin repetir el inventario; lo descriptivo pendiente vuelve al explorer.
+The explorer answers "what is there and in what state"; the hack, "what could an attacker do".
+If what you observed requires adversarial intent, record `class: mejora` and in `action` ask the hack to evaluate
+it; use `category: seguridad` only in the `seguridad` dimension. Describe the observable evidence, without claiming
+an unproven exploit. Classification takes the proposal to the owner; once approved, the orchestrator opens
+its initiative and the hack's unit. An active test keeps its own authorization at the Human-Gate.
+The hack cites the explorer's findings and probes without repeating the inventory; pending descriptive work goes back
+to the explorer.
 
-## Cómo se abre
+## How it is opened
 
-- `nilo explore` (el orchestrator, con su sesión) abre la initiative `exploracion-proyecto`: una unit del explorer
-  por grupo de dimensiones (infraestructura, datos y seguridad, código) en un bloque, para lanzarlas en paralelo, y
-  la unit de `planeacion` que clasificas tú.
-- Se propone, no se impone: lo que el propietario pidió va antes. `next` trae `exploration_offer` una vez al terminar el
-  primer trabajo, y otra antes de lanzar un plan grande. Díselo en una frase, con lo que se pierde sin ella, y no la
-  empieces sin su sí. Con su respuesta corre tú el comando: `nilo explore` (ahora), `nilo explore:offer --later` (más
-  adelante) o `nilo explore:offer --decline` (no; no se vuelve a preguntar). Si no contesta, sigue con lo suyo.
-- En una carpeta sin código ni servicios declarados no se abre el grupo de infraestructura; el informe lo dice.
-- Un ecosistema grande se acota: una corrida por host o por repo, citando en cada hallazgo de dónde sale.
+- `nilo explore` (the orchestrator, with its session) opens the initiative `exploracion-proyecto`: one explorer unit
+  per group of dimensions (infrastructure, data and security, code) in one block, to launch them in parallel, and
+  the `planeacion` unit that you classify.
+- It is proposed, not imposed: what the owner asked for comes first. `next` carries `exploration_offer` once when the
+  first job finishes, and again before launching a large plan. Tell them in one sentence, with what is lost without it,
+  and do not start it without their yes. With their answer, you run the command: `nilo explore` (now),
+  `nilo explore:offer --later` (later) or `nilo explore:offer --decline` (no; it is not asked again). If they do not
+  answer, carry on with their work.
+- In a folder with no code or declared services, the infrastructure group is not opened; the report says so.
+- Scope a large ecosystem: one run per host or per repo, citing in each finding where it comes from.
 
-## La inspección diaria: la exploración sobre lo que cambió
+## The daily inspection: exploration of what changed
 
-La exploración es la auditoría completa al planificar; la inspección (guía `autonomy`) es la revisión recurrente.
-`nilo inspect:explore` abre la initiative `inspeccion-proyecto` con los mismos exploradores, pero su brief sólo lleva
-lo commiteado desde la **línea base** (el HEAD de la última pasada con modelo terminada) y lo que marcó `nilo
-inspect`. Si te toca uno, no salgas de ese alcance. La línea base avanza cuando el triage (`nilo inspect:triage`)
-cierra la pasada; la primera vez, sin nada marcado, sólo se fija. Lo que registras durante una pasada es de ella, va
-por su huella (repetido no se duplica) y, como puede llegar entero al propietario, title y proof van en palabras de
-todos los días: si lo deja para más adelante, pasa tal cual a una nota. Exploración e inspección no corren a la vez.
+Exploration is the complete audit at planning time; inspection (guide `autonomy`) is the recurring review.
+`nilo inspect:explore` opens the initiative `inspeccion-proyecto` with the same explorers, but their brief carries only
+what was committed since the **baseline** (the HEAD of the last finished pass with a model) and what `nilo
+inspect` flagged. If one falls to you, do not leave that scope.
+The baseline advances when triage (`nilo inspect:triage`)
+closes the pass; the first time, with nothing flagged, it is only set. What you record during a pass belongs to it, goes
+by its fingerprint (a repeat is not duplicated) and, since it can reach the owner whole, title and proof are written in
+everyday words: if they leave it for later, it goes as is into a note. Exploration and inspection do not run at the
+same time.
 
-## Explorador (un grupo de dimensiones)
+## Explorer (one group of dimensions)
 
-1. Lee tu contrato: tus dimensiones, sus categorías de detección y sus sondas.
-2. Inventario: `nilo explore:probe --type inventory` tiene los repos y los restos de la instalación. Lo que corre
-   se pregunta con sondas: `nilo explore:probe` da el catálogo, y `nilo explore:probe --type TIPO --param
-   NOMBRE=VALOR` corre una, en esta máquina: otra se inspecciona con el Nilo instalado en ella y la lees en el hub (`nilo hub:show`).
-3. No corras otros comandos por tu cuenta: la evidencia sólo admite sondas registradas y `ruta:línea`, así que lo
-   que corras fuera no prueba nada. El gate de escritura no te deja escribir fuera de `.Nilo/`.
-4. Cada conclusión es un hallazgo. Redacta el fichero en `.Nilo/exploration/drafts/` y regístralo con
-   `nilo explore:finding --from FILE`. Lleva `dimension`, `category`, `class`, `severity`, `subject` (qué cosa,
-   estable entre corridas), `title`, `proof`, `consequence`, `impact`, `action`, `mutates`, `effect`, `deletes`,
-   `paths` y `evidence`.
-   Las sondas de puertos, procesos, contenedores, tareas y almacenamiento ven la máquina entera. Busca qué del proyecto usa
-   lo que encuentras: una ruta suya, un puerto que declara, un contenedor de su compose, su proxy. Si nada lo relaciona,
-   `belongs_to: "equipo"`, `class` `vigente` o `no-verificado`, y en `relation` qué miraste: va aparte en el informe,
-   como un dato, sin `severity`, sin `mutates` y sin preguntas. En la duda es del proyecto, y dices qué falta por comprobar.
-5. `title`, `proof` y `consequence` los lee el propietario: sin comandos, rutas ni jerga. El detalle técnico va en
-   `impact` y `action`.
-6. Cuando tus dimensiones están cubiertas, registra la entrega con `nilo history:record`.
+1. Read your contract: your dimensions, their detection categories and their probes.
+2. Inventory: `nilo explore:probe --type inventory` has the repos and the leftovers of the installation. Ask about what
+   runs with probes: `nilo explore:probe` gives the catalog, and `nilo explore:probe --type TYPE --param
+   NAME=VALUE` runs one, on this machine: another machine is inspected with the Nilo installed on it and you read it in
+   the hub (`nilo hub:show`).
+3. Do not run other commands on your own: evidence only admits registered probes and `ruta:línea`, so whatever you
+   run outside them proves nothing. The write gate does not let you write outside `.Nilo/`.
+4. Each conclusion is a finding. Draft the file in `.Nilo/exploration/drafts/` and record it with
+   `nilo explore:finding --from FILE`. It carries `dimension`, `category`, `class`, `severity`, `subject` (what thing,
+   stable across runs), `title`, `proof`, `consequence`, `impact`, `action`, `mutates`, `effect`, `deletes`,
+   `paths` and `evidence`.
+   The probes for ports, processes, containers, tasks and storage see the whole machine. Look for what in the project
+   uses what you find: one of its paths, a port it declares, a container from its compose, its proxy. If nothing
+   relates it, `belongs_to: "equipo"`, `class` `vigente` or `no-verificado`, and in `relation` what you looked at: it
+   goes separately in the report, as a fact, with no `severity`, no `mutates` and no questions. When in doubt it belongs
+   to the project, and you say what is left to check.
+5. The owner reads `title`, `proof` and `consequence`: no commands, paths or jargon. Technical detail goes in
+   `impact` and `action`.
+6. When your dimensions are covered, record the delivery with `nilo history:record`.
 
-## Sondas con datos permitidos
+## Probes with permitted data
 
-### Navegador del proyecto
+### The project's browser
 
-Declara `exploration.browser: { "command": "node scripts/probe-browser.mjs", "domains": ["app.example"] }`.
-`nilo explore:probe --type browser --url https://app.example/status` comprueba el dominio exacto antes de ejecutar;
-no admite subdominios implícitos ni sufijos. Exige la misma autorización por huella de AC0 que las consultas:
-sin ella da el comando para responder en el gate, y un comando cambiado pierde el permiso.
+Declare `exploration.browser: { "command": "node scripts/probe-browser.mjs", "domains": ["app.example"] }`.
+`nilo explore:probe --type browser --url https://app.example/status` checks the exact domain before running;
+it admits no implicit subdomains or suffixes. It requires the same per-fingerprint AC0 authorization as queries:
+without it, it gives the command to answer at the gate, and a changed command loses the permission.
 
-El programa recibe `NILO_PROBE_URL` y una carpeta temporal `NILO_PROBE_OUT`. Debe dejar `screenshot.png`,
-`console.json`, `failed-requests.json` y `accessibility.json`. Si falta uno, no es regular o no es válido,
-la sonda queda `unavailable`. Nilo conserva la captura local y los JSON redactados en
-`.Nilo/exploration/probes/<id>/`, con huellas originales y de lo guardado; el registro lleva extractos redactados.
-La carpeta temporal se elimina también si el programa falla. Las capturas pueden contener datos personales:
-se quedan fuera de git y no se envían al hub.
+The program receives `NILO_PROBE_URL` and a temporary folder `NILO_PROBE_OUT`. It must leave `screenshot.png`,
+`console.json`, `failed-requests.json` and `accessibility.json`. If one is missing, is not regular or is not valid,
+the probe is left `unavailable`. Nilo keeps the local capture and the redacted JSON files in
+`.Nilo/exploration/probes/<id>/`, with fingerprints of the originals and of what was saved; the record carries redacted
+excerpts. The temporary folder is deleted even if the program fails. Screenshots may contain personal data:
+they stay out of git and are not sent to the hub.
 
-Nilo no incluye navegador. Este ejemplo usa el Playwright que ya tenga el proyecto (ARIA snapshots desde 1.49):
+Nilo does not include a browser. This example uses the Playwright the project already has (ARIA snapshots since 1.49):
 
 ```js
 import { chromium } from "playwright";
@@ -82,7 +88,7 @@ const out = process.env.NILO_PROBE_OUT;
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({ serviceWorkers: "block" });
-  // También las redirecciones y los recursos deben quedarse en los dominios declarados.
+  // Redirects and resources must also stay within the declared domains.
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
     return ["http:", "https:"].includes(url.protocol) && domains.has(url.hostname.toLowerCase())
@@ -107,35 +113,35 @@ try {
 }
 ```
 
-El [snapshot ARIA](https://playwright.dev/docs/api/class-locator#locator-aria-snapshot) se guarda como cadena JSON.
-El bloqueo de Service Workers permite [interceptar peticiones](https://playwright.dev/docs/api/class-browsercontext#browser-context-route).
-El propietario debe revisar que el programa sólo navega, sin clics ni formularios; Nilo no puede demostrarlo.
-Abrir una página ejecuta su JavaScript: usa páginas preparadas para lectura y credenciales con permisos limitados.
+The [ARIA snapshot](https://playwright.dev/docs/api/class-locator#locator-aria-snapshot) is saved as a JSON string.
+Blocking Service Workers allows [intercepting requests](https://playwright.dev/docs/api/class-browsercontext#browser-context-route).
+The owner must check that the program only navigates, without clicks or forms; Nilo cannot prove it.
+Opening a page runs its JavaScript: use pages prepared for reading and credentials with limited permissions.
 
-### Consultas de datos con nombre
+### Named data queries
 
-El propietario declara `exploration.queries`, por ejemplo:
+The owner declares `exploration.queries`, for example:
 
 ```json
 { "exploration": { "queries": {
-  "totals": { "command": "node scripts/read-totals.mjs", "description": "Totales de operaciones" }
+  "totals": { "command": "node scripts/read-totals.mjs", "description": "Operation totals" }
 } } }
 ```
 
-`nilo explore:probe --type db-read --query totals` sólo elige ese nombre; no acepta SQL ni un comando del agente.
-La primera vez se niega sin ejecutar y da el comando para responder la pregunta del gate del proyecto. El
-propietario revisa el comando y lo autoriza allí; la respuesta se conserva por huella (AC0), separada de otras
-consultas y del despliegue. Un comando cambiado exige otro permiso.
+`nilo explore:probe --type db-read --query totals` only picks that name; it accepts no SQL and no command from the
+agent. The first time it refuses without running and gives the command to answer the project gate's question. The
+owner reviews the command and authorizes it there; the answer is kept by fingerprint (AC0), separate from other
+queries and from deployment. A changed command requires another permission.
 
-El comando corre desde la raíz del proyecto y obtiene credenciales de su propio entorno: nunca las declares en
-config ni las imprimas. Usa un usuario de base de datos de sólo lectura y una consulta acotada. Nilo no puede
-demostrar que un programa arbitrario no escribe: el permiso del propietario cubre exactamente ese programa.
-El registro conserva huellas del comando y de la salida completa, y un extracto redactado de la salida. Un
-fallo queda `unavailable` y no prueba nada.
+The command runs from the project root and gets credentials from its own environment: never declare them in
+config or print them. Use a read-only database user and a bounded query. Nilo cannot
+prove that an arbitrary program does not write: the owner's permission covers exactly that program.
+The record keeps fingerprints of the command and of the full output, and a redacted excerpt of the output. A
+failure is left `unavailable` and proves nothing.
 
-### Campos HTTP y variables de PM2
+### HTTP fields and PM2 variables
 
-El propietario declara en config las rutas JSON permitidas por URL exacta y los flags cuyo booleano puede verse:
+The owner declares in config the JSON paths permitted per exact URL and the flags whose boolean may be seen:
 
 ```json
 { "exploration": {
@@ -145,93 +151,94 @@ El propietario declara en config las rutas JSON permitidas por URL exacta y los 
 ```
 
 `nilo explore:probe --type http --param url=https://app.example/status --param fields=ready,flags.enabled`
-consulta sólo esos campos; las rutas usan puntos e índices numéricos, sin comodines. Un campo no permitido se
-rechaza antes de consultar. El resumen indica campos ausentes y descartados por material sensible. El cuerpo sólo
-deja su huella, nunca un extracto. Sin `fields`, HTTP conserva estado, tipo y tamaño.
+queries only those fields; paths use dots and numeric indexes, with no wildcards. A field that is not permitted is
+rejected before querying. The summary shows fields that are absent and fields discarded as sensitive material. The body
+leaves only its fingerprint, never an excerpt. Without `fields`, HTTP keeps status, type and size.
 
-`nilo explore:probe --type pm2env --param process=api` consulta PM2 en esta máquina. Por variable da `set` o
-`unset` (vacía o nula); sólo para nombres en `flags` devuelve `value` booleano cuando el original es `true`,
-`false`, `0` o `1` (también sus cadenas). Cualquier otro valor sólo da presencia. Si el nombre del proceso es
-ambiguo, usa su id. Ni el entorno ni un extracto se guardan: sólo el resumen y la huella de la respuesta.
+`nilo explore:probe --type pm2env --param process=api` queries PM2 on this machine. Per variable it gives `set` or
+`unset` (empty or null); only for names in `flags` does it return a boolean `value`, when the original is `true`,
+`false`, `0` or `1` (also as strings). Any other value gives only presence. If the process name is
+ambiguous, use its id. Neither the environment nor an excerpt is saved: only the summary and the fingerprint of the
+response.
 
-## Lo que exige cada clase
+## What each class requires
 
-| Clase | Prueba |
+| Class | Evidence |
 | --- | --- |
-| `publicado-sin-registrar` | `compare` con huellas iguales: es producción sin commit, se propone commitear |
-| `trabajo-ajeno` | `compare` con huellas distintas: es trabajo a medias de alguien, no se toca |
-| `muerto` | una sonda de vida (`processes`, `ports` o `containers`) y `traffic` de 7 días o más sin personas |
-| `duplicado` | la vida de las dos instancias y el `traffic` de cada una |
-| `caida-o-exposicion` | la ruta en `proxy` y la sonda de su puerto (`ports`, o `http` para ver quién responde) |
-| `falsa-alarma` | la sonda que lo desmiente |
-| `vigente`, `mejora` | una evidencia, sonda o `ruta:línea` |
-| `no-verificado` | `missing`: qué prueba faltó; en el informe va en «Lo no verificado», nunca como problema |
+| `publicado-sin-registrar` | `compare` with equal fingerprints: production without a commit, propose committing it |
+| `trabajo-ajeno` | `compare` with different fingerprints: it is someone's half-done work, do not touch it |
+| `muerto` | a liveness probe (`processes`, `ports` or `containers`) and `traffic` of 7 days or more without people |
+| `duplicado` | the liveness of both instances and the `traffic` of each one |
+| `caida-o-exposicion` | the path in `proxy` and the probe of its port (`ports`, or `http` to see who answers) |
+| `falsa-alarma` | the probe that disproves it |
+| `vigente`, `mejora` | one piece of evidence, probe or `ruta:línea` |
+| `no-verificado` | `missing`: what evidence was lacking; in the report it goes under "Not verified", never as a problem |
 
-Una sonda `unavailable` no prueba nada. Si los logs no cubren 7 días, «muerto» y «duplicado» son no verificados.
-Lo que se borra exige una sonda `usage` de la ruta o del volumen.
+An `unavailable` probe proves nothing. If the logs do not cover 7 days, "dead" and "duplicate" are unverified.
+Anything to be deleted requires a `usage` probe of the path or volume.
 
-Antes de alarmar por un 200 a un nombre de credencial, mira con `http` el tipo de contenido y el tamaño: casi
-siempre es el fallback HTML. Nunca imprimas el contenido. Los secretos se comparan por huella (la da el
-inventario), nunca en claro.
+Before raising the alarm over a 200 on a credential-like name, check the content type and size with `http`: it is almost
+always the HTML fallback. Never print the content. Compare secrets by fingerprint (the inventory gives it),
+never in plain text.
 
-## Categorías por dimensión
+## Categories by dimension
 
-- **topologia:** rutas del proxy a puertos muertos o tomados por otro servicio; servicios duplicados vivos a la
-  vez (tareas de fondo dobles, un nombre interno que resuelve a los dos).
-- **despliegue:** lo publicado sin registrar, comparado fichero a fichero con lo que corre; las definiciones que
-  mienten (compose contra los contenedores reales, `definitions` para su validador).
-- **datos:** migraciones aplicadas a mano, comprobadas por su efecto en el esquema. Se registra el fichero y se anota
-  «no correr con el migrador»; nunca se edita SQL ya aplicado.
-- **practicas:** documentación e instrucciones viejas que engañan a personas e IA. Lo que un documento contradice
-  del contrato de arquitectura elegido ya lo abre `nilo inspect`, sin modelo; no lo dupliques.
-- **seguridad:** secretos en comentarios o en el historial; rutas con CSP relajada que ya no se usan.
-- **operacion:** piezas sin uso, programas de una sola vez ya cumplidos, programas que nombran lo que no existe o
-  harían daño si se corren hoy, y restos (contenedores `-prev`/`-old`, `dist.prev-*`, `.env.bak`, un `.Nilo`
-  anidado, salidas sueltas de agentes, configuración local sin ignorar).
-- **arquitectura:** además de servicios, repos y cómo se comunican, `arquitectura-del-codigo`: cómo se organiza
-  cada app (por tipo, por funcionalidad, capas o ninguna), las carpetas que mezclan de todo y lo que cruza de una
-  funcionalidad o de una app a otra, con `ruta:línea`. Lo que el proyecto ya declaró (sus documentos de
-  arquitectura y las configuraciones que ya hacen cumplir fronteras) es evidencia de esa misma detección; no lo
-  vuelvas a registrar como hallazgo. Su pregunta al propietario no la redactas tú: en la
-  clasificación, `nilo architecture:propose` la deja en el mismo lote, con sus alternativas y la de tamaño
-  (`structure:check`); guía `architecture`.
-- **arquitectura, pruebas, metodologia, interfaz:** lo vigente y las mejoras, por gravedad. Lo que descubras que
-  el flujo debe saber va en `discovered` de un hallazgo vigente: la validación que el proyecto corre, su comando de
-  despliegue o las rutas de su interfaz.
+- **topologia:** proxy routes to ports that are dead or taken by another service; duplicate services alive at the
+  same time (double background jobs, an internal name that resolves to both).
+- **despliegue:** what is published but not recorded, compared file by file with what runs; definitions that
+  lie (compose against the real containers, `definitions` for its validator).
+- **datos:** migrations applied by hand, checked by their effect on the schema. Record the file and note
+  "do not run with the migrator"; never edit SQL already applied.
+- **practicas:** old documentation and instructions that mislead people and AI. What a document contradicts
+  in the chosen architecture contract is already opened by `nilo inspect`, without a model; do not duplicate it.
+- **seguridad:** secrets in comments or in history; routes with a relaxed CSP that are no longer used.
+- **operacion:** unused pieces, one-off programs that have already served, programs that name things that do not exist
+  or would do harm if run today, and leftovers (`-prev`/`-old` containers, `dist.prev-*`, `.env.bak`, a nested `.Nilo`,
+  stray agent outputs, unignored local configuration).
+- **arquitectura:** besides services, repos and how they communicate, `arquitectura-del-codigo`: how each app is
+  organized (by type, by feature, layers or none), folders that mix everything and what crosses from one
+  feature or app to another, with `ruta:línea`. What the project has already declared (its architecture
+  documents and the configurations that already enforce boundaries) is evidence for that same detection; do not
+  record it again as a finding. You do not write its question to the owner: at
+  classification, `nilo architecture:propose` puts it in the same batch, with its alternatives and the size one
+  (`structure:check`); guide `architecture`.
+- **arquitectura, pruebas, metodologia, interfaz:** what is current and the improvements, by severity. Whatever you
+  discover that the flow must know goes in `discovered` of a `vigente` finding: the validation the project runs, its
+  deploy command or the paths of its interface.
 
-## Clasificación (la unit de planeacion)
+## Classification (the planeacion unit)
 
-1. Revisa los hallazgos (`nilo explore:findings`) y reescribe con `nilo explore:finding --id H-NNN --from FILE` los
-   que no se sostengan.
-2. `nilo explore:classify` y `nilo architecture:propose`: Nilo compone el lote del Human-Gate. Pregunta una autorización por cada hallazgo que
-   muta y una decisión por cada mejora, en palabras de todos los días (qué es, la prueba y qué pasa si se quita).
-   También escribe `EXPLORACION.md` y las salidas: la memoria por dimensión, las validaciones, el despliegue y las
-   rutas de interfaz.
-3. Suelta el claim. La unit queda retenida hasta que el propietario responda; el resto del flujo sigue.
-4. Con las respuestas, reclámala otra vez y corre `nilo explore:apply`. Crea una unit de limpieza por tema y por
-   autorización concedida, y la verificación. Una denegada no crea nada.
-5. Cada mejora aprobada es un pedido aparte, no trabajo de `exploracion-proyecto`: abre su propia initiative, con
-   lo que resuelve y lo que publica sola (guía `initiatives`), y anótala con
+1. Review the findings (`nilo explore:findings`) and rewrite with `nilo explore:finding --id H-NNN --from FILE` those
+   that do not hold up.
+2. `nilo explore:classify` and `nilo architecture:propose`: Nilo composes the Human-Gate batch. It asks for one
+   authorization per finding that mutates and one decision per improvement, in everyday words (what it is, the proof and
+   what happens if it is removed). It also writes `EXPLORACION.md` and the outputs: memory per dimension, validations,
+   deployment and interface paths.
+3. Release the claim. The unit stays held until the owner answers; the rest of the flow continues.
+4. With the answers, claim it again and run `nilo explore:apply`. It creates one cleanup unit per topic and per
+   authorization granted, and the verification. A denied one creates nothing.
+5. Each approved improvement is a separate request, not work of `exploracion-proyecto`: open its own initiative, with
+   what it solves and what it publishes on its own (guide `initiatives`), and note it with
    `nilo explore:finding --id H-NNN --request SLUG`.
 
-## Limpieza y verificación
+## Cleanup and verification
 
-- Lo que cambia un repo es una unit de código: sólo las rutas del hallazgo, y el PASS commitea por repo. Su
-  aceptación es `nilo explore:verify --finding H-NNN`.
-- Lo que necesita root se entrega como un programa idempotente en `.Nilo/exploration/programs/`. Respalda,
-  prueba (`nginx -t` o equivalente), recarga y vuelve atrás solo si falla. Antes de él va el diff de lo que
-  cambiaría frente a lo vivo, sin comentarios. El auditor lo exige.
+- What changes a repo is a code unit: only the finding's paths, and the PASS commits per repo. Its
+  acceptance is `nilo explore:verify --finding H-NNN`.
+- What needs root is delivered as an idempotent program in `.Nilo/exploration/programs/`. It backs up,
+  tests (`nginx -t` or equivalent), reloads and rolls back on its own if it fails. It is preceded by the diff of what
+  would change against what is live, without comments. The auditor requires it.
 
 ```sh
 #!/bin/sh
 set -eu
 BACKUP="/var/backups/nilo-$(date +%Y%m%d%H%M%S)"
-mkdir -p "$BACKUP" && cp -a /etc/nginx "$BACKUP/"           # respaldo
-# … el cambio, idempotente: no falla ni duplica si ya está hecho …
-if nginx -t; then systemctl reload nginx                    # prueba y recarga
-else rm -rf /etc/nginx && cp -a "$BACKUP/nginx" /etc/nginx; exit 1; fi   # vuelta atrás
+mkdir -p "$BACKUP" && cp -a /etc/nginx "$BACKUP/"           # backup
+# … the change, idempotent: does not fail or duplicate if already done …
+if nginx -t; then systemctl reload nginx                    # test and reload
+else rm -rf /etc/nginx && cp -a "$BACKUP/nginx" /etc/nginx; exit 1; fi   # rollback
 ```
 
-- La verificación hace el humo de cada sitio y API afectados con `http`, y comprueba con `ports` y `http` que las
-  rutas y los puertos que debían cerrarse ya no llegan. Lo durable va a la memoria (`nilo memory:add`), lo
-  pendiente a units y la vuelta atrás al hallazgo (`nilo explore:finding --id H-NNN --rollback TEXT`).
+- Verification smoke-tests each affected site and API with `http`, and checks with `ports` and `http` that the
+  paths and ports that had to close are no longer reachable. What is durable goes to memory (`nilo memory:add`), what
+  is pending to units, and the rollback to the finding (`nilo explore:finding --id H-NNN --rollback TEXT`).

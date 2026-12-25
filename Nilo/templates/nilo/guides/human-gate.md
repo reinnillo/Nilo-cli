@@ -1,44 +1,40 @@
-# Guía: el Human-Gate de la initiative
+# Guide: the initiative's Human-Gate
 
-## Identidad del propietario
+## Owner identity
 
-- Consulta `nilo owner:show`. Si el perfil del proyecto está vacío o ausente, pregunta una vez quién es el
-  propietario y qué datos desea guardar. Si entrega datos, ponlos junto con `"identity_prompted": true` en un
-  JSON temporal en `.Nilo/runtime/planning/` (Git lo ignora); aplica
-  `nilo owner:set --scope project --from RUTA --apply` y elimina el JSON. Si no desea dar datos, registra
-  `nilo owner:set --scope project --field identity_prompted --value true --apply` y no vuelvas a preguntarlo.
-  El perfil es privado: no incluyas su contacto en informes ni en delegaciones.
+- Check `nilo owner:show`. If the project profile is empty or missing, ask once who the owner is and what data they
+  want saved. If they give data, put it together with `"identity_prompted": true` in a temporary JSON in
+  `.Nilo/runtime/planning/` (Git ignores it); apply `nilo owner:set --scope project --from PATH --apply` and delete the
+  JSON. If they do not want to give data, record
+  `nilo owner:set --scope project --field identity_prompted --value true --apply` and do not ask again.
+  The profile is private: do not include their contact details in reports or delegations.
 
-- El Human-Gate es lo único que se pregunta al propietario, y es de la initiative. Lo declaras tú al
-  planificarla (`nilo human-gate:add --initiative ID --from FILE`) con lo que sólo decide él: producto y
-  autorizaciones de efecto externo (release, despliegue, pruebas activas). Lo que decide el flujo no se le
-  pregunta.
-- Cada pregunta, en palabras de todos los días, sin comandos, rutas, ficheros, ids ni códigos (`human-gate:add`
-  rechaza la técnica): `question` concreta y terminada en «?», `header` de hasta 12 caracteres, de 2 a 4
-  `options` con su consecuencia, la `recommended`, y `affects` / `needed_before` (qué units retiene y hasta qué
-  fase). No escondas incertidumbre, costos ni consecuencias irreversibles; si una opción es segura y reversible,
-  elígela y comunícala.
-- Con el propietario presente (al terminar de planificar, al abrir sesión o si aparece una pregunta nueva),
-  ejecuta `nilo human-gate:list` y pregunta cada lote tal cual con la herramienta de opción múltiple de tu
-  proveedor. En Claude Code, AskUserQuestion, con el lote como su parámetro `questions` (hasta 4). En Codex,
-  request_user_input con el lote tal cual (hasta 3, con `id` e `isOther`): la integración fija
-  `NILO_PROVIDER=codex` y el lote ya sale en su forma (o `--provider codex`). Sólo si la herramienta no está,
-  presenta las preguntas numeradas con sus opciones.
-- Guarda el `answers` que devuelve la herramienta (por texto de la pregunta en Claude Code, por `id` en Codex;
-  y sus `annotations`, si las hay) en
-  `.Nilo/runtime/human-gate-answers.json` y regístralo con
-  `nilo human-gate:answer --initiative ID --answers .Nilo/runtime/human-gate-answers.json`. Una a una:
-  `--question Q-001 --choice ETIQUETA` o `--other TEXTO`.
-- Todo lo que necesites del propietario fuera del gate (autorizar un commit, un push o un deploy, un dato) se
-  pregunta igual: con esa herramienta y en palabras de todos los días, sin comandos, rutas, ficheros ni códigos.
-- Después sigue solo.
- Una pregunta sin responder retiene sólo las units que afecta: `next` trabaja el resto.
-  No la repitas cada turno ni esperes a que responda.
-- El permiso para usar el agente de otro proveedor lo añade Nilo, sin retener units, al planificar una unit que lo
-  necesita o la primera vez que lo pides en la initiative (guía `external-agents`); pregúntalo como las demás. Si su
-  aislamiento no arranca en la máquina, Nilo añade además si autoriza que trabaje sin él. Cuando Nilo dejó preparado
-  el arreglo de la máquina, la pregunta lo recomienda: no autorizar es esperar a ese arreglo.
-- Sólo tú escribes preguntas. Si a mitad del trabajo surge algo que sólo decide el propietario, quien trabaja
-  la unit lo escala por la vía de su resultado (`BLOCKED` con el motivo, o `nilo code:run:escalate` en un ciclo
-  de código). Tú decides con motivo (`nilo decision:record`) o lo preguntas reteniendo sólo esa unit, y `next`
-  sigue con el resto.
+- The Human-Gate is the only thing the owner is asked, and it belongs to the initiative. You declare it when planning
+  it (`nilo human-gate:add --initiative ID --from FILE`) with what only they decide: product and authorizations with
+  external effect (release, deployment, active testing). What the flow decides is not asked.
+- Each question, in everyday words, without commands, paths, files, ids, or codes (`human-gate:add` rejects technical
+  ones): a concrete `question` ending in "?", a `header` of up to 12 characters, 2 to 4 `options` with their
+  consequence, the `recommended` one, and `affects` / `needed_before` (which units it holds and up to which phase). Do
+  not hide uncertainty, costs, or irreversible consequences; if an option is safe and reversible, choose it and say so.
+- With the owner present (when you finish planning, when a session opens, or if a new question appears), run
+  `nilo human-gate:list` and ask each batch as is with your provider's multiple-choice tool. In Claude Code,
+  AskUserQuestion, with the batch as its `questions` parameter (up to 4). In Codex, request_user_input with the batch
+  as is (up to 3, with `id` and `isOther`): the integration sets `NILO_PROVIDER=codex` and the batch already comes out
+  in its shape (or `--provider codex`). Only if the tool is not there, present the questions numbered with their
+  options.
+- Save the `answers` the tool returns (by question text in Claude Code, by `id` in Codex; and their `annotations`, if
+  any) in `.Nilo/runtime/human-gate-answers.json` and record it with
+  `nilo human-gate:answer --initiative ID --answers .Nilo/runtime/human-gate-answers.json`. One at a time:
+  `--question Q-001 --choice LABEL` or `--other TEXT`.
+- Everything you need from the owner outside the gate (authorizing a commit, a push, or a deploy, a piece of data) is
+  asked the same way: with that tool and in everyday words, without commands, paths, files, or codes.
+- Then carry on on your own.
+ An unanswered question holds only the units it affects: `next` works on the rest.
+  Do not repeat it every turn or wait for them to answer.
+- The permission to use another provider's agent is added by Nilo, without holding units, when planning a unit that
+  needs it or the first time you request it in the initiative (guide `external-agents`); ask it like the others. If its
+  isolation does not start on the machine, Nilo also adds whether they authorize it to work without it. When Nilo has
+  prepared the fix for the machine, the question recommends it: not authorizing means waiting for that fix.
+- Only you write questions. If something that only the owner decides comes up mid-work, whoever works the unit
+  escalates it through their result (`BLOCKED` with the reason, or `nilo code:run:escalate` in a code cycle). You
+  decide with a reason (`nilo decision:record`) or ask it, holding only that unit, and `next` continues with the rest.

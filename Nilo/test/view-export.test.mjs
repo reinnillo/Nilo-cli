@@ -93,3 +93,13 @@ test("guardar la copia cuesta en proporción a los ficheros: el inventario se re
   const [few, many] = [await cost(10), await cost(60)];
   assert.ok((many - few) / 50 <= 5, `cada fichero de más cuesta ${(many - few) / 50} lecturas`);
 });
+
+test("la copia que saca un agente va en el idioma del propietario", async (t) => {
+  const { root, out } = await exported(t);
+  const run = spawnSync(process.execPath, [bin, "view", "--export", out, "--project", root], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1", NILO_LANG: "es", NILO_AGENT_LANG: "en" } });
+  assert.equal(run.status, 0, run.stderr);
+  const html = await readFile(out, "utf8");
+  assert.match(html, /<html lang="es"/);
+  const { activity } = embedded(html);
+  assert.ok(activity.length && activity.every(({ title }) => !/\b(?:the|was|for|is)\b/i.test(title)), JSON.stringify(activity.map(({ title }) => title)));
+});

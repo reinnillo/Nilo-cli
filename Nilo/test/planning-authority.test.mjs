@@ -167,11 +167,11 @@ test("el paso de planificar trae la guía planning, que tiene el árbol, el code
   assert.match(step.command, /^nilo work:add --from PATH --session-id /);
   assert.equal(step.guide, "planning");
   const { content } = await readGuide({ project: data.root, topic: "planning" });
-  for (const needle of [/Initiative → Phase → Block → Unit/, /`code_unit` completo/, /`execution_profile`/, /nilo decision:record/,
-    /nilo code:block:accept/, /no hay planner/]) assert.match(content, needle);
+  for (const needle of [/Initiative → Phase → Block → Unit/, /complete `code_unit`/, /`execution_profile`/, /nilo decision:record/,
+    /nilo code:block:accept/, /there is no planner/]) assert.match(content, needle);
   const prompt = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
-  assert.match(prompt, /guía `planning`/);
-  assert.doesNotMatch(prompt, /lo planifica el planner|delega(?:r)? al planner/);
+  assert.match(prompt, /`planning` guide/);
+  assert.doesNotMatch(prompt, /planned by the planner|delegate to the planner/);
 });
 
 test("sin --session-id, el error nombra la sesión que abrió el hook y no planifica con ella (E3, 20.1.0)", async (t) => {

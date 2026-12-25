@@ -103,10 +103,10 @@ test("el handler responde el contrato del hook y reancla con el estado real", as
   const output = JSON.parse(stdout);
   assert.equal(output.hookSpecificOutput.hookEventName, "UserPromptSubmit");
   const context = output.hookSpecificOutput.additionalContext;
-  assert.match(context, /nilo-estado-autoritativo/);
+  assert.match(context, /nilo-state/);
   assert.match(context, /"next"/);
   // La precedencia es explícita: el payload manda sobre lo que el agente recuerde.
-  assert.match(context, /manda este payload/);
+  assert.match(context, /this payload prevails/);
 });
 
 // La compactación es justo lo que el propietario quiere evitar; si ocurre, el
@@ -122,7 +122,7 @@ test("PreCompact mete el estado en el resumen, sin avisar de un fallo: compactar
   assert.equal(error, null);
   const output = JSON.parse(stdout);
   assert.equal(output.hookSpecificOutput.hookEventName, "PreCompact");
-  assert.match(output.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/);
+  assert.match(output.hookSpecificOutput.additionalContext, /nilo-state/);
   assert.equal(output.systemMessage, undefined);
 });
 
@@ -325,15 +325,15 @@ test("sin cambios de estado, el segundo turno no recibe nada (RD4)", async (t) =
   const hook = await hookRunner(data.root);
 
   const inicio = await hook("SessionStart");
-  assert.match(inicio, /nilo-estado-autoritativo/);
-  assert.match(inicio, /manda este payload/);
-  assert.match(inicio, /Politica de sesion/);
+  assert.match(inicio, /nilo-state/);
+  assert.match(inicio, /this payload prevails/);
+  assert.match(inicio, /Session policy/);
 
   assert.equal(await hook("UserPromptSubmit"), null, "un turno sin cambios no lleva nada");
 
   // Otra sesión no hereda la caché de ésta.
   const otra = await hook("UserPromptSubmit", { session_id: "otra-sesion" });
-  assert.match(otra, /manda este payload/);
+  assert.match(otra, /this payload prevails/);
 });
 
 test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan completo", async (t) => {
@@ -347,14 +347,14 @@ test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan com
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-X1", goal: "Unit que cambia el estado del proyecto",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   const cambio = await hook("UserPromptSubmit");
-  assert.match(cambio, /cambio="si"/);
+  assert.match(cambio, /changed="yes"/);
   assert.match(cambio, /"unit_id":"UNIT-X1"/);
   assert.equal(await hook("UserPromptSubmit"), null, "entregado el cambio, el turno siguiente no lleva nada");
 
   // Con la caché al día, /clear (SessionStart) y PreCompact siguen dando todo.
   for (const event of ["SessionStart", "PreCompact"]) {
     const completo = await hook(event);
-    assert.match(completo, /manda este payload/, `${event} tiene que inyectar completo`);
+    assert.match(completo, /this payload prevails/, `${event} tiene que inyectar completo`);
     assert.match(completo, /"unit_id":"UNIT-X1"/);
   }
 });
@@ -369,10 +369,10 @@ test("si la caché no se puede leer ni escribir, el turno inyecta completo", asy
   await rm(cache, { force: true });
   await mkdir(cache, { recursive: true });
   const turno = await hook("UserPromptSubmit");
-  assert.match(turno, /manda este payload/);
-  assert.match(await hook("UserPromptSubmit"), /manda este payload/, "sin caché escrita no puede decir 'sin cambios'");
+  assert.match(turno, /this payload prevails/);
+  assert.match(await hook("UserPromptSubmit"), /this payload prevails/, "sin caché escrita no puede decir 'sin cambios'");
   // Sin session_id no hay caché que valga: completo.
-  assert.match(await hook("UserPromptSubmit", { session_id: undefined }), /manda este payload/);
+  assert.match(await hook("UserPromptSubmit", { session_id: undefined }), /this payload prevails/);
 });
 
 // S2 (9.0.0): el estado llega también cuando un subagente devuelve, a mitad del
@@ -396,7 +396,7 @@ test("cuando un subagente devuelve, el hook reinyecta lo que cambió en la sesi�
   await addAuthorizedWorkItem({ project: data.root, id: "UNIT-SUB", goal: "Unit que el subagente deja cambiada",
     risk: "low", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["ok"], tests: ["node --version"] });
   const cambio = await hook("PostToolUse", devuelto);
-  assert.match(cambio, /cambio="si"/);
+  assert.match(cambio, /changed="yes"/);
   assert.match(cambio, /"unit_id":"UNIT-SUB"/);
 });
 
@@ -420,13 +420,13 @@ test("si next falla, el hook lo dice con su causa en vez de callar, y el turno s
   for (const event of ["SessionStart", "UserPromptSubmit", "PostToolUse", "PreCompact"]) {
     const output = await runContextHook(data.root, { hook_event_name: event });
     assert.equal(output.hookSpecificOutput.hookEventName, event);
-    assert.match(output.hookSpecificOutput.additionalContext, /<nilo-estado-no-disponible>/, `${event} calló el fallo`);
+    assert.match(output.hookSpecificOutput.additionalContext, /<nilo-state-unavailable>/, `${event} calló el fallo`);
     assert.match(output.hookSpecificOutput.additionalContext, /nilo next terminó con código [1-9]/);
     assert.match(output.systemMessage, /^Nilo: no se pudo recalcular el estado/);
   }
   await writeFile(config, original, "utf8");
   const recuperado = await runContextHook(data.root, { hook_event_name: "UserPromptSubmit" });
-  assert.match(recuperado.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/, "tras un fallo no hay 'sin cambios' que decir");
+  assert.match(recuperado.hookSpecificOutput.additionalContext, /nilo-state/, "tras un fallo no hay 'sin cambios' que decir");
 });
 
 test("si next pasa su presupuesto, el hook lo corta y lo dice", async (t) => {

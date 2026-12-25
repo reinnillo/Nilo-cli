@@ -1,34 +1,36 @@
-# Guía: llevar un proyecto a otro equipo
+# Guide: move a project to another computer
 
-`nilo project:pack` guarda en una carpeta, cifrado, todo lo que el proyecto necesita para funcionar en otro sitio: sus
-programas, sus ficheros, sus datos y sus claves. No lo da por bueno sin instalarlo antes en un Docker vacío.
+`nilo project:pack` saves in a folder, encrypted, everything the project needs to run somewhere else: its
+programs, its files, its data and its keys. It does not call it good without first installing it in an empty Docker.
 
-## Guardarlo
+## Save it
 
-1. El proyecto tiene que estar en marcha en ese equipo, levantado con `docker compose`.
-2. `nilo project:pack`. Lee los datos y las claves, así que desde una sesión pide antes el permiso del propietario: enséñale
-   qué va a leer. No se puede desde el chat ni en una sesión desatendida.
-3. Mira `status`:
-   - `PASS`: se instaló en un Docker vacío y sin internet, cada fichero y las filas de cada tabla coinciden, y arrancó.
-   - `REFUSED`: hay algo que no sabe copiar. `refused` lo nombra con lo que hay que hacer. No se guardó nada.
-   - `FAIL`: el ensayo falló; `rehearsal.why` dice dónde. Con `data`, los datos están bien y lo que falla es arrancar: puede
-     ser por la falta de internet del ensayo. No digas que sirve sin explicárselo.
-4. Dile al propietario dónde quedó (`package`), dónde está la clave (`key`), que guarde las dos por separado, y lee con él
-   `stays`: lo que no viaja. No abras ni enseñes la clave.
+1. The project must be running on that computer, started with `docker compose`.
+2. `nilo project:pack`. It reads the data and the keys, so from a session ask the owner's permission first: show them
+   what it is going to read. It cannot be done from the chat or in an unattended session.
+3. Check `status`:
+   - `PASS`: it was installed in an empty Docker without internet, every file and the rows of every table match, and it
+     started.
+   - `REFUSED`: there is something it cannot copy. `refused` names it with what has to be done. Nothing was saved.
+   - `FAIL`: the rehearsal failed; `rehearsal.why` says where. With `data`, the data is fine and what fails is starting:
+     it may be because the rehearsal has no internet. Do not say it works without explaining this to them.
+4. Tell the owner where it ended up (`package`), where the key is (`key`), to keep the two separately, and read
+   `stays` with them: what does not travel. Do not open or show the key.
 
-## Lo que entiende
+## What it understands
 
-PostgreSQL, que se copia en marcha, y ficheros. Otra base (MySQL, Redis, MongoDB, SQLite…) sólo parada: `refused` da la
-orden para pararla, y pararla la decide el propietario. Lo que esté fuera de la carpeta del proyecto se mete dentro o se deja
-atrás a sabiendas con `--leave`.
+PostgreSQL, which is copied while running, and files. Another database (MySQL, Redis, MongoDB, SQLite…) only when
+stopped: `refused` gives the command to stop it, and the owner decides whether to stop it. Whatever is outside the
+project folder is moved inside or knowingly left behind with `--leave`.
 
-## Cambiar de equipo de verdad
+## Actually switching computers
 
-1. Ensáyalo un día antes con el proyecto en marcha.
-2. El día del cambio, para lo que recibe a los usuarios (la base sigue encendida) y repite `nilo project:pack`: lo que entre
-   después de `taken_at` no va.
-3. Copia la carpeta al otro equipo y, allí, `sh instalar.sh`. Pide la clave. Sólo necesita Docker con compose, ni Nilo ni
-   internet, y vuelve a comprobar cada dato. No toca nada que ya exista.
-4. Cuando funcione, apunta el dominio. El equipo viejo se apaga después, no antes.
+1. Rehearse it a day before with the project running.
+2. On the day of the switch, stop what receives users (the database stays on) and repeat `nilo project:pack`: what comes
+   in after `taken_at` does not go.
+3. Copy the folder to the other computer and, there, `sh instalar.sh`. It asks for the key. It only needs Docker with
+   compose, neither Nilo nor internet, and it checks every piece of data again. It touches nothing that already exists.
+4. When it works, point the domain. The old computer is shut down afterward, not before.
 
-`nilo project:rehearse --package CARPETA` repite el ensayo de un paquete. Hace falta sitio para unas tres copias del proyecto.
+`nilo project:rehearse --package CARPETA` repeats the rehearsal of a package. Room for about three copies of the
+project is needed.

@@ -1,23 +1,22 @@
-# Guía: cerrar una unit
+# Guide: closing a unit
 
-No hay cierre aparte: una unit llega a `DONE` con el PASS del auditor o, si no exige auditoría, con su entrega
-(`history:record --outcome COMPLETED`). Al llegar, Nilo suelta su claim, completa sus delegaciones y regenera
-`current`.
+There is no separate closing: a unit reaches `DONE` with the auditor's PASS or, if it does not require an audit, with
+its delivery (`history:record --outcome COMPLETED`). On arrival, Nilo releases its claim, completes its delegations,
+and regenerates `current`.
 
-- Verifica que el veredicto se limite al candidato y a sus criterios de aceptación directos.
-- No cierres un `RELATED-FOLLOW-UP` sin evidencia, causalidad, rutas, unit destino existente y relación
-  bidireccional. Si la unit destino ya está `DONE`, el drift de su evidencia histórica queda como warning.
-- `UNRELATED-EVIDENCE` no crea deuda ni bloquea el candidato. Un fallo de salud global no amplía el alcance. No se
-  pierde: Nilo lo deja en una nota (`note:list`), nueva o la abierta que ya habla de lo mismo, y el finding guarda
-  su número.
-- Rechaza deuda técnica sin unit responsable.
-- Un finding `DIRECT-CANDIDATE` abierto reprueba la entrega: el PASS no llega hasta resolverlo (guía
-  `audit`).
-- En un proyecto que publica, la unit de una fase de entrega se cierra con el sistema real probado: `nilo verify:live` en
-  `PASS` después de la última publicación (guía `live`). `next` te avisa antes en `before_close`. Si no se puede probar, no lo
-  escribas como pendiente: `nilo verify:skip --id ID` se lo pregunta al propietario, y su sí la cierra y queda anotado.
-- Una pregunta del Human-Gate con `needed_before: close` retiene el paso que lleva la unit a `DONE`. No esperes
-  con la unit: `next` sigue con otro trabajo, y cuando el propietario esté se la preguntas en lote (guía
-  `human-gate`).
-- Antes de decir "terminado": pruebas, `git diff --check` (con git), findings, `generate` y `validate`. Si falta
-  un gate, reporta el bloqueo exacto.
+- Verify that the verdict is limited to the candidate and its direct acceptance criteria.
+- Do not close a `RELATED-FOLLOW-UP` without evidence, causality, paths, an existing target unit, and a bidirectional
+  relation. If the target unit is already `DONE`, drift in its historical evidence remains a warning.
+- `UNRELATED-EVIDENCE` creates no debt and does not block the candidate. A global health failure does not widen the
+  scope. It is not lost: Nilo leaves it in a note (`note:list`), a new one or the open one that already talks about the
+  same thing, and the finding keeps its number.
+- Reject technical debt without a responsible unit.
+- An open `DIRECT-CANDIDATE` finding fails the delivery: PASS does not come until it is resolved (guide `audit`).
+- In a project that publishes, the unit of a delivery phase closes with the real system tested: `nilo verify:live` in
+  `PASS` after the last publication (guide `live`). `next` warns you beforehand in `before_close`. If it cannot be
+  tested, do not write it down as pending: `nilo verify:skip --id ID` asks the owner, and their yes closes it and is
+  recorded.
+- A Human-Gate question with `needed_before: close` holds the step that takes the unit to `DONE`. Do not wait with the
+  unit: `next` continues with other work, and when the owner is there you ask it in a batch (guide `human-gate`).
+- Before saying "done": tests, `git diff --check` (with git), findings, `generate`, and `validate`. If a gate is
+  missing, report the exact blocker.

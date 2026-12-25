@@ -1,43 +1,46 @@
-# Guía: lanzar un subagente
+# Guide: launching a subagent
 
-La sesión empieza con capacidad desconocida. Verifica qué herramientas expone el host y qué permiten las
-instrucciones superiores. Si no puedes delegar, informa `DELEGATION-BLOCKED`; no simules una delegación.
-Si puedes, registra tu declaración y su evidencia con `nilo session:capability --session-id ID --state
-reported_available --runtime RUNTIME --evidence TEXTO`. Es un reporte tuyo, no una detección del host.
+The session starts with unknown capability. Check which tools the host exposes and what the higher instructions
+allow. If you cannot delegate, report `DELEGATION-BLOCKED`; do not simulate a delegation.
+If you can, record your declaration and its evidence with `nilo session:capability --session-id ID --state
+reported_available --runtime RUNTIME --evidence TEXT`. It is your own report, not a detection of the host.
 
-Lanzar una unit es un comando y una llamada. `delegation:add` abre su ciclo de código si falta (`code_run`) y devuelve
-`PREPARED` y `launch`: aún no demuestra que haya nacido un agente. Llama la herramienta de esa superficie con sus
-argumentos, sin cambiar el prompt: en Claude Code, Nilo anota solo el arranque por el `delegation_id` que lleva. En otro
-host, o si `next` pide resolver la preparación, registra el id real con `nilo delegation:started --session-id ID
---delegation-id ID --runtime-agent-id ID`. Si falla, cierra la preparación con `delegation:complete --outcome BLOCKED`.
-En `collaboration` el primer mensaje pide al agente esperar; tras registrar el id, envía la llamada `followup`
-que devuelve el registro. La espera depende de que el subagente obedezca: no es un bloqueo del host. El modelo se
-hereda; no fuerces un modelo o esfuerzo. En Claude Code
-la superficie declarada es `claude-code` y la llamada usa el tipo nativo del rol, descripción y prompt.
-- Quién ejecuta cada rol lo decide el propietario (`ROLES.md`; por defecto, developer y explorer la otra CLI) y lo
-  dice `executor` en el paso y en la delegación, con su cuenta. Con `external-cli`,
-  `delegation:add` lanza su run y la deja `DISPATCHED`; no llames a ninguna herramienta. Sigue su estado con su
-  `status_command`. Si `executor.surface` es `subagent`, lánzalo tú como siempre: `executor.why` dice por qué.
-- La admisión es una (`agent_runtime.limits`): como mucho 4 subagentes pesados por proveedor y 2 runs externos por
-  cuenta; llena, o con la cuenta elegida agotada y en espera, `delegation:add` responde `DELEGATION-OPUS-CAP` o `DELEGATION-ADMISSION` con el motivo y `next` te deja
-  esperar; sigue con lo que no espera a eso.
-- Con lo de tu initiative ya en marcha, `next` trae `parallel`: units listas de otras initiatives de tu sesión que no
-  comparten ficheros ni aceptación con lo que corre. Lánzalas a la vez, cada una con su `command`; si no trae la
-  sección, no hay nada compatible o no cabe otro agente. No es tu paso: no alargues el turno por ellas.
-- `launch_prompt` es la instrucción del subagente, sin añadirle tu contexto. Empieza con
-  `Eres el <rol> de la unit`, que le dice que no es el orchestrator, y nombra su prompt, el claim que toma él con
-  su `agent_id`, la identidad con la que registra, su `brief_command` (`nilo brief --role ROL --id UNIT`) y el
-  objetivo, seguido de su precedencia: el objetivo dice qué lograr y el prompt y las reglas del rol, cómo; si
-  chocan, el subagente sigue su rol y avisa en su entrega. No des en el objetivo instrucciones de ejecución (soltar
-  o conservar el claim, qué comando correr). No reclames la unit por él. El brief le da lo que necesita y le dice cómo pedir lo que omitió.
-  Si escribe sin reclamar, el gate le rechaza la edición con el `nilo claim` exacto.
-- La sesión que abre el hook de SessionStart delega cualquier unit. En Claude Code no copies credenciales: el
-  hook completa el `--session-id` de `delegation:add`, y en el subagente su `--agent-id`, `--claim-id` y
+Launching a unit is one command and one call. `delegation:add` opens its code cycle if missing (`code_run`) and returns
+`PREPARED` and `launch`: it does not yet prove that an agent was born. Call that surface's tool with its arguments,
+without changing the prompt: in Claude Code, Nilo records the start on its own through the `delegation_id` it carries.
+On another host, or if `next` asks to resolve the preparation, record the real id with
+`nilo delegation:started --session-id ID --delegation-id ID --runtime-agent-id ID`. If it fails, close the preparation
+with `delegation:complete --outcome BLOCKED`. In `collaboration` the first message asks the agent to wait; after
+recording the id, send the `followup` call the record returns. The wait depends on the subagent obeying: it is not a
+host block. The model is inherited; do not force a model or effort. In Claude Code the declared surface is
+`claude-code` and the call uses the role's native type, description and prompt.
+- Who runs each role is the owner's decision (`ROLES.md`; by default, developer and explorer are the other CLI), and
+  `executor` says it in the step and in the delegation, with its account. With `external-cli`, `delegation:add` launches
+  its run and leaves it `DISPATCHED`; call no tool. Follow its status with its `status_command`. If `executor.surface`
+  is `subagent`, launch it yourself as usual: `executor.why` says why.
+- There is a single admission (`agent_runtime.limits`): at most 4 heavy subagents per provider and 2 external runs per
+  account; when full, or with the chosen account exhausted and waiting, `delegation:add` answers `DELEGATION-OPUS-CAP`
+  or `DELEGATION-ADMISSION` with the reason and `next` lets you wait; continue with what does not wait for that.
+- With your initiative's work already running, `next` returns `parallel`: ready units from other initiatives of your
+  session that share no files or acceptance with what is running. Launch them at the same time, each with its
+  `command`; if the section is missing, there is nothing compatible or no room for another agent. It is not your step:
+  do not lengthen the turn for them.
+- `launch_prompt` is the subagent's instruction; do not add your context to it. It starts with
+  `You are the <rol> of unit`, which tells it that it is not the orchestrator, and names its prompt, the claim it takes
+  itself with its `agent_id`, the identity it records with, its `brief_command` (`nilo brief --role ROLE --id UNIT`)
+  and the objective, followed by its precedence: the objective says what to achieve and the prompt and role rules say
+  how; if they clash, the subagent follows its role and reports it in its delivery. Do not give execution instructions
+  in the objective (release or keep the claim, which command to run). Do not claim the unit for it. The brief gives it
+  what it needs and tells it how to ask for what it omitted. If it writes without claiming, the gate rejects the edit
+  with the exact `nilo claim`.
+- The session opened by the SessionStart hook delegates any unit. In Claude Code do not copy credentials: the hook
+  fills in the `--session-id` of `delegation:add`, and in the subagent its `--agent-id`, `--claim-id` and
   `--delegation-id`.
-- Lo entregado de riesgo alto lo juzga un auditor que Nilo lanza al llegar, sin esperar al bloque (lo demás lo juzga
-  Nilo solo con cada entrega). Lo delegas tú sólo si `next` lo pide, con el motivo por el que Nilo no pudo: `nilo delegation:add --session-id ID --block INITIATIVE/B-000 --role auditor ...`. La
-  delegación cubre las units que se pueden juzgar ya, su `launch_prompt` las reclama (`claim --block`) y trae el brief
-  de cada una, y se completa con su veredicto.
-- Las delegaciones se cierran solas: la de una unit cuando llega a `DONE` o su ciclo termina sin arreglo, la del
-  auditor con su veredicto y la del debugger con su diagnóstico. No las cierres a mano. Las units del orchestrator no se
-  delegan: las trabajas tú.
+- High-risk deliveries are judged by an auditor that Nilo launches when they arrive, without waiting for the block
+  (the rest Nilo judges on its own with each delivery). You delegate it yourself only if `next` asks for it, with the
+  reason why Nilo could not: `nilo delegation:add --session-id ID --block INITIATIVE/B-000 --role auditor ...`. The
+  delegation covers the units that can be judged now, its `launch_prompt` claims them (`claim --block`) and brings each
+  one's brief, and it completes with its verdict.
+- Delegations close on their own: a unit's when it reaches `DONE` or its cycle ends without a fix, the auditor's with
+  its verdict and the debugger's with its diagnosis. Do not close them by hand. The orchestrator's units are not
+  delegated: you work them.

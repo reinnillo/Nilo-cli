@@ -20,7 +20,7 @@ test("la guía de auditoría da el orden completo hasta DONE, y sólo cita coman
   positions.forEach((position, index) => assert.notEqual(position, -1, `falta \`nilo ${order[index]}\``));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "los pasos están fuera de orden");
   assert.match(prompt, /`DONE`/, "la guía dice que el PASS lleva la unit a DONE");
-  assert.match(prompt, /claim se suelta solo/, "la guía dice que el PASS suelta el claim");
+  assert.match(prompt, /claim is released automatically/, "la guía dice que el PASS suelta el claim");
   assert.match(prompt, /--owner AGENT_ID/);
   assert.match(prompt, /"finding": "ID", "status": "PASS"/, "la guía da el check que verifica un hallazgo");
   assert.doesNotMatch(prompt, /quality:plan|quality:run|--quality-plan/, "sin Quality Plan ni Quality Run");

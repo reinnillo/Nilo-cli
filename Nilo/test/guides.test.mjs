@@ -41,28 +41,28 @@ test("el adaptador cabe en 2 KB y los prompts de orchestrator y auditor bajan al
 // lista de partes se enseña al propietario antes de escribir el árbol.
 test("la guía de initiatives separa partes con cuatro criterios y enseña la lista antes del árbol", async () => {
   const guide = await readFile(join(PACKAGE, "templates", "nilo", "guides", "initiatives.md"), "utf8");
-  const section = guide.slice(guide.indexOf("## Partir el trabajo"), guide.indexOf("## Qué declarar"));
-  assert.match(section, /Basta uno para separarla/);
-  for (const criterion of [/1\. Se publica sola/, /2\. Se prueba sola/, /3\. Depende de un servicio externo o de otra aprobación/,
-    /4\. Usa otros datos o permisos/]) assert.match(section, criterion);
-  assert.match(section, /leerlas con IA[^]*\(criterio 3\): son dos initiatives/);
-  assert.match(section, /enséñale al propietario la lista antes de escribir el árbol/);
-  assert.match(await readFile(join(PACKAGE, "templates", "nilo", "guides", "planning.md"), "utf8"), /cuatro criterios/);
+  const section = guide.slice(guide.indexOf("## Splitting the work"), guide.indexOf("## What to declare"));
+  assert.match(section, /One is enough to separate it/);
+  for (const criterion of [/1\. It publishes on its own/, /2\. It is tested on its own/, /3\. It depends on an external service or another approval/,
+    /4\. It uses other data or permissions/]) assert.match(section, criterion);
+  assert.match(section, /read them with AI[^]*\(criterion 3\): they are two initiatives/);
+  assert.match(section, /show the owner the list before writing the tree/);
+  assert.match(await readFile(join(PACKAGE, "templates", "nilo", "guides", "planning.md"), "utf8"), /four criteria/);
   assert.match(await readFile(join(PACKAGE, "templates", "prompts", "orchestrator.md"), "utf8"),
-    /Antes del árbol, enseña al\s+propietario las partes con su orden/);
+    /Before the tree, show the\s+owner the parts with their order/);
 });
 
 // Un ejecutor que falla antes del comando (C4, 21.0.0) no es un fallo de Nilo ni un
 // resultado: el adaptador lo dice, con el diagnóstico de sólo lectura y la evidencia mínima.
 test("el adaptador trata el fallo del ejecutor como incidente de entorno con diagnóstico de sólo lectura", async () => {
   const adapter = await readFile(join(PACKAGE, "templates", "root", "INSTRUCTIONS.md"), "utf8");
-  const section = adapter.slice(adapter.indexOf("## Si no puedes ejecutar Nilo"));
-  assert.ok(section.startsWith("## Si no puedes ejecutar Nilo"));
-  assert.match(section, /falla antes del comando/);
-  assert.match(section, /es del entorno, no de Nilo/);
-  assert.match(section, /no es\s+resultado ni se arregla cambiando Nilo/);
-  assert.match(section, /Diagnostica en sólo lectura/);
-  assert.match(section, /pide `codex --version` y `nilo doctor`/);
+  const section = adapter.slice(adapter.indexOf("## If you cannot run Nilo"));
+  assert.ok(section.startsWith("## If you cannot run Nilo"));
+  assert.match(section, /fails before the command/);
+  assert.match(section, /is the environment's, not Nilo's/);
+  assert.match(section, /not a\s+result and changing Nilo does not fix it/);
+  assert.match(section, /Diagnose read-only/);
+  assert.match(section, /ask for `codex --version` and `nilo doctor`/);
 });
 
 test("cada guía que next puede nombrar existe, se instala y sólo cita comandos que la CLI tiene", async (t) => {
@@ -121,5 +121,5 @@ test("upgrade adelgaza el adaptador de un proyecto ya montado", async (t) => {
   assert.equal(await readFile(join(data.root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   const adapter = await readFile(join(data.root, "AGENTS.md"), "utf8");
   assert.ok(Buffer.byteLength(adapter) < 2048);
-  assert.match(adapter, /nilo guide TEMA/);
+  assert.match(adapter, /nilo guide TOPIC/);
 });

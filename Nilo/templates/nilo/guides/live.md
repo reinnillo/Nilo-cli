@@ -1,46 +1,48 @@
-# Guía: probar el sistema publicado como un usuario
+# Guide: testing the deployed system like a user
 
-## La cuenta de prueba
+## The test account
 
-Nilo entra en el sistema real sólo con una cuenta que el propietario creó para probar, y sin que nadie vea su sesión.
+Nilo enters the real system only with an account the owner created for testing, and without anyone seeing its session.
 
-1. Que el sistema tenga una cuenta de prueba, con lo mínimo que haga falta: lo que esa cuenta no puede hacer es el límite de
-   verdad. Crearla la decide el propietario.
-2. Busca o escribe la orden que saca su sesión: entra como esa cuenta y escribe la sesión en su salida, y nada más (un token,
-   una cookie o el JSON que use la herramienta de pruebas). La cuenta va escrita dentro de la orden, no se le pasa; ninguna
-   clave va escrita en ella.
-3. `nilo persona:config --label "Titular de prueba" --scope "ver y enviar facturas de prueba" --command "…"`. Enseña al
-   propietario la cuenta y la orden, y pregúntale el permiso (`nilo human-gate:list --initiative @proyecto`). Vale hasta que
-   cambie algo.
-4. `nilo persona:check` dice si la orden da una sesión.
+1. The system must have a test account, with the minimum needed: what that account cannot do is the real limit.
+   Creating it is the owner's decision.
+2. Find or write the command that gets its session: it signs in as that account and writes the session to its output,
+   and nothing else (a token, a cookie or the JSON the test tool uses). The account is written inside the command, not
+   passed to it; no key is written in it.
+3. `nilo persona:config --label "Test account holder" --scope "view and send test invoices" --command "…"`. Show the
+   owner the account and the command, and ask them for permission (`nilo human-gate:list --initiative @proyecto`). It
+   lasts until something changes.
+4. `nilo persona:check` says whether the command gives a session.
 
-No ejecutes tú esa orden: su salida es la sesión y quedaría en la conversación. Nilo la corre, la guarda mientras dura en un
-fichero que borra al acabar y la tapa en todo lo que enseña o registra. Si falla, corrige con el motivo que da
-`persona:check`; no la pruebes a mano.
+Do not run that command yourself: its output is the session and it would stay in the conversation. Nilo runs it, keeps
+it while it lasts in a file it deletes when done and masks it in everything it shows or records. If it fails, fix it with
+the reason `persona:check` gives; do not try it by hand.
 
-## El recorrido
+## The live check
 
-Es una prueba del proyecto, con la herramienta que ya use (Playwright, Cypress, un script): entra en lo publicado y hace lo
-que haría un usuario en lo que más importa. Vive en el repositorio y se escribe y revisa como cualquier otra unit.
+It is a project test, with the tool it already uses (Playwright, Cypress, a script): it enters what is deployed and does
+what a user would do in what matters most. It lives in the repository and is written and reviewed like any other unit.
 
-- Recibe `NILO_LIVE_URL` (la dirección), `NILO_PERSONA_SESSION` (la ruta del fichero con la sesión; no la imprimas) y
-  `NILO_LIVE_EVIDENCE` (una carpeta donde dejar capturas y su informe). Sale con 0 sólo si todo funcionó.
-- Que diga cada paso según lo hace: cuando falle, eso es lo que se lee. Que comprueba lo que ve el usuario al final, no sólo
-  que las páginas abren.
-- Capturas y vídeos, sí. Lo comprimido (`trace.zip` de Playwright) se borra: lleva la sesión dentro y no se puede tapar.
-- `nilo verify:config --command "npx playwright test --config vivo.config.ts" --url https://…` y el permiso del propietario,
-  una vez. Hay un límite de tiempo, el de cualquier orden de Nilo; vencido, es un fallo.
+- It receives `NILO_LIVE_URL` (the address), `NILO_PERSONA_SESSION` (the path of the file with the session; do not print
+  it) and `NILO_LIVE_EVIDENCE` (a folder to leave screenshots and its report in). It exits with 0 only if everything
+  worked.
+- It must say each step as it does it: when it fails, that is what gets read. It must check what the user sees at the
+  end, not just that pages open.
+- Screenshots and videos, yes. Compressed things (Playwright's `trace.zip`) are deleted: they carry the session inside
+  and cannot be masked.
+- `nilo verify:config --command "npx playwright test --config vivo.config.ts" --url https://…` and the owner's
+  permission, once. There is a time limit, the same as for any Nilo command; exceeded, it is a failure.
 
-Tras cada `nilo deploy`, `next` te da `nilo verify:live`. Un `FAIL` se ve como `LIVE-FAILED`: mira `salida.txt` y las capturas
-en `evidence`, busca la causa y arréglala como una unit; cuando se publique, `next` vuelve a pedir el recorrido. No lo
-repitas sin haber cambiado nada, ni lo ablandes para que pase.
+After each `nilo deploy`, `next` gives you `nilo verify:live`. A `FAIL` shows as `LIVE-FAILED`: look at `salida.txt` and
+the screenshots in `evidence`, find the cause and fix it as a unit; when it is deployed, `next` asks for the live check
+again. Do not repeat it without having changed anything, and do not soften it so it passes.
 
-## Lo que la prueba crea
+## What the test creates
 
-Un recorrido que escribe deja datos de verdad. Que los apunte según los crea, y no al final, en el fichero que nombra
-`NILO_LIVE_CREATED` (JSON, con lo que haga falta para quitarlos). `nilo verify:config --cleanup "…"` declara la orden que los
-quita: recibe ese fichero y la misma sesión, corre también si la prueba falló, y se puede repetir sin estropear nada. Sale
-con 0 sólo si no queda nada.
+A live check that writes leaves real data. It should record it as it creates it, not at the end, in the file named by
+`NILO_LIVE_CREATED` (JSON, with whatever is needed to remove it). `nilo verify:config --cleanup "…"` declares the command
+that removes it: it receives that file and the same session, runs even if the test failed, and can be repeated without
+breaking anything. It exits with 0 only if nothing is left.
 
-Lo que no se pudo quitar se ve como `LIVE-LEFTOVERS`: corrige la limpieza y repítela con `nilo verify:clean`. No lo borres a
-mano ni con otra cuenta: el límite es que la de prueba sólo puede tocar lo suyo.
+What could not be removed shows as `LIVE-LEFTOVERS`: fix the cleanup and repeat it with `nilo verify:clean`. Do not
+delete it by hand or with another account: the limit is that the test account can only touch its own things.

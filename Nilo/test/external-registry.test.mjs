@@ -149,7 +149,7 @@ test("el final de un run llega a la sesión del orchestrator una vez: SessionSta
   assert.doesNotMatch(opened, /ext-t2-bbbbbb/);
 
   const turn = await contextHook(data.root, "UserPromptSubmit");
-  // Desde NX1 (1.5.0) el turno nombra la sección que ya no está (quitado="external_finished"); el aviso no vuelve.
+  // Desde NX1 (1.5.0) el turno nombra la sección que ya no está (gone="external_finished"); el aviso no vuelve.
   assert.deepEqual(named(turn), [], "no se repite");
   assert.doesNotMatch(turn, /ext-t1-aaaaaa/, "no se repite");
 

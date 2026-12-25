@@ -435,6 +435,8 @@ export async function runCli(args) {
     return;
   }
   if (command === "view") {
+    // La copia la lee una persona, también si la saca un agente. Se dice antes de cargar la vista, que fija textos al cargar (EN1, 1.8.0).
+    if (options.export !== undefined) speakTo("owner");
     const { projectView } = await import("#view/project-view");
     const { foregroundView, launchView, stopView } = await import("#view/launch");
     const { exportView } = await import("#view/export");

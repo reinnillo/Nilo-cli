@@ -30,7 +30,7 @@ function unnamed(text) {
     const before = text.slice(Math.max(0, index - 40), index); const after = text.slice(index + version.length, index + version.length + 40);
     // Un valor suelto (el formato de un fichero) no es un texto; ni la versión de otro programa.
     if (/["'`]$/.test(before) && /^["'`]/.test(after)) return false;
-    return !/(numeración anterior \(|schema |urn:nilo:schema:[a-z-]+|Claude Code )$/.test(before) && !/^, de la numeración anterior/.test(after);
+    return !/((?:numeración anterior|earlier numbering) \(|schema |urn:nilo:schema:[a-z-]+|Claude Code )$/.test(before) && !/^,\s(?:de la numeración anterior|(?:from|in)\sthe\s+earlier\snumbering)/.test(after);
   }).map(({ index, 0: version }) => text.slice(Math.max(0, index - 60), index + version.length + 20).replace(/\s+/g, " "));
 }
 

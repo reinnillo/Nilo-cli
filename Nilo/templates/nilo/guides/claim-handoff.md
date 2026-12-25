@@ -1,29 +1,29 @@
-# Guía: pasar la unit de un rol a otro
+# Guide: passing the unit from one role to another
 
-El claim de una unit es único: el rol siguiente no puede reclamar mientras el anterior lo conserve.
+A unit's claim is unique: the next role cannot claim while the previous one keeps it.
 
-- `next` da el comando exacto con los valores que ya conoce. Si pide `nilo release`, suelta el claim del rol
-  que terminó.
-- El claim de un rol delegado lo toma el subagente con su `agent_id`: su `launch_prompt` trae el comando. El
-  orchestrator no reclama en su nombre, porque el `claim_id` es la credencial de quien trabaja, cada ronda exige
-  que el dueño del claim sea quien registra y un segundo claim del mismo rol choca. Sin delegación, `next` pide
-  `delegation:add`; con ella, nombra al subagente (`actor`) y, si no está en marcha, se relanza con su
-  `launch_prompt`. El orchestrator reclama sólo como orchestrator.
-- `Conflicto con claim activo` significa que otro rol lo tiene: que lo suelte quien lo tiene. No lo fuerces
-  ni edites `.Nilo/runtime/claims`.
-- El claim vive mientras su titular siga vivo en el registro de subagentes o en un run con latido, incluso
-  pasado el TTL de 4 h. Un subagente `stale` no lo mantiene. Al terminar el titular (SubagentStop, run de rol,
-  sesión desatendida o run de bloque), se suelta lo que no entregó y la unit vuelve a su estado anterior.
-  Si dejó escrito su fichero de entrega y no lo registró, antes de irse Nilo se lo recuerda una vez con la orden
-  exacta: complétalo si hace falta y entrégalo.
-  Sin titular vivo, el vencimiento se anuncia en `next` y se recupera el claim. La delegación conserva
-  `DISPATCHED` para las rondas siguientes: `agent_ended_at` indica que quedó parada y puede relanzarse.
-- La reserva de una unit (su write-set y lo que escribió fuera de él) sigue viva mientras tenga un claim de
-  escritura o una entrega sin cerrar. `RESERVATION-CONFLICT` significa que otra unit la tiene: la tuya espera.
-- `code:run:develop` suelta el claim del developer al registrar la entrega; el auditor suelta el suyo al tener
-  su veredicto: con el PASS, Nilo lo suelta solo.
-- El auditor toma lo entregado de riesgo alto de un bloque con `nilo claim --block INITIATIVE/B-000`: un mismo
-  `claim_id` en cada unit que juzga, que se suelta entero con `release --block`.
-  `code:block:audit` lo suelta si una unit reprueba, para que la culpable vuelva a su developer. Mientras el run de
-  una aceptación o auditoría del bloque late, su claim es del run: nada más lo suelta, y lo suelta su cierre o, si
-  su supervisor muere, quien lo detecta (`code:block:status`, `next`).
+- `next` gives the exact command with the values it already knows. If it asks for `nilo release`, release the claim of
+  the role that finished.
+- A delegated role's claim is taken by the subagent with its `agent_id`: its `launch_prompt` brings the command. The
+  orchestrator does not claim on its behalf, because the `claim_id` is the credential of whoever works, each round
+  requires the claim owner to be the one who records, and a second claim of the same role collides. Without a
+  delegation, `next` asks for `delegation:add`; with one, it names the subagent (`actor`) and, if it is not running, it
+  is relaunched with its `launch_prompt`. The orchestrator claims only as orchestrator.
+- `Conflict with an active claim` means another role holds it: whoever holds it releases it. Do not force it or edit
+  `.Nilo/runtime/claims`.
+- The claim lives while its holder is still alive in the subagent registry or in a run with a heartbeat, even past the
+  4 h TTL. A `stale` subagent does not keep it. When the holder finishes (SubagentStop, role run, unattended session,
+  or block run), what it did not deliver is released and the unit returns to its previous state.
+  If it wrote its delivery file and did not record it, before leaving Nilo reminds it once with the exact command:
+  complete it if needed and deliver it.
+  Without a live holder, the expiry is announced in `next` and the claim is recovered. The delegation keeps
+  `DISPATCHED` for the following rounds: `agent_ended_at` indicates it was left stopped and can be relaunched.
+- A unit's reservation (its write-set and what it wrote outside it) stays alive while it has a write claim or an
+  unclosed delivery. `RESERVATION-CONFLICT` means another unit holds it: yours waits.
+- `code:run:develop` releases the developer's claim when it records the delivery; the auditor releases theirs when they
+  have their verdict: with PASS, Nilo releases it automatically.
+- The auditor takes a block's high-risk delivered work with `nilo claim --block INITIATIVE/B-000`: one `claim_id` in
+  each unit they judge, released in full with `release --block`.
+  `code:block:audit` releases it if a unit fails, so the culprit goes back to its developer. While the run of a block
+  acceptance or audit is beating, its claim belongs to the run: nothing else releases it, and its closing releases it
+  or, if its supervisor dies, whoever detects it (`code:block:status`, `next`).

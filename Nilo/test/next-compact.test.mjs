@@ -90,7 +90,7 @@ test("NX1/RD4: un cambio ajeno no interrumpe; uno de la sesión lleva sólo su s
   await syncAgentIntegration({ project: root, apply: true });
   const hook = await hookRunner(root);
   const inicio = await hook("SessionStart");
-  assert.match(inicio, /manda este payload/);
+  assert.match(inicio, /this payload prevails/);
   assert.equal(await hook("UserPromptSubmit"), null, "sin cambios, el turno no lleva nada");
 
   // Un seguimiento más de una initiative ajena sólo cambia lo que hay en otra parte: no toca a la sesión (RD4).
@@ -102,8 +102,8 @@ test("NX1/RD4: un cambio ajeno no interrumpe; uno de la sesión lleva sólo su s
   await seguimiento(root, OWN, 100);
   const turno = await hook("UserPromptSubmit");
   const [cabecera, cuerpo] = turno.split("\n");
-  assert.match(cabecera, /^<nilo-estado-autoritativo cambio="si" igual="[^"]*\bactive\b[^"]*">$/);
-  assert.match(cabecera, /igual="[^"]*\bnext\b/);
+  assert.match(cabecera, /^<nilo-state changed="yes" same="[^"]*\bactive\b[^"]*">$/);
+  assert.match(cabecera, /same="[^"]*\bnext\b/);
   const delta = JSON.parse(cuerpo);
   assert.deepEqual(Object.keys(delta), ["blockers"], "sólo viaja la sección que cambió");
   assert.ok(delta.blockers.every((entry) => entry.block === `${OWN}/B-000`), "con sólo lo de la sesión");
@@ -111,5 +111,5 @@ test("NX1/RD4: un cambio ajeno no interrumpe; uno de la sesión lleva sólo su s
   assert.doesNotMatch(cuerpo, /"(active|next|elsewhere)"/, "lo que sigue igual no viaja");
 
   // Sin caché (otra sesión, /clear, compactar), el estado completo como hasta ahora.
-  for (const event of ["SessionStart", "PreCompact"]) assert.match(await hook(event), /manda este payload/);
+  for (const event of ["SessionStart", "PreCompact"]) assert.match(await hook(event), /this payload prevails/);
 });

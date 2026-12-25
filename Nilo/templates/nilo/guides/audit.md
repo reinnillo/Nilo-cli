@@ -1,111 +1,113 @@
-# Guía: auditar
+# Guide: auditing
 
-Cada entrega de código se juzga en cuanto llega, aunque sus hermanas de bloque sigan trabajando. Un auditor juzga
-sólo las de riesgo alto (`high`, `critical` o `l5`); las demás las cierra su aceptación, que Nilo lanza con cada
-entrega (`nilo code:block:accept` la lanza a mano), por el mismo camino.
+Each code delivery is judged as soon as it arrives, even if its block siblings are still working. An auditor judges
+only high-risk ones (`high`, `critical`, or `l5`); the rest are closed by their acceptance, which Nilo launches with
+each delivery (`nilo code:block:accept` launches it by hand), through the same path.
 
-A lo de riesgo alto Nilo le lanza su auditor en cuanto llega la entrega, como proceso de la CLI y sin esperar a la
-sesión: `next` da su run (`nilo external:status --run RUN --wait`) y no hay que delegar otro. Si no puede (cuenta en
-pausa, tope o presupuesto llenos, CLI sin sesión), `next` propone delegarlo y dice por qué; en una sesión
-desatendida no hay a quién delegarlo dentro de ella: espera y se reintenta (guía `autonomy`). Si su run termina sin
-veredicto, `next` lo vuelve a encargar.
+For high-risk work, Nilo launches its auditor as soon as the delivery arrives, as a CLI process and without waiting for
+the session: `next` gives its run (`nilo external:status --run RUN --wait`) and there is no need to delegate another. If
+it cannot (account paused, cap or budget full, CLI not signed in), `next` proposes delegating it and says why; in an
+unattended session there is nobody to delegate it to within it: it waits and retries (guide `autonomy`). If its run ends
+without a verdict, `next` assigns it again.
 
-Una unit que depende de una hermana se juzga con ella o cuando se cierra (`waits_for`), y las que comparten ficheros,
-juntas. Con la última del bloque corre además la comprobación conjunta: la aceptación de las ya cerradas y las
-validaciones del proyecto. El PASS lleva la unit a `DONE` en el mismo comando que da el veredicto: no hay recibo ni
-cierre aparte.
+A unit that depends on a sibling is judged with it or once it closes (`waits_for`), and those that share files,
+together. With the last one of the block, the joint check also runs: the acceptance of the already closed ones and the
+project's validations. PASS takes the unit to `DONE` in the same command that gives the verdict: there is no receipt or
+separate closing.
 
-1. `nilo claim --block INITIATIVE/B-000 --owner AGENT_ID --role auditor` toma las entregas de riesgo alto que
-   puedes juzgar ya con un mismo `claim_id`, o ninguna. El `--owner` es tu `agent_id`. `BLOCK-CLAIM-REFUSED` nombra la
-   unit y el motivo: quien entregó parte del bloque no lo audita (`AUDITOR-NOT-INDEPENDENT`). Una unit de código
-   no se reclama sola como auditor (`CLAIM-AUDIT-BY-BLOCK` da el comando del bloque).
-2. `nilo code:block:show --block INITIATIVE/B-000` dice qué se puede juzgar ya y quién (`judgeable`), qué espera
-   a otra y qué sigue trabajando.
-   `nilo code:block:checks --block INITIATIVE/B-000 --out PATH` te escribe en PATH la lista de checks de lo tuyo
-   (cada check de cada unit que juzgas y cada `DIRECT-CANDIDATE` abierto) con `status` y evidencia vacíos: rellénalos tras
-   juzgar, sin tocar `unit`, `check` ni `finding`. No la copies a mano.
+1. `nilo claim --block INITIATIVE/B-000 --owner AGENT_ID --role auditor` takes the high-risk deliveries you can judge
+   now with one `claim_id`, or none. `--owner` is your `agent_id`. `BLOCK-CLAIM-REFUSED` names the unit and the reason:
+   whoever delivered part of the block does not audit it (`AUDITOR-NOT-INDEPENDENT`). A code unit is not claimed on its
+   own as auditor (`CLAIM-AUDIT-BY-BLOCK` gives the block command).
+2. `nilo code:block:show --block INITIATIVE/B-000` says what can be judged now and by whom (`judgeable`), what is
+   waiting for another, and what is still being worked on.
+   `nilo code:block:checks --block INITIATIVE/B-000 --out PATH` writes to PATH the list of checks for your units (each
+   check of each unit you judge and each open `DIRECT-CANDIDATE`) with empty `status` and evidence: fill them in after
+   judging, without touching `unit`, `check`, or `finding`. Do not copy it by hand.
 3. `nilo code:block:audit --block INITIATIVE/B-000 --agent-id AGENT_ID --claim-id UUID --delegation-id UUID
-   --check-results PATH`. PATH es el que traen `next` y tu `launch_prompt` (`.Nilo/runtime/block-audits/INITIATIVE/B-000/check-results.json`):
-   una lista con los checks de las units que tomaste, cada uno con la unit que juzga:
-   `[{"unit": "INITIATIVE/U-000", "check": "...", "status": "PASS", "observed": "...", "evidence": "..."}]`. Se
-   validan todos antes de ejecutar ninguna aceptación, y la de cada unit corre por su carril, sin propuesta ni
-   aprobación.
-   - El comando no espera a la suite: comprueba al momento lo que lo impide (checks, claim, bloque listo), lanza
-     la auditoría desacoplada y devuelve su `run_id`. Lee el veredicto con `nilo code:block:status --run RUN
-     --wait` (espera hasta 9 minutos; si sigue, vuelve a pedirlo), o añade `--wait` al propio `code:block:audit`.
-     Si el host corta el comando o terminas el turno, el run sigue y tu claim del bloque es suyo hasta que se
-     cierra; repetir el comando con el run vivo te devuelve ese mismo run.
-   - Si una unit reprueba, vuelve sólo ella a su developer con sus hallazgos, y Nilo suelta tu claim del bloque.
-     Las que dependen de ella esperan a juzgarse con su corrección; las demás se prueban sin ella y se cierran.
-   - Con cada PASS, Nilo hace un commit por unit y por repo con lo de su reserva, en orden de dependencias, la unit
-     queda en `DONE` y tu claim se suelta solo. Si un hook de git rechaza el commit de una unit, esa vuelve a su
-     developer como un FAIL con la salida del hook; las que dependen de ella en el bloque esperan a juzgarse con su
-     corrección, y las demás se cierran. Sin identidad de git (`BLOCK-COMMIT-FAILED`) no se registra nada:
-     configúrala y repite el comando.
-   - Si no puedes juzgar una unit sin un diagnóstico (un fallo que no sabes atribuir), pide el debugger sobre
-     ella: `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. Suelta tu claim del bloque
-     y no gasta ronda; la unit se vuelve a auditar cuando el debugger la devuelve (guía `debugging`).
+   --check-results PATH`. PATH is the one `next` and your `launch_prompt` bring
+   (`.Nilo/runtime/block-audits/INITIATIVE/B-000/check-results.json`): a list with the checks of the units you took,
+   each with the unit it judges:
+   `[{"unit": "INITIATIVE/U-000", "check": "...", "status": "PASS", "observed": "...", "evidence": "..."}]`. All are
+   validated before any acceptance is executed, and each unit's acceptance runs in its own lane, without proposal or
+   approval.
+   - The command does not wait for the suite: it immediately checks what would prevent it (checks, claim, block
+     ready), launches the audit detached, and returns its `run_id`. Read the verdict with `nilo code:block:status
+     --run RUN --wait` (waits up to 9 minutes; if it is still running, ask again), or add `--wait` to
+     `code:block:audit` itself. If the host cuts off the command or you end your turn, the run continues and your block
+     claim belongs to it until it closes; repeating the command while the run is alive returns that same run.
+   - If a unit fails, only it goes back to its developer with its findings, and Nilo releases your block claim. Those
+     that depend on it wait to be judged with its correction; the rest are tested without it and closed.
+   - With each PASS, Nilo makes one commit per unit and per repo with what is in its reservation, in dependency order,
+     the unit ends up in `DONE`, and your claim is released automatically. If a git hook rejects a unit's commit, it
+     goes back to its developer like a FAIL with the hook's output; those in the block that depend on it wait to be
+     judged with its correction, and the rest are closed. Without a git identity (`BLOCK-COMMIT-FAILED`) nothing is
+     recorded: configure it and repeat the command.
+   - If you cannot judge a unit without a diagnosis (a failure you cannot attribute), request the debugger for it:
+     `nilo code:run:debug:open --id UNIT --claim-id UUID --reason TEXT`. It releases your block claim and does not use
+     up a round; the unit is audited again when the debugger returns it (guide `debugging`).
 
-- La aceptación corre en el host, por el carril de la unit.
-- En una unit `visual: true` de riesgo `high`, `critical` o `l5`, el brief incluye `visual_evidence` con ámbito
-  de lectura `visual`. Abre sus capturas y contrasta criterios, estados, tamaños, legibilidad, contraste, foco y
-  desbordamientos, además de consola y peticiones fallidas. Cita archivos y observaciones en los checks: que
-  exista evidencia no equivale a PASS. El comando de aceptación del proyecto debe dejar archivos en
-  `acceptance.visual_evidence`; si falta o está vacío, la aceptación reprueba con `VISUAL-EVIDENCE-REQUIRED`,
-  incluso si el comando terminó con exit 0. Nilo conserva cada ejecución fuera del candidato para que sus rutas
-  sobrevivan al árbol aislado. En riesgo bajo no se exige esta revisión visual.
-  Verifica que las capturas corresponden al candidato y cubren sus estados y tamaños; no infieras de una
-  imagen que funcionan interacciones que no muestra. El ámbito visual sólo amplía la lectura de la evidencia.
-- Si falla en el árbol aislado, Nilo repite el comando una vez sobre el candidato y lo ejecuta una vez sobre la
-  base. `acceptance_comparison` registra la atribución por comando: `CAUSADO` (base verde y candidato rojo dos
-  veces) reprueba; `PREEXISTENTE` (base y candidato rojos) abre un seguimiento con las tres ejecuciones y no
-  gasta ronda si nada más falla; `INESTABLE` (el candidato cambia de resultado) deja la unit sin cerrar, sin
-  gastar ronda. `next` pide estabilizar la prueba o su entorno antes de volver a juzgar; no delega otro diagnóstico.
-  El veredicto aclara que el comando puede abarcar más que el write-set: no atribuye pruebas individuales a partir
-  de su texto. Un hallazgo independiente del auditor sigue reprobando. Sin árbol aislado no compara la base y
-  conserva el fallo, indicando la limitación.
-- Una unit `refactor` (una reorganización) corre su aceptación en la base y en el candidato: si no pasa en la base,
-  reprueba con `REFACTOR-BASE-RED`, porque no puede probar que conserva el comportamiento.
-- Si una app que el bloque toca tiene contrato de arquitectura, su `check` corre una vez en la aceptación del bloque.
-  Una violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo, igual sin auditor; lo que ya
-  estaba en su registro de lo existente no. El veredicto no lo relaja ni lo discute: es la regla que eligió el
-  propietario (guía `architecture`).
-- Si con lo que juzgas se completan los lados de una interfaz con `check`, Nilo lo corre con el código real de los dos
-  (`interface_checks`), sea cual sea el riesgo: si falla, reprueba quien la usa; si el otro lado no está en esta máquina,
-  la entrega queda sin juzgar, nunca en PASS. Al cerrarse todos queda como validación `contrato` del proyecto, que
-  corre en cada comprobación conjunta y en `nilo inspect`. Que un lado pase contra una simulación del otro no lo prueba.
-- Una prueba que necesita un servicio (p. ej. PostgreSQL) lo levanta en su propio comando.
-- Un finding `DIRECT-CANDIDATE` abierto reprueba su unit hasta que lo verificas corregido en la auditoría del
-  bloque: un check más en PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",
-  "evidence": "..."}`. Con el PASS de la unit, Nilo lo resuelve sobre su commit. Sin ese check, o con
-  FAIL, la unit vuelve a su developer.
-- Una deuda que no es de este candidato va en `nilo finding:add --classification RELATED-FOLLOW-UP`. Sin
-  `--target-id` abre un seguimiento del bloque, y la sesión del orchestrator crea la unit que la asume.
+- Acceptance runs on the host, in the unit's lane.
+- In a `visual: true` unit with `high`, `critical`, or `l5` risk, the brief includes `visual_evidence` with `visual`
+  read scope. Open its captures and check them against criteria, states, sizes, legibility, contrast, focus, and
+  overflow, plus console and failed requests. Cite files and observations in the checks: the existence of evidence is
+  not a PASS. The project's acceptance command must leave files in `acceptance.visual_evidence`; if it is missing or
+  empty, acceptance fails with `VISUAL-EVIDENCE-REQUIRED`, even if the command ended with exit 0. Nilo keeps each run
+  outside the candidate so that its paths survive the isolated tree. At low risk this visual review is not required.
+  Verify that the captures correspond to the candidate and cover its states and sizes; do not infer from an image that
+  interactions it does not show work. The visual scope only widens reading of the evidence.
+- If it fails in the isolated tree, Nilo repeats the command once on the candidate and runs it once on the base.
+  `acceptance_comparison` records the attribution per command: `CAUSADO` (base green and candidate red twice) fails;
+  `PREEXISTENTE` (base and candidate red) opens a follow-up with the three runs and uses no round if nothing else
+  fails; `INESTABLE` (the candidate changes result) leaves the unit open, without using a round. `next` asks to
+  stabilize the test or its environment before judging again; it does not delegate another diagnosis. The verdict
+  clarifies that the command may cover more than the write-set: it does not attribute individual tests from their
+  text. An independent finding by the auditor still fails it. Without an isolated tree it does not compare with the
+  base and keeps the failure, noting the limitation.
+- A `refactor` unit (a reorganization) runs its acceptance on the base and on the candidate: if it does not pass on the
+  base, it fails with `REFACTOR-BASE-RED`, because it cannot prove that it preserves behavior.
+- If an app the block touches has an architecture contract, its `check` runs once in the block's acceptance. A new
+  violation fails (`ARCHITECTURE-CHECK-FAILED`) whatever the risk, even without an auditor; what was already in its
+  record of existing violations does not. The verdict neither relaxes nor disputes it: it is the rule the owner chose
+  (guide `architecture`).
+- If what you judge completes both sides of an interface with `check`, Nilo runs it with the real code of both
+  (`interface_checks`), whatever the risk: if it fails, the one that uses it fails; if the other side is not on this
+  machine, the delivery is left unjudged, never PASS. Once all are closed it remains as a `contrato` validation of the
+  project, which runs on every joint check and in `nilo inspect`. One side passing against a simulation of the other
+  does not prove it.
+- A test that needs a service (e.g. PostgreSQL) brings it up in its own command.
+- An open `DIRECT-CANDIDATE` finding fails its unit until you verify it fixed in the block audit: one more check in
+  PATH, `{"unit": "INITIATIVE/U-000", "finding": "ID", "status": "PASS", "observed": "...",
+  "evidence": "..."}`. With the unit's PASS, Nilo resolves it on its commit. Without that check, or with FAIL, the unit
+  goes back to its developer.
+- Debt that does not belong to this candidate goes in `nilo finding:add --classification RELATED-FOLLOW-UP`. Without
+  `--target-id` it opens a follow-up for the block, and the orchestrator's session creates the unit that takes it on.
 
-## El veredicto
+## The verdict
 
-- Un FAIL identifica check, esperado, observado, evidencia (salida y archivo:línea), restricción y una
-  recomendación mínima concreta. Añade `failure_class` sólo si no es `LOCAL_IMPLEMENTATION` y puedes
-  sostenerla: `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT` o `ARCHITECTURAL_CONFLICT`.
-- Un PASS exige `observed` y `evidence` reales: la salida del comando que se ejecutó.
-- Los `direct_tests` declarados los escribió el implementador y el arnés no los ejecutó: no son prueba. Si la
-  ejecución real los contradice, queda en `contradicted_declarations` y va en el FAIL. El que trae `verified: true`
-  (`source: code:run:try`) sí lo corrió Nilo, sobre esta misma entrega.
-- Una deuda que ya tiene unit responsable no reprueba este candidato: el criterio va en PASS y la deuda en el
-  hallazgo (`registered_follow_ups`).
-- El presupuesto de rondas lo declara el run (`max_rounds`), no tú.
+- A FAIL identifies check, expected, observed, evidence (output and file:line), constraint, and a concrete minimal
+  recommendation. Add `failure_class` only if it is not `LOCAL_IMPLEMENTATION` and you can support it:
+  `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, or `ARCHITECTURAL_CONFLICT`.
+- A PASS requires real `observed` and `evidence`: the output of the command that was run.
+- The declared `direct_tests` were written by the implementer and the harness did not run them: they are not proof. If
+  the real run contradicts them, it goes into `contradicted_declarations` and into the FAIL. The one that carries
+  `verified: true` (`source: code:run:try`) was run by Nilo, on this same delivery.
+- Debt that already has a responsible unit does not fail this candidate: the criterion is PASS and the debt goes in
+  the finding (`registered_follow_ups`).
+- The run declares the round budget (`max_rounds`), not you.
 
-## El plan de una initiative
+## An initiative's plan
 
-Una initiative con alguna unit de riesgo `high`, `critical` o `l5`, o con más units abiertas que
-`agent_runtime.plan_audit.min_units` (8), no lanza las que no empezaron hasta tu PASS. No hay claim ni diff: lees
-`.Nilo/work/queue/<initiative>/` y juzgas el plan contra `nilo guide planning`, nunca contra lo que tú harías.
+An initiative with any `high`, `critical`, or `l5` risk unit, or with more open units than
+`agent_runtime.plan_audit.min_units` (8), does not launch those that have not started until your PASS. There is no
+claim or diff: you read `.Nilo/work/queue/<initiative>/` and judge the plan against `nilo guide planning`, never
+against what you would do.
 
-- Una initiative resuelve un problema; cada unit tiene un objetivo verificable, criterios que lo comprueban y un
-  write-set que lo cubre sin abarcar más.
-- Su prueba de aceptación juzga lo que la unit cambia: `nilo plan:lint --initiative ID` da las señales de pruebas
-  amplias o compartidas y de dependencias que faltan; una justificada vale si su motivo es cierto.
-- `depends_on` refleja lo que una unit lee de otra, el riesgo es el del cambio y lo que es del propietario va al
-  Human-Gate, no a una unit.
-- Un FAIL lleva un `--finding` por hallazgo demostrable: la unit, qué incumple de la guía y la corrección mínima.
-  Sin hallazgo demostrable, PASS: una preferencia no es un hallazgo.
+- An initiative solves one problem; each unit has a verifiable objective, criteria that check it, and a write-set that
+  covers it without spanning more.
+- Its acceptance test judges what the unit changes: `nilo plan:lint --initiative ID` gives the signals of broad or
+  shared tests and of missing dependencies; a justified one is fine if its reason is true.
+- `depends_on` reflects what a unit reads from another, the risk is that of the change, and what belongs to the owner
+  goes to the Human-Gate, not to a unit.
+- A FAIL carries one `--finding` per demonstrable finding: the unit, what part of the guide it breaks, and the minimal
+  correction. Without a demonstrable finding, PASS: a preference is not a finding.

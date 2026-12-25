@@ -77,7 +77,7 @@ test("explore abre la initiative con una unit del explorer por grupo de dimensio
   assert.deepEqual({ id: run.id, planning: run.planning_unit, groups: Object.values(run.units) }, { id: "R-001", planning: opened.planning_unit, groups: EXPLORATION_GROUP_IDS });
   await assert.rejects(startExploration({ project: root, sessionId }), /EXPLORE-OPEN/, "una corrida a la vez");
   await assert.rejects(startExploration({ project: root, sessionId: "no-existe" }), /PLANNING-AUTHORITY-SESSION-REQUIRED|EXPLORE-OPEN/);
-  assert.match((await readGuide({ project: root, topic: "explore" })).content, /La verdad es lo que corre/);
+  assert.match((await readGuide({ project: root, topic: "explore" })).content, /The truth is what runs/);
 });
 
 test("el gate de escritura no deja a un explorador escribir fuera de .Nilo/, y a quien no explora no se lo cambia", async (t) => {

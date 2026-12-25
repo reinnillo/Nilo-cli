@@ -1,20 +1,20 @@
-# Upgrade 2.0.1, de la numeración anterior — Execution, rollback y storage
+# Upgrade 2.0.1, from the earlier numbering — Execution, rollback, and storage
 
-Patch de seguridad compatible con instalaciones `standalone` y `ecosystem`.
+Security patch compatible with `standalone` and `ecosystem` installations.
 
-- Approval: `APPROVED → RESERVED → EXECUTING → CONSUMED`; excepción incierta → `FAILED_UNCERTAIN`.
-- Rollback: manifest ligado al proyecto y autoridades descubiertas; paths contenidos y hashes verificados.
-- Storage: límites por run para records, projects, directories, queue, bytes y deadline; receipt con
-  truncamiento, uso y backpressure.
-- Roles: `assigned_role` restringe implementación, no las fases `AWAITING_AUDIT`,
-  `AWAITING_SECURITY_RETEST` o `AWAITING_ORCHESTRATOR`.
-- Findings: drift `UNRELATED-EVIDENCE` se conserva como warning no bloqueante; drift directo/relacionado
-  y corrupción estructural siguen bloqueando.
-- Lifecycle DIRECT: wrapper firmado `OPEN|RESOLVED` sin reescribir el body. `finding:resolve` es
-  auditor-only y liga candidato limpio, plan READY, run PASS y evidencia nueva exactos.
-- Claims: recovery de expiración restaura el estado previo y evita dejar una unit huérfana en `IN_PROGRESS`.
+- Approval: `APPROVED → RESERVED → EXECUTING → CONSUMED`; uncertain exception → `FAILED_UNCERTAIN`.
+- Rollback: manifest bound to the project and discovered authorities; paths contained and hashes verified.
+- Storage: per-run limits for records, projects, directories, queue, bytes, and deadline; receipt with truncation,
+  usage, and backpressure.
+- Roles: `assigned_role` restricts implementation, not the `AWAITING_AUDIT`, `AWAITING_SECURITY_RETEST`, or
+  `AWAITING_ORCHESTRATOR` phases.
+- Findings: `UNRELATED-EVIDENCE` drift is kept as a non-blocking warning; direct/related drift and structural
+  corruption still block.
+- DIRECT lifecycle: signed `OPEN|RESOLVED` wrapper without rewriting the body. `finding:resolve` is auditor-only and
+  binds the exact clean candidate, READY plan, PASS run, and new evidence.
+- Claims: expiry recovery restores the previous state and avoids leaving an orphaned unit in `IN_PROGRESS`.
 
-La migración conserva preview puro, backup verificable, `--apply` explícito, reconciliación del manifest,
-rollback e idempotencia. No instala ni actualiza consumidores automáticamente.
-La migración incorpora lifecycle OPEN firmado a findings runtime legados sin alterar su body/hash y el
-segundo apply es no-op.
+The migration keeps pure preview, verifiable backup, explicit `--apply`, manifest reconciliation, rollback, and
+idempotence. It does not install or update consumers automatically.
+The migration adds a signed OPEN lifecycle to legacy runtime findings without altering their body/hash, and the second
+apply is a no-op.

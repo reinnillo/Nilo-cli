@@ -148,23 +148,23 @@
         "profile": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
-          "description": "Perfil de modelos del proyecto: economico, equilibrado, maxima-calidad, adaptativo (según el riesgo de cada tarea) o uno propio (nilo profile:create, 1.7.3). nilo profile:show y nilo profile:set."
+          "description": "Project model profile: economico, equilibrado, maxima-calidad, adaptativo (by each task's risk) or a custom one (nilo profile:create, 1.7.3). nilo profile:show and nilo profile:set."
         },
         "launch_memory": {
           "enum": ["full", "compact"],
-          "description": "La memoria del encargo de cada rol (LP1, 1.5.0): compact, las líneas que citan su write-set, el recuerdo del encargo y los nombres de lo omitido (por defecto desde 1.6.0); full, la vista entera. nilo profile:set --launch-memory."
+          "description": "Memory in each role's brief (LP1, 1.5.0): compact, the lines citing its write-set, the brief's recall and the names of what was left out (default since 1.6.0); full, the whole view. nilo profile:set --launch-memory."
         },
         "roles": {
           "$ref": "#/$defs/roleSettings",
-          "description": "Ajustes del propietario por rol, que ganan al perfil y sobreviven a un cambio de perfil."
+          "description": "Owner's per-role settings, which override the profile and survive a profile change."
         },
         "profile_base": {
           "enum": ["economico", "equilibrado", "maxima-calidad", "adaptativo"],
-          "description": "El perfil de Nilo del que parte el elegido, si es uno propio guardado en la máquina (PF1, 1.7.3): rige donde ese perfil no esté."
+          "description": "The Nilo profile the chosen one starts from, if it is a custom one saved on the machine (PF1, 1.7.3): it applies where that profile is not available."
         },
         "profiles": {
           "type": "object",
-          "description": "Perfiles propios de este proyecto (PF1, 1.7.3): lo que cambian respecto de uno de Nilo. nilo profile:create --local.",
+          "description": "This project's custom profiles (PF1, 1.7.3): what they change from a Nilo one. nilo profile:create --local.",
           "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
           "additionalProperties": {
             "type": "object",
@@ -178,11 +178,11 @@
         },
         "save_at": {
           "type": "integer", "minimum": 1, "maximum": 99,
-          "description": "Desde qué porcentaje de cupo gastado las tareas de riesgo bajo y medio bajan un nivel (PF2, 1.7.3); apagado si falta. Las de riesgo alto no bajan. nilo profile:set --save-at."
+          "description": "From what percentage of quota used low and medium risk tasks drop one level (PF2, 1.7.3); off if missing. High-risk ones don't drop. nilo profile:set --save-at."
         },
         "on_exhausted": {
           "type": "object",
-          "description": "Qué hacer al agotarse la cuenta elegida para un rol, por proveedor (MC6, 1.7.3): wait, esperarla (por defecto con una cuenta concreta o una lista); other-provider, seguir con otro proveedor; any-account, seguir con otra cuenta tuya, sólo en Claude. nilo profile:set --on-exhausted.",
+          "description": "What to do when the account chosen for a role runs out, per provider (MC6, 1.7.3): wait, wait for it (default with a specific account or a list); other-provider, continue with another provider; any-account, continue with another account of yours, Claude only. nilo profile:set --on-exhausted.",
           "additionalProperties": false,
           "properties": {
             "claude": { "enum": ["wait", "other-provider", "any-account"] },
@@ -191,7 +191,7 @@
         },
         "models": {
           "type": "object",
-          "description": "A qué otra gama o modelo concreto asignó el propietario una gama de un proveedor, conocida o nueva (MD2, 1.6.1). nilo profile:set --provider P --family G --model M.",
+          "description": "Which other family or specific model the owner assigned to a provider family, known or new (MD2, 1.6.1). nilo profile:set --provider P --family G --model M.",
           "propertyNames": { "enum": ["claude", "codex"] },
           "additionalProperties": {
             "type": "object",
@@ -201,7 +201,7 @@
         },
         "limits": {
           "type": "object",
-          "description": "Admisión. Por proveedor: subagents, todos los subagentes vivos de cualquier modelo (4 por defecto); heavy, los de clase pesada (4); external_runs, runs externos vivos (2). unattended_batch: units que una sesión desatendida lanza a la vez (2). min_free_memory_mb (RC2, 1.8.0): la memoria que la máquina conserva libre antes de empezar otro agente u otra suite (1024, o la octava parte en una de menos de 8 GB). 0 desactiva cada límite.",
+          "description": "Admission. Per provider: subagents, all live subagents of any model (4 by default); heavy, the heavy-class ones (4); external_runs, live external runs (2). unattended_batch: units an unattended session launches at once (2). min_free_memory_mb (RC2, 1.8.0): memory the machine keeps free before starting another agent or suite (1024, or one eighth on a machine under 8 GB). 0 disables each limit.",
           "properties": {
             "unattended_batch": { "type": "integer", "minimum": 0 },
             "min_free_memory_mb": { "type": "integer", "minimum": 0 }
@@ -219,12 +219,12 @@
         "plan_audit": {
           "type": "object",
           "additionalProperties": false,
-          "description": "La auditoría del plan (AU1, 1.5.0): una initiative con más de min_units units abiertas (8 por defecto), o con alguna de riesgo high, critical o l5, no lanza sus units hasta que un auditor deja PASS con nilo plan:audit.",
+          "description": "Plan audit (AU1, 1.5.0): an initiative with more than min_units open units (8 by default), or with any of risk high, critical or l5, does not launch its units until an auditor leaves PASS with nilo plan:audit.",
           "properties": { "min_units": { "type": "integer", "minimum": 1 } }
         },
         "budget": {
           "type": "object",
-          "description": "Presupuesto de consumo del automático por proveedor (CO2, 1.5.0): tokens_per_window, los tokens que puede gastar en una ventana deslizante de window_hours (5 por defecto); al llegar a stop_at_pct (70) no lanza más hasta que lo antiguo sale de la ventana. Sin presupuesto no se corta nada. Es de Nilo, no de la cuenta: lo que se gasta fuera de Nilo no cuenta.",
+          "description": "Usage budget for automatic runs per provider (CO2, 1.5.0): tokens_per_window, the tokens it may spend in a sliding window of window_hours (5 by default); on reaching stop_at_pct (70) it launches no more until old usage leaves the window. Without a budget nothing is cut off. It is Nilo's, not the account's: usage outside Nilo doesn't count.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
@@ -428,7 +428,7 @@
                 "minLength": 1
               },
               "container": {
-                "description": "Con qué se construye y cómo se sabe que arrancó (1.8.0): lo escribe nilo quality:container --apply, y corre al cerrar cada bloque que cambie algo que entra en el contenedor.",
+                "description": "What it is built with and how to know it started (1.8.0): written by nilo quality:container --apply, and runs when closing each block that changes something that goes into the container.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["file"],
@@ -441,12 +441,12 @@
                 }
               },
               "interface": {
-                "description": "INITIATIVE/ID de la interfaz de la que viene (1.8.0): la escribe Nilo al cerrarse sus dos lados y corre en toda auditoría de bloque.",
+                "description": "INITIATIVE/ID of the interface it comes from (1.8.0): Nilo writes it when both of its sides close, and it runs in every block audit.",
                 "type": "string",
                 "minLength": 1
               },
               "proven_by": {
-                "description": "Los fallos reales que se demostró que esta validación detecta (1.6.1): lo escribe nilo failures:check, y con él corre en todo bloque que toque su scope, sea cual sea el riesgo.",
+                "description": "Real failures this validation was shown to detect (1.6.1): written by nilo failures:check, and with it the validation runs in every block touching its scope, whatever the risk.",
                 "type": "array",
                 "minItems": 2,
                 "items": {
@@ -464,7 +464,7 @@
           }
         },
         "structure": {
-          "description": "Umbrales de estructura del código: cuándo un archivo pesa, cuándo uno acumula y qué no se mide. Sin la sección, 400 líneas, 5 units en 30 días y nada excluido.",
+          "description": "Code structure thresholds: when a file is heavy, when one accumulates and what is not measured. Without the section, 400 lines, 5 units in 30 days and nothing excluded.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -522,14 +522,14 @@
       }
     },
     "deploy": {
-      "description": "Cómo se despliega el proyecto tras el PASS de un bloque y la autorización del propietario para ese comando, copiada del gate del proyecto.",
+      "description": "How the project is deployed after a block's PASS, and the owner's authorization for that command, copied from the project gate.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "command": { "type": ["string", "null"], "minLength": 1 },
-        "verify": { "description": "Comando que sale con 0 cuando lo publicado responde (1.8.0).", "type": "string", "minLength": 1 },
-        "rollback": { "description": "Comando que vuelve a lo anterior si publicar o la comprobación fallan (1.8.0).", "type": "string", "minLength": 1 },
-        "files": { "description": "Ficheros que git no guarda y la copia que se publica desde el chat necesita (1.8.0).", "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "verify": { "description": "Command that exits 0 when what was published responds (1.8.0).", "type": "string", "minLength": 1 },
+        "rollback": { "description": "Command that reverts to the previous state if publishing or the check fails (1.8.0).", "type": "string", "minLength": 1 },
+        "files": { "description": "Files git doesn't keep that the copy published from the chat needs (1.8.0).", "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
         "authorized_by": {
           "oneOf": [
             { "type": "null" },
@@ -541,14 +541,14 @@
       }
     },
     "live_verification": {
-      "description": "La prueba que recorre el sistema publicado como un usuario, tras cada despliegue (1.8.0), y la autorización del propietario, copiada del gate del proyecto.",
+      "description": "The test that walks through the published system like a user, after each deploy (1.8.0), and the owner's authorization, copied from the project gate.",
       "type": "object",
       "additionalProperties": false,
       "required": ["command", "base_url"],
       "properties": {
-        "command": { "description": "Recibe NILO_LIVE_URL, NILO_LIVE_EVIDENCE (carpeta para capturas) y NILO_PERSONA_SESSION (fichero con la sesión de la cuenta de prueba). Sale con 0 si todo funciona.", "type": "string", "minLength": 1 },
+        "command": { "description": "Receives NILO_LIVE_URL, NILO_LIVE_EVIDENCE (folder for screenshots) and NILO_PERSONA_SESSION (file with the test account's session). Exits 0 if everything works.", "type": "string", "minLength": 1 },
         "base_url": { "type": "string", "pattern": "^https?://" },
-        "cleanup_command": { "description": "Quita lo que la prueba creó. Recibe lo mismo, y en NILO_LIVE_CREATED la lista que dejó la prueba. Corre también si la prueba falló; sale con 0 si no queda nada.", "type": "string", "minLength": 1 },
+        "cleanup_command": { "description": "Removes what the test created. Receives the same, and in NILO_LIVE_CREATED the list the test left. Also runs if the test failed; exits 0 if nothing remains.", "type": "string", "minLength": 1 },
         "authorized_by": {
           "oneOf": [
             { "type": "null" },
@@ -560,14 +560,14 @@
       }
     },
     "test_persona": {
-      "description": "La cuenta de prueba con la que Nilo entra en el sistema real (1.8.0) y la autorización del propietario, copiada del gate del proyecto. La sesión no se guarda aquí: la saca session_command.",
+      "description": "The test account Nilo uses to enter the real system (1.8.0) and the owner's authorization, copied from the project gate. The session is not stored here: session_command gets it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["label", "scope", "session_command"],
       "properties": {
         "label": { "type": "string", "minLength": 1 },
-        "scope": { "description": "Para qué sirve la cuenta.", "type": "string", "minLength": 1 },
-        "session_command": { "description": "Comando que escribe la sesión en su salida. La cuenta va dentro y no se puede decir otra.", "type": "string", "minLength": 1 },
+        "scope": { "description": "What the account is for.", "type": "string", "minLength": 1 },
+        "session_command": { "description": "Command that writes the session to its output. The account is built in and no other can be given.", "type": "string", "minLength": 1 },
         "authorized_by": {
           "oneOf": [
             { "type": "null" },
@@ -579,21 +579,21 @@
       }
     },
     "exploration": {
-      "description": "Lo que las sondas de la exploración pueden leer o ejecutar en este proyecto.",
+      "description": "What the exploration probes may read or run in this project.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "http_fields": {
-          "description": "Rutas JSON que http puede devolver, por URL exacta. No autoriza otros campos ni otras URLs.",
+          "description": "JSON paths http may return, by exact URL. Does not authorize other fields or URLs.",
           "type": "object",
           "additionalProperties": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[\\w-]+(?:\\.[\\w-]+)*$" } }
         },
         "flags": {
-          "description": "Variables de PM2 cuyo valor puede mostrarse sólo si es true, false, 0 o 1; las demás sólo dan presencia.",
+          "description": "PM2 variables whose value may be shown only if it is true, false, 0 or 1; the rest only show presence.",
           "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }
         },
         "queries": {
-          "description": "Consultas nombradas del propietario. El comando obtiene credenciales de su entorno; Nilo exige autorización AC0 por huella.",
+          "description": "Owner's named queries. The command gets credentials from its environment; Nilo requires AC0 authorization by fingerprint.",
           "type": "object", "propertyNames": { "pattern": "^[\\w.-]{1,128}$" },
           "additionalProperties": {
             "type": "object", "additionalProperties": false, "required": ["command", "description"],
@@ -605,7 +605,7 @@
           }
         },
         "browser": {
-          "description": "Navegador del proyecto autorizado por huella (AC0); recibe NILO_PROBE_URL y NILO_PROBE_OUT.",
+          "description": "Project browser authorized by fingerprint (AC0); receives NILO_PROBE_URL and NILO_PROBE_OUT.",
           "type": "object", "additionalProperties": false, "required": ["command", "domains"],
           "properties": {
             "command": { "type": "string", "minLength": 1 },
@@ -622,7 +622,7 @@
       "properties": {
         "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
         "visual_signals": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true,
-          "description": "Patrones de componentes que renderizan o textos de interfaz (p. ej. **/render/*.ts, **/copy/*.json). Amplían las señales predeterminadas: css/scss/sass/less, jsx/tsx/vue/svelte/html, imágenes svg/png/jpg/jpeg/webp/gif/avif/ico y locales/i18n. Una unit visual:false cuyo write-set intersecta una señal se rechaza (UI-VISUAL-MISMATCH)." }
+          "description": "Patterns for rendering components or UI texts (e.g. **/render/*.ts, **/copy/*.json). They extend the default signals: css/scss/sass/less, jsx/tsx/vue/svelte/html, svg/png/jpg/jpeg/webp/gif/avif/ico images and locales/i18n. A visual:false unit whose write-set intersects a signal is rejected (UI-VISUAL-MISMATCH)." }
       }
     },
     "security_adversary": {
@@ -661,7 +661,7 @@
       "properties": {
         "model": { "type": "string" },
         "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
-        "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." }
+        "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Who runs the role (EJ1, 1.6.0): principal, the session's subagent; other, the CLI that is not the main one; a provider; a specific account, claude:trabajo (MC6, 1.7.3); or a comma-separated list in order of preference, the first able one used. Without it: other for developer and explorer, principal for the rest. Not valid for orchestrator." }
       }
     },
     "roleSettings": {
@@ -673,10 +673,10 @@
         "properties": {
           "model": { "type": "string" },
           "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
-          "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Quién ejecuta el rol (EJ1, 1.6.0): principal, el subagente de la sesión; other, la CLI que no es la principal; un proveedor; una cuenta concreta, claude:trabajo (MC6, 1.7.3); o una lista por orden de preferencia separada por comas, de la que se usa la primera que pueda. Sin él: other para developer y explorer, principal para el resto. No vale para orchestrator." },
+          "executor": { "type": "string", "pattern": "^ *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?)( *, *(principal|other|(claude|codex)(:[A-Za-z0-9._-]+)?))* *$", "description": "Who runs the role (EJ1, 1.6.0): principal, the session's subagent; other, the CLI that is not the main one; a provider; a specific account, claude:trabajo (MC6, 1.7.3); or a comma-separated list in order of preference, the first able one used. Without it: other for developer and explorer, principal for the rest. Not valid for orchestrator." },
           "risk": {
             "type": "object",
-            "description": "Los mismos valores para las tareas de un riesgo (PF1, 1.7.3): low incluye docs, y high, critical y l5.",
+            "description": "The same values for tasks of a given risk (PF1, 1.7.3): low includes docs, and high, critical and l5.",
             "additionalProperties": false,
             "properties": { "low": { "$ref": "#/$defs/roleValues" }, "medium": { "$ref": "#/$defs/roleValues" }, "high": { "$ref": "#/$defs/roleValues" } }
           }

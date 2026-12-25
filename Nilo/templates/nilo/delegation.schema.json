@@ -15,9 +15,9 @@
     "objective": { "type": "string", "minLength": 12 },
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"] },
-    "model_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "de dónde sale el modelo que corre" },
-    "effort_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "de dónde sale el esfuerzo que corre" },
-    "effort_applied": { "type": "boolean", "description": "false si el host no admite pasar el esfuerzo pedido al lanzar" },
+    "model_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "where the running model comes from" },
+    "effort_source": { "enum": ["native-profile", "launch-override", "owner-profile", "inherited"], "description": "where the running effort comes from" },
+    "effort_applied": { "type": "boolean", "description": "false if the host doesn't allow passing the requested effort at launch" },
     "launch_prompt": { "type": "string", "minLength": 1 },
     "memory_delivery": {
       "type": "object",
@@ -26,10 +26,10 @@
       "properties": {
         "source": { "const": "launch-prompt" },
         "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
-        "recalled": { "description": "Las entradas de la memoria que el recuerdo del encargo entregó (MEM3, 1.4.0).", "type": "array", "items": { "type": "string" } },
-        "recalled_notes": { "description": "Las notas abiertas que el recuerdo del encargo entregó (NT3, 1.4.0).", "type": "array", "items": { "type": "string" } },
-        "mode": { "description": "compact: el encargo llevó la memoria compacta (LP1, 1.5.0); sin él, la vista entera.", "const": "compact" },
-        "omitted": { "description": "Las entradas de la vista que el encargo compacto nombró sin entregar (LP1, 1.5.0).", "type": "array", "items": { "type": "string" } }
+        "recalled": { "description": "Memory entries the brief's recall delivered (MEM3, 1.4.0).", "type": "array", "items": { "type": "string" } },
+        "recalled_notes": { "description": "Open notes the brief's recall delivered (NT3, 1.4.0).", "type": "array", "items": { "type": "string" } },
+        "mode": { "description": "compact: the brief carried the compact memory (LP1, 1.5.0); without it, the whole view.", "const": "compact" },
+        "omitted": { "description": "View entries the compact brief named without delivering (LP1, 1.5.0).", "type": "array", "items": { "type": "string" } }
       }
     },
     "warnings": {
@@ -60,15 +60,15 @@
         "tier_reason": { "enum": ["basic-task", "audited-work"] }
       }
     },
-    "thinking": { "type": ["string", "null"], "description": "el esfuerzo en registros viejos; ahora es effort" },
-    "launch_contract": { "type": "object", "description": "el contrato de lanzamiento en registros viejos; ahora es launch" },
+    "thinking": { "type": ["string", "null"], "description": "the effort in old records; now effort" },
+    "launch_contract": { "type": "object", "description": "the launch contract in old records; now launch" },
     "status": { "enum": ["PREPARED", "DISPATCHED", "COMPLETED", "BLOCKED", "FAILED"] },
     "prepared_at": { "type": "string", "format": "date-time" },
     "runtime_agent_id": { "type": "string", "minLength": 1 },
-    "agent_ended_at": { "type": "string", "format": "date-time", "description": "El titular terminó sin cerrar su encargo; DISPATCHED se conserva para las rondas siguientes y next lo muestra parado." },
-    "relaunched_at": { "type": "string", "format": "date-time", "description": "desde 1.7.0: cuándo arrancó el agente que relevó a uno que terminó sin entregar." },
-    "code_run": { "type": "string", "minLength": 1, "description": "desde 1.7.0: el ciclo de código que abrió esta delegación." },
-    "launch_evidence": { "type": "object", "description": "source: host_hook (el hook del host), caller_report (delegation:started) o nilo-run (un run de Nilo)." },
+    "agent_ended_at": { "type": "string", "format": "date-time", "description": "The holder ended without closing its assignment; DISPATCHED is kept for later rounds and next shows it stopped." },
+    "relaunched_at": { "type": "string", "format": "date-time", "description": "since 1.7.0: when the agent that relieved one that ended without delivering started." },
+    "code_run": { "type": "string", "minLength": 1, "description": "since 1.7.0: the code cycle this delegation opened." },
+    "launch_evidence": { "type": "object", "description": "source: host_hook (the host's hook), caller_report (delegation:started) or nilo-run (a Nilo run)." },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": "string", "format": "date-time" }

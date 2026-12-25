@@ -1,155 +1,167 @@
-# Guía: planificar
+# Guide: planning
 
-Planificas tú, con tu sesión (`--session-id`, que el hook completa): no hay planner. Léela al convertir un pedido en
-units, al reescribir un árbol y al decidir una escalación.
+You plan, with your session (`--session-id`, which the hook fills in): there is no planner. Read this when turning a
+request into units, when rewriting a tree, and when deciding an escalation.
 
-## Un pedido pequeño
+## A small request
 
-Si cambia como mucho 3 ficheros que puedes nombrar, no es de riesgo alto y un comando dice si quedó bien, no escribas
-árbol: `nilo work:quick --goal TEXTO --file FICHERO [--file …] --test COMANDO [--accept TEXTO]`. Crea la unit con su
-initiative y su contrato derivados, la delega y devuelve la llamada con que la lanzas (`delegation.launch`). Pasa por la
-misma aceptación que las demás. Lee antes el código que toca: incluye en `--file` su prueba, si cambia. Con
-`QUICK-NOT-SMALL` no se escribió nada: sigue esta guía. No partas un pedido grande en varios pequeños para evitarla.
+If it changes at most 3 files you can name, is not high risk, and a command tells whether it came out right, do not
+write a tree: `nilo work:quick --goal TEXT --file FILE [--file …] --test COMMAND [--accept TEXT]`. It creates the unit
+with its derived initiative and contract, delegates it, and returns the call you launch it with (`delegation.launch`).
+It goes through the same acceptance as the rest. First read the code it touches: include its test in `--file`, if it
+changes. With `QUICK-NOT-SMALL` nothing was written: follow this guide. Do not split a large request into several small
+ones to avoid it.
 
-## Antes de escribir
+## Before writing
 
-- Si `next` trae `SCM-FIRST-COMMIT-MISSING` o `SCM-IDENTITY-MISSING`, resuélvelo antes de planificar: sin un primer
-  commit y un autor ningún ciclo se abre. Revisa `.gitignore` antes del commit; el nombre y el correo pídelos.
-- Lee lo que el cambio toca: la initiative y su árbol (`nilo work:review`), las units con sus dependencias, el
-  código y la memoria del proyecto. No fijes un write-set sin haber leído ese código.
-- Stack, arquitectura o dependencias nuevas son del propietario: pregúntalas en el Human-Gate con alternativas
-  reales y su coste, tu recomendada primero (guía `human-gate`). Una sola opción es una decisión disfrazada. La
-  arquitectura de una app no la preguntas tú: la pregunta `nilo architecture:propose` y queda como contrato (guía
-  `architecture`).
-- Un servicio externo: registra su `external-service-contract` desde su código y cítalo en `external_contract_refs[]`.
-- Una initiative resuelve un solo problema y se publica sola. Antes de escribir el árbol, revisa qué partes van
-  por separado con los cuatro criterios y enseña al propietario la lista de partes en su orden (guía `initiatives`).
-- Si la unit necesita algo que tu proveedor no hace (una imagen, leer muchos documentos), decláralo en ella:
-  `needs_external { capability, required, purpose }`. Nilo deja el permiso del proveedor que lo tiene en el
-  Human-Gate, en el mismo lote, y `next` propone el run antes de delegarla (guía `external-agents`).
-- Si `work:add`, `work:update` o `work:plan:write` devuelven `related_notes`, lee cada nota (`nilo note:show N-NNN`):
-  si la unit la resuelve, cítala en su `notes` (`["N-001"]`) y se cierra sola cuando la unit llega a `DONE`. Al
-  cerrar un bloque, `notes_to_check` son notas que pudo resolver: compruébalas contra el código y ciérralas con
-  `nilo note:close N-NNN --resolved --evidence TEXTO`, o déjalas abiertas.
+- If `next` brings `SCM-FIRST-COMMIT-MISSING` or `SCM-IDENTITY-MISSING`, resolve it before planning: without a first
+  commit and an author no cycle opens. Review `.gitignore` before the commit; ask for the name and email.
+- Read what the change touches: the initiative and its tree (`nilo work:review`), the units with their dependencies,
+  the code, and the project's memory. Do not fix a write-set without having read that code.
+- New stack, architecture, or dependencies belong to the owner: ask about them in the Human-Gate with real
+  alternatives and their cost, your recommended one first (guide `human-gate`). A single option is a decision in
+  disguise. You do not ask about an app's architecture: `nilo architecture:propose` asks it and it stays as a contract
+  (guide `architecture`).
+- An external service: record its `external-service-contract` from its code and cite it in `external_contract_refs[]`.
+- An initiative solves a single problem and is published on its own. Before writing the tree, check which parts go
+  separately using the four criteria and show the owner the list of parts in their order (guide `initiatives`).
+- If the unit needs something your provider does not do (an image, reading many documents), declare it in it:
+  `needs_external { capability, required, purpose }`. Nilo puts the permission for the provider that has it in the
+  Human-Gate, in the same batch, and `next` proposes the run before delegating it (guide `external-agents`).
+- If `work:add`, `work:update`, or `work:plan:write` return `related_notes`, read each note (`nilo note:show N-NNN`):
+  if the unit resolves it, cite it in its `notes` (`["N-001"]`) and it closes on its own when the unit reaches `DONE`.
+  When a block closes, `notes_to_check` are notes it may have resolved: check them against the code and close them with
+  `nilo note:close N-NNN --resolved --evidence TEXT`, or leave them open.
 
-## El árbol
+## The tree
 
-Un pedido nuevo abre un frente: en la primera initiative declara `placement.stream` como `{ "id": "slug", "title": "Nombre del pedido" }`; las demás declaran el mismo id. Consulta `nilo stream:list` antes de planificar. No agrupes initiatives antiguas sin confirmación del propietario (guía `initiatives`).
+A new request opens a stream: in the first initiative declare `placement.stream` as
+`{ "id": "slug", "title": "Request name" }`; the others declare the same id. Check `nilo stream:list` before planning.
+Do not group old initiatives without the owner's confirmation (guide `initiatives`).
 
-Toda unit vive en **Initiative → Phase → Block → Unit**; Nilo numera (`P-000/B-009/U-000`), tú no eliges números.
-Cada unit con `nilo work:add --from UNIT.json`; reescribir el árbol es `nilo work:plan:write`; reubicar,
-`nilo work:update` con `placement`. `--dry-run` valida sin escribir. Nada se edita a mano: redacta los ficheros en
-`.Nilo/runtime/planning/`.
+Every unit lives in **Initiative → Phase → Block → Unit**; Nilo numbers (`P-000/B-009/U-000`), you do not pick
+numbers. Add each unit with `nilo work:add --from UNIT.json`; rewriting the tree is `nilo work:plan:write`; relocating,
+`nilo work:update` with `placement`. `--dry-run` validates without writing. Nothing is edited by hand: draft the files
+in `.Nilo/runtime/planning/`.
 
-`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` y, en código,
-`code_unit` y `execution_profile`. Cada nivel es el número de un nodo existente (`"P-000"`) o uno nuevo: initiative
-con `initiative_purpose`, `initiative_release` y, si guarda datos, tiene usuarios o se publica, `initiative_signals` (guía
-`initiatives`); fase `{ title, kind, deliverable, exit_criteria }`; bloque
-`{ title, scope[] }`. Una initiative nueva lleva un slug que dice qué es (`creacion-componente-boton`). El fichero cae
-dentro de la instalación; la ruta de un `code_unit` que nombre es relativa a la raíz. `created_by` guarda tu sesión, que
-es la autoridad: `--agent-id`, `--claim-id`, `--delegation-id` y `--planning-context` ya no planifican, y no hay nivel de
-sesión (`UNIT-PLACEMENT-SESSION-RETIRED`).
+`UNIT.json`: `goal`, `kind`, `deliverable`, `assigned_role`, `placement { initiative, phase, block }` and, for code,
+`code_unit` and `execution_profile`. Each level is the number of an existing node (`"P-000"`) or a new one: initiative
+with `initiative_purpose`, `initiative_release` and, if it stores data, has users, or gets published,
+`initiative_signals` (guide `initiatives`); phase `{ title, kind, deliverable, exit_criteria }`; block
+`{ title, scope[] }`. A new initiative gets a slug that says what it is (`creacion-componente-boton`). The file lands
+inside the installation; the path of a `code_unit` it names is relative to the root. `created_by` stores your session,
+which is the authority: `--agent-id`, `--claim-id`, `--delegation-id`, and `--planning-context` no longer plan, and
+there is no session level (`UNIT-PLACEMENT-SESSION-RETIRED`).
 
-- `risk`: sin él, la unit toma el mínimo que exige su alcance.
-- `deliverable: "report"`: un informe o un análisis. Sube el razonamiento de quien la trabaja, porque su dificultad es
-  separar lo comprobado de lo leído. Una unit `code` no lo admite: un informe no se audita con un comando.
-- Con `kind: "code"`, `read_set`, `write_set`, `acceptance`, `tests` y `assigned_role` salen del `code_unit`; si los
-  pones, tienen que coincidir. `definition_review.scope_notes` dice qué parte de una escritura recorta un `forbidden`.
+- `risk`: without it, the unit takes the minimum its scope requires.
+- `deliverable: "report"`: a report or an analysis. It raises the reasoning of whoever works it, because its difficulty
+  is separating what was checked from what was read. A `code` unit does not allow it: a report is not audited with a
+  command.
+- With `kind: "code"`, `read_set`, `write_set`, `acceptance`, `tests`, and `assigned_role` come from the `code_unit`;
+  if you set them, they must match. `definition_review.scope_notes` says which part of a write a `forbidden` trims.
 
-Cada fase espera a la anterior en `DONE` (`WORK-PHASE-NOT-OPEN`) y admite un solo `kind` (`PHASE-KIND-MISMATCH`): `exploracion` (explorer, orchestrator),
-`planeacion` (orchestrator), `diseno` (ui-ux, orchestrator), `desarrollo` (developer, ui-ux; `kind: "code"`),
-`verificacion` (auditor, hack, debugger) y `entrega` (orchestrator); fuera de desarrollo, `general` con `report`.
-Una unit del orchestrator la trabajas tú, sin delegarla.
+Each phase waits for the previous one to be `DONE` (`WORK-PHASE-NOT-OPEN`) and admits a single `kind`
+(`PHASE-KIND-MISMATCH`): `exploracion` (explorer, orchestrator), `planeacion` (orchestrator), `diseno` (ui-ux,
+orchestrator), `desarrollo` (developer, ui-ux; `kind: "code"`), `verificacion` (auditor, hack, debugger), and `entrega`
+(orchestrator); outside development, `general` with `report`. You work an orchestrator unit yourself, without
+delegating it.
 
-- Una **unit es pequeña** si tiene un write-set explícito, `max_files_changed` acotado, una sola entrega verificable
-  y sus dependencias nombradas; si no, pártela.
-- Un **bloque es coherente** si sus units comparten etapa, resultado y dependencia de coordinación, y escriben
-  dentro de su `scope` (`WORK-TREE-SCOPE`). No hay tope ni mínimo: vale uno de una sola unit. Una cadena corta va en un bloque: dentro, la entrega cumple la dependencia. Si una unit
-  del mismo propósito necesita otra ruta, amplía el bloque con `nilo work:block:scope --block INITIATIVE/B-000 --add
-  PATH --reason TEXT` en vez de abrir otro; no se amplía con su auditoría en curso ni con units cerradas.
-- Si dos units de la initiative **se pasan datos** (una expone un endpoint, un evento o una función y otra la usa),
-  escríbelo una vez con `nilo work:interface --initiative ID --from FILE`, después de crear las units: `{ id, provides,
-  consumes[], request[], response[] }`, con `{ name, type, required, description }` por campo. `description` dice quién
-  lo calcula. Las dos lo reciben en su brief; no lo repitas en `inputs` ni `outputs`. Añade `check`, el comando de una
-  prueba que mande lo que de verdad envía un lado a lo que de verdad acepta el otro, sin simular ninguno: quien la usa
-  espera entonces a quien la ofrece (no hace falta `depends_on`) y el bloque lo corre con los dos lados.
-- Cada deuda o follow-up tiene su unit; un hallazgo nunca amplía la activa.
+- A **unit is small** if it has an explicit write-set, a bounded `max_files_changed`, a single verifiable delivery, and
+  its dependencies named; if not, split it.
+- A **block is coherent** if its units share stage, result, and coordination dependency, and write within its `scope`
+  (`WORK-TREE-SCOPE`). There is no cap or minimum: a single-unit block is fine. A short chain goes in one block: within
+  it, delivery satisfies the dependency. If a unit of the same purpose needs another path, widen the block with `nilo
+  work:block:scope --block INITIATIVE/B-000 --add PATH --reason TEXT` instead of opening another; it is not widened
+  while its audit is in progress or with closed units.
+- If two units of the initiative **pass data to each other** (one exposes an endpoint, event, or function and the other
+  uses it), write it once with `nilo work:interface --initiative ID --from FILE`, after creating the units: `{ id,
+  provides, consumes[], request[], response[] }`, with `{ name, type, required, description }` per field.
+  `description` says who computes it. Both receive it in their brief; do not repeat it in `inputs` or `outputs`. Add
+  `check`, the command of a test that sends what one side really sends to what the other really accepts, without
+  simulating either: whoever uses it then waits for whoever provides it (no `depends_on` needed) and the block runs it
+  with both sides.
+- Each debt or follow-up has its unit; a finding never widens the active one.
 
-## Units de código
+## Code units
 
-Una unit de código declara `visual: true|false`: si cambia lo que ve el usuario (pantallas, componentes, estilos,
-textos), `true` y `assigned_role: "ui-ux"`; si sólo cambia lógica o pruebas, `false` y `developer`, aunque esté
-en `config.ui.paths`. Sin `visual` se conserva la reserva por rutas. Declara esas rutas con `nilo ui:paths --path
-PATRÓN`. Una unit ya creada cambia su clasificación con `nilo work:update` (`visual`, `assigned_role`).
+A code unit declares `visual: true|false`: if it changes what the user sees (screens, components, styles, texts),
+`true` and `assigned_role: "ui-ux"`; if it only changes logic or tests, `false` and `developer`, even if it is in
+`config.ui.paths`. Without `visual`, reservation by paths is kept. Declare those paths with `nilo ui:paths --path
+PATTERN`. An already created unit changes its classification with `nilo work:update` (`visual`, `assigned_role`).
 
-`visual: false` exige un write-set sin señales visuales: estilos css/scss/sass/less, componentes jsx/tsx/vue/svelte,
-html, imágenes svg/png/jpg/jpeg/webp/gif/avif/ico y textos en locales/i18n. `config.ui.visual_signals` amplía esas señales con patrones del proyecto (p. ej.
-`["**/render/*.ts", "**/copy/*.json"]`). Un patrón de escritura que intersecta una señal también se rechaza
-(`UI-VISUAL-MISMATCH`): precisa los archivos de lógica. El gate aplica la misma regla, incluidas las extensiones.
-El auditor sigue juzgando si la clasificación corresponde al cambio real.
+`visual: false` requires a write-set with no visual signals: css/scss/sass/less styles, jsx/tsx/vue/svelte components,
+html, svg/png/jpg/jpeg/webp/gif/avif/ico images, and texts in locales/i18n. `config.ui.visual_signals` widens those
+signals with project patterns (e.g. `["**/render/*.ts", "**/copy/*.json"]`). A write pattern that intersects a signal
+is also rejected (`UI-VISUAL-MISMATCH`): name the logic files precisely. The gate applies the same rule, including the
+extensions. The auditor still judges whether the classification matches the real change.
 
-`kind: "code"` con el `code_unit` completo, sin `id`: `title`, `objective { outcome, non_goals[] }`,
+`kind: "code"` with the complete `code_unit`, without `id`: `title`, `objective { outcome, non_goals[] }`,
 `scope { read_paths[], write_paths[], forbidden_paths[], max_files_changed }`, `contract { inputs[], outputs[],
-invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }` y
-`acceptance { checks[], test_command }`. `test_command` prueba sólo lo que la unit cambia.
+invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }`, and
+`acceptance { checks[], test_command }`. `test_command` tests only what the unit changes.
 
-Con `visual: true` y riesgo `high`, `critical` o `l5`, declara además
-`code_unit.acceptance.visual_evidence`, p. ej. `"artifacts/visual"`: el comando del proyecto deja ahí capturas,
-consola y peticiones fallidas. La aceptación falla si falta el directorio o no contiene archivos. Nilo conserva
-la evidencia y el auditor recibe sus rutas con ámbito de lectura `visual`; juzga lo que muestran contra los
-criterios. Nilo no añade un navegador al proyecto. Sin herramienta capaz de producirla, el plan debe resolver
-esa carencia antes de cerrar el trabajo visual de riesgo alto; no bajes el riesgo para evitarla.
+With `visual: true` and `high`, `critical`, or `l5` risk, also declare
+`code_unit.acceptance.visual_evidence`, e.g. `"artifacts/visual"`: the project's command leaves captures, console, and
+failed requests there. Acceptance fails if the directory is missing or holds no files. Nilo keeps the evidence and the
+auditor receives its paths with `visual` read scope; they judge what these show against the criteria. Nilo does not add
+a browser to the project. Without a tool able to produce it, the plan must solve that gap before closing high-risk
+visual work; do not lower the risk to avoid it.
 
-`execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency` y `justification`.
-Nilo deduce archivos, módulos y comando; tú declaras lo que exige juicio, con su justificación. Es rutina, y la hace un
-modelo ligero, si toca como mucho 3 archivos de un módulo, su aceptación es un comando, la ambigüedad es baja y no depende
-de arquitectura; cualquier otra señal sube el perfil. Corrige errores y `warnings` de `code:unit:validate` antes de delegar.
+`execution_profile`: `deterministic`, `ambiguity` (low|medium|high), `architecture_dependency`, and `justification`.
+Nilo deduces files, modules, and command; you declare what requires judgment, with its justification. It is routine,
+and done by a light model, if it touches at most 3 files of one module, its acceptance is a command, ambiguity is low,
+and it does not depend on architecture; any other signal raises the profile. Fix errors and `warnings` from
+`code:unit:validate` before delegating.
 
-Nilo revisa cada unit contra el resto de su initiative al registrarla (`nilo plan:lint` la enseña entera):
+Nilo reviews each unit against the rest of its initiative when recording it (`nilo plan:lint` shows it in full):
 
-- `acceptance-broad`: la aceptación corre desde la raíz sin nombrar el paquete de su write-set. Acótala.
-- `acceptance-collision`: otra unit no ordenada se juzga con el mismo comando y escribe otra cosa; una puede fallar
-  por lo que cambia la otra. Nilo no las lanza a la vez (la segunda espera `acceptance-overlap`).
-- `acceptance-template`: el mismo comando en más de 3 units; di qué comprueba cada una.
-- `missing-dependency`: lee lo que otra escribe sin depender de ella. Ordénalas con `depends_on`.
+- `acceptance-broad`: acceptance runs from the root without naming the package of its write-set. Narrow it.
+- `acceptance-collision`: another unordered unit is judged with the same command and writes something else; one can
+  fail because of what the other changes. Nilo does not launch them at the same time (the second waits
+  `acceptance-overlap`).
+- `acceptance-template`: the same command in more than 3 units; say what each one checks.
+- `missing-dependency`: it reads what another writes without depending on it. Order them with `depends_on`.
 
-En `high`, `critical` y `l5` las tres que no son `template` rechazan el registro hasta corregirlas o justificarlas en
-el `execution_profile`: `acceptance_isolated` (por qué su aceptación no lee lo de las demás) o `independent_of`
-(`[{ unit, reason }]`). En `low` y `medium` avisan.
+At `high`, `critical`, and `l5`, the three that are not `template` reject the record until you fix or justify them in
+the `execution_profile`: `acceptance_isolated` (why its acceptance does not read what the others do) or
+`independent_of` (`[{ unit, reason }]`). At `low` and `medium` they warn.
 
-Un plan con alguna unit de riesgo `high`, `critical` o `l5`, o con más de 8 units abiertas
-(`agent_runtime.plan_audit.min_units`), lo revisa un auditor antes de lanzar nada: `next` pide
-`delegation:add --plan INITIATIVE --role auditor`. Tras un FAIL, corrige las units con sus hallazgos y pide otra.
+A plan with any `high`, `critical`, or `l5` risk unit, or with more than 8 open units
+(`agent_runtime.plan_audit.min_units`), is reviewed by an auditor before anything is launched: `next` asks for
+`delegation:add --plan INITIATIVE --role auditor`. After a FAIL, fix the units with its findings and request another.
 
-### Reorganizar en vez de acumular
+### Reorganize instead of piling up
 
-- `code_unit.intent` es `"change"` (por defecto) o `"refactor"`: una reorganización que conserva el
-  comportamiento. Su aceptación corre en la base y en el candidato; si no pasa en la base, no puede probar que
-  conserva nada (`REFACTOR-BASE-RED`). No mezcles en una unit cambio de estructura y de comportamiento.
-- `max_files_changed` cuenta los archivos existentes que la unit cambia. Los nuevos dentro de su reserva se cuentan
-  aparte (`files_created`): partir un archivo grande no agranda la unit. Hacer crecer uno por encima de
-  `quality.structure.max_file_lines` sí pesa: es la señal `heavy-file` del perfil y la unit deja de ser rutina.
-- Un archivo que acumula (tocado por muchas units, o grande y creciendo) lo abre `nilo inspect` como hallazgo de
-  estructura. Una unit `change` que lo escribe se rechaza (`WORK-HOTSPOT-UNADDRESSED`) hasta que haga una de dos:
-  depender (`depends_on`) de una unit `refactor` de su initiative cuyo `write_paths` lo cubra, o llevar
-  `structure_decision` con el motivo, en al menos 12 caracteres, por el que no se reorganiza ahora. Lo decides tú,
-  sin firma del propietario; la decisión queda en la unit.
+- `code_unit.intent` is `"change"` (default) or `"refactor"`: a reorganization that preserves behavior. Its acceptance
+  runs on the base and on the candidate; if it does not pass on the base, it cannot prove that it preserves anything
+  (`REFACTOR-BASE-RED`). Do not mix a structure change and a behavior change in one unit.
+- `max_files_changed` counts the existing files the unit changes. New ones within its reservation are counted
+  separately (`files_created`): splitting a large file does not enlarge the unit. Growing one above
+  `quality.structure.max_file_lines` does count: it is the `heavy-file` signal of the profile and the unit stops being
+  routine.
+- `nilo inspect` opens a file that piles up (touched by many units, or large and growing) as a structure finding. A
+  `change` unit that writes it is rejected (`WORK-HOTSPOT-UNADDRESSED`) until it does one of two things: depend
+  (`depends_on`) on a `refactor` unit of its initiative whose `write_paths` covers it, or carry `structure_decision`
+  with the reason, in at least 12 characters, why it is not reorganized now. You decide it, without the owner's
+  sign-off; the decision stays in the unit.
 
-### La arquitectura elegida
+### The chosen architecture
 
-Si la app tiene contrato (`nilo architecture:show`), manda sobre la unit (guía `architecture`): cada archivo nuevo
-cae en un lugar de su `placement` (`WORK-ARCHITECTURE-PLACEMENT` si no) y nadie fuera de su adopción o migración
-escribe lo que protege (`WORK-ARCHITECTURE-PROTECTED`). Recoloca el archivo en el lugar de su tipo de código; si la
-tarea de verdad no cabe, no fuerces el contrato: el cambio lo decide el propietario (`architecture:propose --change`).
+If the app has a contract (`nilo architecture:show`), it overrides the unit (guide `architecture`): every new file
+falls in a place of its `placement` (`WORK-ARCHITECTURE-PLACEMENT` otherwise) and nobody outside its adoption or
+migration writes what it protects (`WORK-ARCHITECTURE-PROTECTED`). Move the file to the place for its kind of code; if
+the task truly does not fit, do not force the contract: the owner decides the change (`architecture:propose --change`).
 
-El riesgo decide quién juzga cada unit: `high`, `critical` o `l5`, un auditor; las demás, su aceptación, que Nilo lanza
-con cada entrega (a mano, `nilo code:block:accept`) sin esperar al resto del bloque. No subas el riesgo para tener auditor ni lo bajes para no tenerlo.
+Risk decides who judges each unit: `high`, `critical`, or `l5`, an auditor; the rest, their acceptance, which Nilo
+launches with each delivery (by hand, `nilo code:block:accept`) without waiting for the rest of the block. Do not raise
+the risk to get an auditor or lower it to avoid one.
 
-## Decidir
+## Deciding
 
-- Una escalación (requisito ambiguo, alcance, arquitectura) o una unit bloqueada la decides con motivo:
-  `nilo decision:record --id UNIT --decision TEXT`. Si cambia lo que la unit entrega, enmienda el contrato con
-  `nilo work:update`; si sólo lo decide el propietario, pregúntalo reteniendo sólo lo afectado.
-- Registras al planificar la validación que falte (`quality:validation:add`), con el comando que el proyecto usa. Dale el
-  `--scope` de lo que comprueba (la app o el paquete): al cerrar un bloque sólo corre si el bloque toca ese scope o algo de
-  lo que depende; con `--scope .`, en todos. Si el proyecto se publica con Docker, también `nilo quality:container` (guía `deploy`).
+- You decide an escalation (ambiguous requirement, scope, architecture) or a blocked unit with a reason:
+  `nilo decision:record --id UNIT --decision TEXT`. If it changes what the unit delivers, amend the contract with
+  `nilo work:update`; if only the owner decides it, ask them, holding only what is affected.
+- When planning, you record any missing validation (`quality:validation:add`), with the command the project uses. Give
+  it the `--scope` of what it checks (the app or package): when a block closes it only runs if the block touches that
+  scope or something it depends on; with `--scope .`, in all of them. If the project is published with Docker, also
+  `nilo quality:container` (guide `deploy`).

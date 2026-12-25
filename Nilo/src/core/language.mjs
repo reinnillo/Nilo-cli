@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
  * agente, siempre en el mismo, porque dos versiones de una instrucción acaban diciendo dos cosas.
  */
 export const LANGUAGES = Object.freeze({ es: "español", en: "English" });
-const AGENT_LANGUAGE = "es";
+const AGENT_LANGUAGE = "en";
 
 /** La carpeta de Nilo en esta máquina: lo que es del propietario o de la máquina, y no de un proyecto. */
 export function ownerHome(environment = process.env) {

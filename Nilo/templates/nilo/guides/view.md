@@ -1,70 +1,73 @@
-# Guía: la vista del propietario
+# Guide: the owner's view
 
-`nilo view` es para el propietario, no para ti: una página local y en vivo con qué hace Nilo, en qué punto del
-flujo está, qué pasó y qué espera de él, sin leer ficheros. Tú sigues trabajando con `next`.
+`nilo view` is for the owner, not for you: a local, live page showing what Nilo is doing, where in the
+flow it is, what happened and what it expects from them, without reading files. You keep working with `next`.
 
-- Ofrécela una vez por sesión. Si `next` trae `view`, ya hay una abierta: da su URL. Si no, y el propietario
-  quiere verla, ejecuta `nilo view`: la deja sirviendo en su propio proceso, imprime la URL y termina. El
-  propietario puede lanzarla igual desde su terminal. Un segundo `nilo view` reutiliza la que hay; `nilo view --stop`
-  la cierra y `--foreground` la sirve en la terminal hasta Ctrl+C.
-- `nilo top` es lo mismo dentro de su terminal, para quien no quiere abrir el navegador o está por SSH: quién trabaja, sus
-  cupos, lo siguiente y las preguntas del Human-Gate, que contesta ahí. Es sólo para el propietario: a ti te lo niega
-  (`TOP-NEEDS-TERMINAL`). Ofrécesela; no la ejecutes.
-- `--no-open` no abre el navegador (un servidor sin escritorio) y `--port N` fija el puerto. Sólo escucha en
+- Offer it once per session. If `next` carries `view`, one is already open: give its URL. If not, and the owner
+  wants to see it, run `nilo view`: it leaves it serving in its own process, prints the URL and exits. The
+  owner can also launch it from their terminal. A second `nilo view` reuses the existing one; `nilo view --stop`
+  closes it and `--foreground` serves it in the terminal until Ctrl+C.
+- `nilo top` is the same inside their terminal, for those who do not want to open the browser or are on SSH: who is
+  working, their limits, what comes next and the Human-Gate questions, which they answer there. It is only for the
+  owner: it is denied to you (`TOP-NEEDS-TERMINAL`). Offer it to them; do not run it.
+- `--no-open` does not open the browser (a server with no desktop) and `--port N` sets the port. It only listens on
   127.0.0.1.
-- En «Decisiones» el propietario puede contestar sus preguntas con un clic, si autorizó ese navegador con el código que da
-  `nilo view:allow` en su terminal. Es sólo suyo: a ti te lo niega (`VIEW-NEEDS-TERMINAL`), y no intentes autorizar uno. Si
-  te pregunta cómo contestar desde la página, dale esa orden. La respuesta llega a `next` como cualquier otra.
-- Con ese permiso también decide ahí, sin órdenes: en «Trabajo» pausa o retoma un frente, y en «Ajustes» enciende o apaga
-  el trabajo sin él, la reanudación tras el cupo y la inspección, conecta su chat, le abre el proyecto, elige los avisos y cambia o
-  reparte sus cuentas. Preparar la autonomía la primera vez sigue siendo tuyo: `nilo guide autonomy`.
-- Si la salida trae `remote`, el propietario está por SSH y esa dirección no abre en su navegador: pásale el texto tal
-  cual, con la orden que trae la página a su equipo. Si trae `notice`, el sistema no deja vigilar más ficheros: la página
-  funciona y ve los cambios cada pocos segundos; dile la orden que lo sube si quiere que vuelva a ser al momento.
-- Las secciones: «Ahora» (el paso actual, el siguiente, y qué espera, por qué y si le toca a él), «Trabajo» (el árbol con su avance y el
-  ciclo de cada unit), «Agentes» (cada delegación en el tiempo y los runs de otro proveedor), «Observatorio» (el
-  consumo de todos los proveedores), «Actividad», «Decisiones» (las preguntas del
-  Human-Gate con el comando de cada opción, los hallazgos, la memoria y las notas), «Ficheros» y «Ajustes».
-- Para compartirla sin el repo: `nilo view --export FILE` deja un solo HTML con el estado de ese momento. Lleva
-  lo que se ve en la página, sin ficheros sensibles y con los secretos redactados; aun así, revisa a quién se lo
-  mandas.
-- `nilo view --json` imprime el modelo que pinta la página, con las mismas cifras que `next`, `work:list`,
-  `delegation:list` y `human-gate:list`.
-- En «Trabajo», «Partes» reúne las initiatives en el orden de entrega de `next`, con su avance, las respuestas del
-  propietario y la arquitectura y el último check registrado de las apps afectadas. Los checks anteriores que no
-  quedaron registrados aparecen sin resultado, no como aprobados. En la máquina del tiempo, esta tabla muestra los
-  datos actuales y lo indica.
-- El consumo que ve sale del registro de consumo (`.Nilo/runtime/metrics/usage.jsonl`): subagentes de Claude, la
-  sesión principal de Claude o Codex al terminar cada turno, y cada run externo o sesión desatendida al cerrarse. Se
-  mide lo que el proveedor informa y nunca se estima: un run de Gemini, sin formato contrastado, queda «sin medir»
-  con su motivo, y el coste sólo aparece si el proveedor lo da.
-- En vivo, cada cambio llega con lo que el servidor calculó y en orden, y una banda dice qué cambió: qué unit, run,
-  delegación, pregunta o subagente pasó de qué estado a cuál, con enlace a su sitio.
-- Las notas (sección `notes`): las abiertas con su estado (abierta, en trabajo, por comprobar) y su tema, y las
-  cerradas de los últimos 30 días; con muchas, las más recientes y su total. El buscador y la nota entera van por
-  `/api/notes/search?q=` y `/api/notes/show?id=N-NNN`, sin cargarlas todas; la copia exportada no busca.
-- El Observatorio lee la sección `usage` (`nilo view --json`) y su detalle filtrado, `/api/usage`:
-  - *Tokens medidos* y *sin medir*: lo sin medir cuenta aparte, nunca como cero.
-  - *Caché aprovechada*: de la entrada, la parte leída de la caché.
-  - *Coste*: sólo el que informa el proveedor; Nilo no tiene precios.
-  - *Tokens por proveedor en el tiempo* (por hora en menos de 48 h, por día si no), *por modelo* (tal como lo
-    informa su proveedor), *duración y turnos* (de las ejecuciones que los informaron), *cómo terminaron* y las
-    *pausas activas* de cada cuenta.
-  - *Rol × modelo*: tokens por unit terminada y, sólo donde el rol lo causa, sus resultados: las celdas de
-    developer y UI/UX llevan las rondas medias de los runs de sus units y cuántos de sus bloques pasaron la primera
-    auditoría; la del auditor, las auditorías que hizo. Son las mismas cifras que `nilo metrics`. Cada celda dice
-    cuántas ejecuciones la sostienen; una celda gris no tiene datos para esa métrica.
-  - Los filtros (rango, proveedor, modelo, rol, initiative) van en el enlace (`#/observatorio?proveedor=codex`).
-    Una barra o una celda filtra sus ejecuciones, y cada ejecución lleva a su delegación, su run y la línea del
-    registro que guarda su medición. La copia exportada muestra lo agregado, sin filtros.
-- La página se mueve sólo con lo que cambia: al cambiar de sección, el indicador de la pestaña viaja y el contenido
-  entra escalonado; en vivo, destella sólo lo que llegó, los contadores suben desde su valor anterior, las barras
-  llegan con inercia, un chip rebota al cambiar de estado y las barras de las delegaciones abiertas crecen con el
-  tiempo. La actividad entra escalonada y aparece al hacer scroll, y una pregunta pendiente del Human-Gate late hasta
-  que se responde. Con «reducir movimiento» en el sistema no se anima nada, y con la pestaña oculta se pausa.
-- **Ctrl+K** (⌘K en Mac) abre la paleta: escribe para saltar a una sección, una unit (por su id o su referencia),
-  una delegación, un run o un fichero. Se usa entera con teclado: flechas, Intro para ir y Escape para cerrar.
-- **La máquina del tiempo** (el botón del reloj): un deslizador sobre la actividad pinta las units, las delegaciones
-  y las preguntas del Human-Gate como estaban en cada instante, y un aviso dice que se ve el pasado. Lo reconstruye
-  deshaciendo el efecto que cada registro dejó en la actividad; el siguiente paso y los totales son siempre los de
-  ahora. «Volver a ahora» o la última parada del deslizador vuelven al estado actual.
+- In "Decisions" the owner can answer their questions with one click, if they authorized that browser with the code
+  given by `nilo view:allow` in their terminal. It is only theirs: it is denied to you (`VIEW-NEEDS-TERMINAL`), and do
+  not try to authorize one. If they ask you how to answer from the page, give them that command. The answer reaches
+  `next` like any other.
+- With that permission they also decide there, without commands: in "Work" they pause or resume a stream, and in
+  "Settings" they turn unattended work, resuming after the quota returns and inspection on or off, connect their chat,
+  open the project to it, choose notifications and switch or split their accounts. Setting up autonomy the first time
+  is still yours: `nilo guide autonomy`.
+- If the output carries `remote`, the owner is on SSH and that address does not open in their browser: pass them the
+  text as is, with the command that brings the page to their computer. If it carries `notice`, the system does not allow
+  watching more files: the page works and sees changes every few seconds; tell them the command that raises the limit if
+  they want it to be instant again.
+- The sections: "Now" (the current step, the next one, and what it is waiting for, why and whether it is their turn),
+  "Work" (the tree with its progress and each unit's cycle), "Agents" (each delegation over time and the runs from
+  another provider), "Observatory" (the usage of all providers), "Activity", "Decisions" (the Human-Gate questions with
+  the command for each option, the findings, the memory and the notes), "Files" and "Settings".
+- To share it without the repo: `nilo view --export FILE` leaves a single HTML file with the state at that moment. It
+  carries what is seen on the page, without sensitive files and with secrets redacted; even so, check who you send it
+  to.
+- `nilo view --json` prints the model the page renders, with the same figures as `next`, `work:list`,
+  `delegation:list` and `human-gate:list`.
+- In "Work", "Parts" gathers the initiatives in `next`'s delivery order, with their progress, the owner's answers, and
+  the architecture and last recorded check of the affected apps. Earlier checks that were not
+  recorded appear without a result, not as passed. In the time machine, this table shows current
+  data and says so.
+- The usage they see comes from the usage log (`.Nilo/runtime/metrics/usage.jsonl`): Claude subagents, the
+  main Claude or Codex session at the end of each turn, and each external run or unattended session when it closes. What
+  the provider reports is measured and it is never estimated: a Gemini run, without a verified format, is left
+  "not measured" with its reason, and cost appears only if the provider gives it.
+- Live, each change arrives with what the server computed and in order, and a banner says what changed: which unit, run,
+  delegation, question or subagent went from which state to which, with a link to its place.
+- The notes (`notes` section): the open ones with their state (open, in progress, to be checked) and their topic, and
+  those closed in the last 30 days; with many, the most recent ones and their total. Search and the full note go through
+  `/api/notes/search?q=` and `/api/notes/show?id=N-NNN`, without loading them all; the exported copy does not search.
+- The Observatory reads the `usage` section (`nilo view --json`) and its filtered detail, `/api/usage`:
+  - *Measured tokens* and *not measured*: what is not measured counts separately, never as zero.
+  - *Cache used*: of the input, the part read from the cache.
+  - *Cost*: only what the provider reports; Nilo has no prices.
+  - *Tokens by provider over time* (by hour under 48 h, otherwise by day), *by model* (as its
+    provider reports it), *duration and turns* (of the runs that reported them), *how they ended* and the
+    *active pauses* of each account.
+  - *Role × model*: tokens per finished unit and, only where the role causes them, its results: the developer and
+    UI/UX cells carry the average rounds of their units' runs and how many of their blocks passed the first
+    audit; the auditor's, the audits it did. They are the same figures as `nilo metrics`. Each cell says
+    how many runs support it; a gray cell has no data for that metric.
+  - The filters (range, provider, model, role, initiative) go in the link (`#/observatorio?proveedor=codex`).
+    A bar or a cell filters its runs, and each run leads to its delegation, its run and the line of the
+    log that holds its measurement. The exported copy shows the aggregate, without filters.
+- The page moves only with what changes: on switching sections, the tab indicator travels and the content
+  enters staggered; live, only what arrived flashes, counters climb from their previous value, bars
+  arrive with inertia, a chip bounces on a state change and the bars of open delegations grow over
+  time. Activity enters staggered and appears on scroll, and a pending Human-Gate question pulses until
+  it is answered. With "reduce motion" on in the system nothing is animated, and with the tab hidden it pauses.
+- **Ctrl+K** (⌘K on Mac) opens the palette: type to jump to a section, a unit (by its id or its reference),
+  a delegation, a run or a file. It is fully keyboard-operable: arrows, Enter to go and Escape to close.
+- **The time machine** (the clock button): a slider over the activity paints the units, delegations
+  and Human-Gate questions as they were at each instant, and a notice says the past is being shown. It rebuilds it
+  by undoing the effect each record left on the activity; the next step and the totals are always the current
+  ones. "Back to now" or the slider's last stop return to the current state.

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spanishIn } from "./support/texts.mjs";
 import "./support/without-agents.mjs";
 
 /**
@@ -26,10 +27,6 @@ const { helpText } = await import("#cli/usage");
 const { renderShell, uiBundle } = await import("#view/bundle");
 
 const CLI = fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url));
-
-const SPANISH = /[áéíóúñ¿¡«»]|(?<![\w/.:<-])(?:que|para|los|las|una|del|con|por|sin|esta|este|pero|cuando|desde|hasta|como|donde|cada|debe|nada|sesión|proyecto|cuenta|ninguna?|abre|usa)(?![\w/:>-])/i;
-/** Las líneas con español, sin lo que es nombre propio, orden o ruta. */
-const spanishIn = (text) => text.split("\n").filter((line) => SPANISH.test(line.replace(/`[^`]*`|@\w+|\S*[\\/]\S*/g, "")));
 
 async function project(t) {
   const parent = await mkdtemp(join(tmpdir(), "nilo-english-"));
@@ -84,5 +81,16 @@ test("un error conserva su código de salida y su nombre en los dos idiomas, y a
     assert.notEqual(english.stderr, spanish.stderr, `${args.join(" ")}: a una persona, en su idioma`);
     const [one, other] = ["es", "en"].map((language) => nilo(args, { NILO_LANG: language, NILO_AGENT: "1" }));
     assert.equal(one.stderr + one.stdout, other.stderr + other.stdout, `${args.join(" ")}: al agente, igual`);
+  }
+});
+
+test("las órdenes del chat se enseñan en inglés y se entienden en los dos idiomas", async () => {
+  const { Desk, ORDERS } = await import("#chat/commands");
+  assert.deepEqual(Object.keys(ORDERS), ["/new", "/project", "/account", "/stop", "/continue", "/terminal", "/status", "/help"]);
+  for (const name of ["/stop", "/parar"]) {
+    const said = [];
+    const desk = new Desk({ outbox: { capabilities: {}, adapter: {}, connection: {}, state: { threads: {}, active: null }, env: {}, save: async () => {}, say: (_thread, text) => said.push(text) } });
+    await desk.order({ name, rest: "" }, { thread: null });
+    assert.deepEqual(said, ["Nothing is running here."]);
   }
 });

@@ -1,45 +1,49 @@
-# Guía: sugerir lo que el proyecto va a necesitar
+# Guide: suggest what the project is going to need
 
-Quien no conoce una pieza no la pide. Nilo se la sugiere al propietario cuando el proyecto la va a necesitar: una a la
-vez, una sola vez, y nunca con alguien trabajando o con otra decisión esperándole. `nilo suggest:list` dice cuáles
-convienen aquí, por qué, y qué contestó.
+Someone who does not know a piece does not ask for it. Nilo suggests it to the owner when the project is going to need
+it: one at a time, only once, and never with someone working or with another decision waiting for them.
+`nilo suggest:list` says which ones fit here, why, and what they answered.
 
-## Qué hacer con `suggestion` en `next`
+## What to do with `suggestion` in `next`
 
-1. **Por preguntar.** Si el propietario ya te la pidió, no se la preguntes: planifícala y anótalo con
-   `nilo suggest:apply --id PIEZA --initiative ID`. Si no, corre `nilo suggest:propose`: la pregunta entra en el lote del
-   Human-Gate, con la recomendada primero y «Seguir como hoy» siempre.
-2. **Aceptada.** No se ha instalado nada. Planifica una initiative con lo que dice abajo y anota cuál es. Lo que cueste
-   dinero, una cuenta o una dependencia nueva se le pregunta antes, con alternativas (guía `human-gate`).
-3. **Contestada con sus palabras** (`said`). Haz lo que dijo y anótalo: `--initiative ID`, `--already` si ya la tiene, o
-   `--decline` si dijo que no.
+1. **To be asked.** If the owner already asked you for it, do not ask them about it: plan it and record it with
+   `nilo suggest:apply --id PIEZA --initiative ID`. If not, run `nilo suggest:propose`: the question enters the
+   Human-Gate batch, with the recommended option first and "Keep it as today" always.
+2. **Accepted.** Nothing has been installed. Plan an initiative with what it says below and record which one it is.
+   Anything that costs money, an account or a new dependency is asked about first, with alternatives (guide
+   `human-gate`).
+3. **Answered in their own words** (`said`). Do what they said and record it: `--initiative ID`, `--already` if they
+   already have it, or `--decline` if they said no.
 
-«Ya lo tengo» y «Seguir como hoy» no piden nada más, y no se repiten. Si cambia de idea, `nilo suggest:propose --id PIEZA`
-la pregunta otra vez. Una sesión desatendida no pregunta ni contesta.
+"I already have it" and "Keep it as today" ask for nothing more, and are not repeated. If they change their mind,
+`nilo suggest:propose --id PIEZA` asks again. An unattended session neither asks nor answers.
 
-## De dónde sale
+## Where it comes from
 
-Nilo lee sin modelo lo que hay en el proyecto: dependencias de base de datos, un compose, un alojamiento, cómo se
-despliega. Lo que aún no existe lo declaras tú al abrir la initiative, con `signals` (guía `initiatives`). No declares una
-señal para provocar una sugerencia: si crees que algo hace falta y no está en la lista, díselo.
+Nilo reads, without a model, what is in the project: database dependencies, a compose, a hosting, how it is
+deployed. What does not exist yet you declare when opening the initiative, with `signals` (guide `initiatives`). Do not
+declare a signal to provoke a suggestion: if you believe something is needed and it is not on the list, tell them.
 
-## Copias de seguridad (`copias`)
+## Backups (`copias`)
 
-- Qué se copia (la base y los ficheros que suben los usuarios), cada cuánto y cuánto se guarda: que él diga cuánto
-  trabajo puede permitirse perder.
-- La copia sale del equipo donde están los datos. Una en el mismo disco no sirve cuando falla el disco.
-- La unit no está hecha hasta **recuperar** una copia en otro sitio y comprobar los datos. Su comando de aceptación es ése.
-- Una copia que falla avisa. Las claves de acceso no van en el repositorio.
-- Si la base es de un proveedor, mira primero qué copias hace ya su plan, y no montes otras encima sin decírselo.
+- What gets copied (the database and the files users upload), how often and how long it is kept: have them say how much
+  work they can afford to lose.
+- The copy leaves the computer where the data is. One on the same disk is no use when the disk fails.
+- The unit is not done until a copy is **restored** somewhere else and the data checked. That is its acceptance command.
+- A copy that fails sends an alert. Access keys do not go in the repository.
+- If the database is a provider's, first check what backups its plan already makes, and do not set up others on top
+  without telling them.
 
-## Un Docker sólo para este proyecto (`docker`)
+## A Docker just for this project (`docker`)
 
-Aquí no hay nada que planificar: corre `nilo docker:on` y dile lo que gasta (guía `docker`). Con él puesto, la sugerencia
-queda resuelta sola. Si falta Docker en el equipo, la orden dice cómo instalarlo, y eso lo hace el propietario.
+There is nothing to plan here: run `nilo docker:on` and tell them what it uses (guide `docker`). With it on, the
+suggestion resolves itself. If Docker is missing on the computer, the command says how to install it, and the owner
+does that.
 
-## Un entorno de pruebas aparte (`pruebas`)
+## A separate test environment (`pruebas`)
 
-- Los mismos pasos que publican, con otro destino: `nilo deploy:config` publica en producción; el de pruebas sale antes.
-- Sus propios datos y sus propias claves. Datos inventados: los de verdad de sus usuarios no se copian ahí.
-- Lo que manda correos, cobra o avisa a alguien va apagado o en modo de prueba en ese sitio.
-- Que se note que es el de pruebas, y que no lo encuentre un buscador.
+- The same steps that publish, with another destination: `nilo deploy:config` publishes to production; the test one
+  goes out first.
+- Its own data and its own keys. Made-up data: their users' real data is not copied there.
+- Anything that sends email, charges or notifies someone is off or in test mode there.
+- Make it noticeable that it is the test one, and keep search engines from finding it.

@@ -1,69 +1,73 @@
-# Initiatives: una por problema, y cada una se publica sola
+# Initiatives: one per problem, and each one publishes on its own
 
-Léela al convertir en trabajo una investigación, un pedido grande o las mejoras de una exploración.
+Read this when turning into work a piece of research, a large request, or the improvements from an exploration.
 
-## Partir el trabajo
+## Splitting the work
 
-- Un pedido nuevo abre un frente nuevo: declara `placement.stream` con `{ "id": "slug", "title": "Nombre del pedido" }` en su primera initiative y el mismo id en las demás. No reutilices un frente de otro pedido. `nilo stream:list` muestra los frentes y su avance.
-- Para initiatives anteriores, propón las agrupaciones al propietario y, sólo cuando las confirme, aplica `nilo stream:assign --stream ID --title TITULO --initiatives A,B`.
-- Pausar un frente es del propietario: cuando diga «pausa X», corre `nilo stream:pause --stream ID [--reason TEXTO]`; «retoma X»
-  es `nilo stream:resume --stream ID`. En pausa, sus units no salen en `next` para ninguna sesión ni para la autonomía, y
-  vuelven como quedaron. Lo que una unit tenía reclamado termina su paso y suelta; no abras nada nuevo del frente.
-- Si el propietario quiere que **esta sesión** trabaje sólo unas initiatives, sin parar las demás para nadie, no pauses:
-  `nilo session:purpose work --session-id ID --initiatives A,B`. `next` y el fin de turno no salen de ellas.
-  Sin fijar nada, el fin de turno sigue sólo con las que tu sesión reclamó, delegó o planificó: otra la pide el propietario.
-- Una consulta que acaba en trabajo no se vuelve a investigar: `nilo session:purpose work --session-id ID` y el
-  frente nuevo con lo investigado en `placement.stream`, `"summary"` (qué se encontró) y `"note": "N-NNN"` (la nota que lo
-  guarda entero) o `"sources": ["ruta", …]` (lo que lo respalda). `stream:list` y la vista lo enseñan como su origen.
-  Si el propietario dice que va primero, confirma con él y corre `nilo stream:pause --all --except FRENTE --reason
-  TEXTO`: pausa los demás frentes activos, que se retoman uno a uno con `stream:resume`. Después, `nilo
-  session:purpose work --session-id ID --stream FRENTE` para trabajarlo en esta misma sesión.
-- Una initiative resuelve un solo problema o mejora y llega sola a producción. Si el trabajo trae varios (una
-  columna de datos, un cálculo, una pantalla, un correo), son varias initiatives, cada una con su árbol.
-- Antes de escribir el árbol, revisa cada parte con estos cuatro criterios. Basta uno para separarla en su propia
+- A new request opens a new stream: declare `placement.stream` with `{ "id": "slug", "title": "Request name" }` in its
+  first initiative and the same id in the others. Do not reuse a stream from another request. `nilo stream:list` shows
+  the streams and their progress.
+- For earlier initiatives, propose the groupings to the owner and, only once they confirm them, apply
+  `nilo stream:assign --stream ID --title TITLE --initiatives A,B`.
+- Pausing a stream is up to the owner: when they say "pause X", run `nilo stream:pause --stream ID [--reason TEXT]`;
+  "resume X" is `nilo stream:resume --stream ID`. While paused, its units do not show up in `next` for any session or
+  for autonomy, and they come back as they were. What a unit had claimed finishes its step and releases; do not open
+  anything new in the stream.
+- If the owner wants **this session** to work only some initiatives, without stopping the others for anyone, do not
+  pause: `nilo session:purpose work --session-id ID --initiatives A,B`. `next` and the end of turn do not leave them.
+  Without setting anything, the end of turn continues only with those your session claimed, delegated, or planned:
+  another one is requested by the owner.
+- A query that ends up as work is not researched again: `nilo session:purpose work --session-id ID` and the new stream
+  with what was researched in `placement.stream`, `"summary"` (what was found) and `"note": "N-NNN"` (the note that
+  keeps it in full) or `"sources": ["path", …]` (what backs it). `stream:list` and the view show it as its origin.
+  If the owner says it goes first, confirm with them and run `nilo stream:pause --all --except STREAM --reason
+  TEXT`: it pauses the other active streams, which are resumed one by one with `stream:resume`. Then, `nilo
+  session:purpose work --session-id ID --stream STREAM` to work on it in this same session.
+- An initiative solves a single problem or improvement and reaches production on its own. If the work brings several (a
+  data column, a calculation, a screen, an email), they are several initiatives, each with its tree.
+- Before writing the tree, check each part against these four criteria. One is enough to separate it into its own
   initiative:
-  1. Se publica sola: el propietario la vería útil en producción aunque las demás no existieran.
-  2. Se prueba sola: se comprueba de punta a punta sin las demás.
-  3. Depende de un servicio externo o de otra aprobación: manda datos fuera (a un proveedor de IA, a otra API) o
-     necesita un permiso que las demás no.
-  4. Usa otros datos o permisos: otras tablas, otros roles de usuario, otros secretos.
-  Sólo van juntas si no pueden publicarse por separado (un cambio de esquema y su primer uso).
-- Ejemplo: «subir facturas y leerlas con IA». Subir sin leer quizá no parezca útil a nadie (criterio 1), pero leerlas
-  manda la factura a un proveedor externo y pide otra aprobación (criterio 3): son dos initiatives, y la subida
-  se publica primero.
-- Si el pedido da más de una parte, enséñale al propietario la lista antes de escribir el árbol: cada parte con su
-  número de orden de entrega, lo que resuelve y el criterio que la separa. Es para informar, no para aprobar:
-  sigue con el árbol y corrige si él te lo pide. Después, `nilo work:plan:write` o `nilo work:add`.
-- Las fases y los bloques ordenan el trabajo dentro de una initiative; no sirven para meter otro propósito.
+  1. It publishes on its own: the owner would find it useful in production even if the others did not exist.
+  2. It is tested on its own: it can be checked end to end without the others.
+  3. It depends on an external service or another approval: it sends data outside (to an AI provider, to another API)
+     or needs a permission the others do not.
+  4. It uses other data or permissions: other tables, other user roles, other secrets.
+  They only go together if they cannot be published separately (a schema change and its first use).
+- Example: "upload invoices and read them with AI". Uploading without reading may not seem useful to anyone
+  (criterion 1), but reading them sends the invoice to an external provider and asks for another approval
+  (criterion 3): they are two initiatives, and the upload is published first.
+- If the request yields more than one part, show the owner the list before writing the tree: each part with its
+  delivery order number, what it solves, and the criterion that separates it. It is to inform, not to get approval:
+  continue with the tree and correct it if they ask. Then, `nilo work:plan:write` or `nilo work:add`.
+- Phases and blocks order the work within an initiative; they are not for fitting in another purpose.
 
-## Qué declarar
+## What to declare
 
-- `purpose` (`--initiative-purpose`, o `initiative_purpose` en `--from`): el problema en una frase, en palabras del
-  propietario. Si necesitas una «y» para unir dos problemas, son dos initiatives.
-- `release` (`--initiative-release`, o `initiative_release`): qué ve el propietario en producción cuando termina,
-  sin las demás.
-- `signals` (`--initiative-signals`, o `initiative_signals`), si se cumple alguna y aún no se ve en el código:
-  `guarda-datos`, `tiene-usuarios`, `se-publica`, `varios-servicios`. Con ellas Nilo sugiere al propietario lo que ese
-  proyecto va a necesitar (guía `suggestions`). Declara lo que se va a construir, no lo que podría llegar a ser.
-- Nilo exige las dos primeras al abrir la initiative (`nilo work:add`, `nilo work:plan:write`) y las muestra en
-  `nilo work:review` y en `nilo view`, para que el propietario vea de un vistazo si una mezcla cosas.
+- `purpose` (`--initiative-purpose`, or `initiative_purpose` in `--from`): the problem in one sentence, in the owner's
+  words. If you need an "and" to join two problems, they are two initiatives.
+- `release` (`--initiative-release`, or `initiative_release`): what the owner sees in production when it is finished,
+  without the others.
+- `signals` (`--initiative-signals`, or `initiative_signals`), if any applies and is not yet visible in the code:
+  `guarda-datos`, `tiene-usuarios`, `se-publica`, `varios-servicios`. With them Nilo suggests to the owner what that
+  project is going to need (guide `suggestions`). Declare what is going to be built, not what it might become.
+- Nilo requires the first two when opening the initiative (`nilo work:add`, `nilo work:plan:write`) and shows them in
+  `nilo work:review` and in `nilo view`, so the owner sees at a glance whether one mixes things.
 
-## Dependencias entre initiatives
+## Dependencies between initiatives
 
-- Una unit no depende de una unit sin terminar de otra initiative: `nilo work:add` y `nilo work:update` lo
-  rechazan (`WORK-DEPENDENCY-CROSS-INITIATIVE`).
-- Si una initiative aprovecha algo de otra, funciona sin ello (degradación elegante): muestra lo que hay, oculta
-  lo que falta o usa un valor por defecto, y lo aprovecha cuando la otra se publique.
-- Depender de una unit ya `DONE` se admite: esa parte ya está publicada y no hace esperar a nadie.
-- Si dos partes no se pueden publicar por separado, van en la misma initiative.
+- A unit does not depend on an unfinished unit of another initiative: `nilo work:add` and `nilo work:update` reject it
+  (`WORK-DEPENDENCY-CROSS-INITIATIVE`).
+- If an initiative takes advantage of something from another, it works without it (graceful degradation): it shows what
+  there is, hides what is missing or uses a default value, and takes advantage of it when the other is published.
+- Depending on a unit already `DONE` is allowed: that part is already published and makes nobody wait.
+- If two parts cannot be published separately, they go in the same initiative.
 
-## Árboles anteriores
+## Earlier trees
 
-- Una initiative marcada `restructure_required` (motivo «declarar propósito y publicación») sigue trabajando sus
-  units. Antes de planificar más en ella, reescribe su árbol con `nilo work:plan:write` declarando `purpose` y
-  `release`.
-- Si ya mezcla propósitos, parte lo pendiente con `nilo work:split --initiative ID --units U-000,U-001 --title TEXT
-  --initiative-purpose TEXT --initiative-release TEXT`: lo que aún no empezó pasa a una initiative nueva con su fase y
-  su bloque, y lo cerrado o en curso se termina donde está. Enséñale antes al propietario qué pasa y por qué criterio.
-- Las dependencias cruzadas que ya había no se rompen: `nilo validate` y `nilo work:review` las avisan con su
-  remedio.
+- An initiative marked `restructure_required` (reason "declare purpose and publication") keeps working its units.
+  Before planning more in it, rewrite its tree with `nilo work:plan:write` declaring `purpose` and `release`.
+- If it already mixes purposes, split the pending work with `nilo work:split --initiative ID --units U-000,U-001 --title
+  TEXT --initiative-purpose TEXT --initiative-release TEXT`: what has not started yet moves to a new initiative with its
+  phase and block, and what is closed or in progress is finished where it is. Show the owner first what moves and by
+  which criterion.
+- Existing cross dependencies are not broken: `nilo validate` and `nilo work:review` warn about them with their remedy.

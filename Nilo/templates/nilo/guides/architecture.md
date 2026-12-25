@@ -1,116 +1,115 @@
-# Guía: la arquitectura que elige el propietario
+# Guide: the architecture the owner chooses
 
-Cada app del proyecto (cada directorio con su manifiesto) puede tener una arquitectura elegida por el propietario, y el
-ecosistema entero también. Lo que él elige queda en un contrato (`.Nilo/architecture/`) que manda sobre cualquier
-unit, prompt o decisión de un agente.
+Each app in the project (each directory with its manifest) can have an architecture chosen by the owner, and so can the
+whole ecosystem. What they choose is kept in a contract (`.Nilo/architecture/`) that overrides any unit, prompt, or
+agent decision.
 
-## Qué es el contrato
+## What the contract is
 
-Uno por app y uno del ecosistema (`architecture-contract.schema.json`): la `architecture` elegida, sus `units` (las
-partes: funcionalidades, capas, paquetes), las `rules` (qué puede importar qué), el `placement` (dónde va cada tipo
-de código), la `public_api` de cada parte, el `check` (el comando de la herramienta que hace cumplir las reglas en esa
-app) y el `baseline` (lo que ya existía y no cumplía al adoptarla).
+One per app and one for the ecosystem (`architecture-contract.schema.json`): the chosen `architecture`, its `units`
+(the parts: features, layers, packages), the `rules` (what may import what), the `placement` (where each kind of code
+goes), the `public_api` of each part, the `check` (the command of the tool that enforces the rules in that app), and
+the `baseline` (what already existed and did not comply when it was adopted).
 
-Las alternativas que se le ofrecen al propietario salen del catálogo de Nilo: las arquitecturas disponibles y la
-herramienta que exige cada una para comprobar sus reglas.
+The alternatives offered to the owner come from Nilo's catalog: the available architectures and the tool each one
+requires to check its rules.
 
-## Cómo se pregunta
+## How it is asked
 
-1. `next` trae `architecture_question` mientras haya apps sin contrato y el propietario esté en la sesión.
-2. La sesión corre `nilo architecture:propose --session-id ID`. Nilo detecta, sin modelo, cómo está organizada hoy
-   cada app y escribe su pregunta en el Human-Gate del proyecto. La recomendada va primero y «Fijar la actual» está
-   siempre. Cada opción dice qué cambia, qué herramienta la exigirá y qué queda registrado como existente. Lo que
-   escriben las units abiertas cuenta como las carpetas que la app va a tener, así que una app aún sin código también
-   recibe recomendación; lo planificado fuera de toda app sale aparte (`planned_without_app`).
-3. La sesión se lo pregunta en el lote del Human-Gate (`nilo human-gate:list`). La pregunta no retiene nada: sin
-   contrato la app trabaja como hoy, pero un archivo nuevo que no cae donde lo pondría la opción propuesta da
-   `ARCHITECTURE-PLACEMENT-ADVISORY` en `work:add`, `work:update` y el veredicto del bloque. Avisa sin reprobar; con
-   «Fijar la actual» no avisa.
-4. Con la respuesta, la sesión corre `nilo architecture:apply --session-id ID`. Sin respuesta del propietario, o
-   en una sesión desatendida, se niega (`ARCHITECTURE-OWNER-REQUIRED`). Una respuesta con texto propio no se aplica:
-   `next` vuelve a traer `architecture_question` para esa app, y la pregunta nueva recoge lo que dijo.
+1. `next` brings `architecture_question` while there are apps without a contract and the owner is in the session.
+2. The session runs `nilo architecture:propose --session-id ID`. Nilo detects, without a model, how each app is
+   organized today and writes its question to the project's Human-Gate. The recommended one goes first and "Lock in the
+   current one" is always there. Each option says what changes, which tool will enforce it, and what gets recorded as
+   existing. What open units write counts as folders the app is going to have, so an app with no code yet also gets a
+   recommendation; what is planned outside every app is listed separately (`planned_without_app`).
+3. The session asks it in the Human-Gate batch (`nilo human-gate:list`). The question holds nothing: without a
+   contract the app works as it does today, but a new file that does not fall where the proposed option would put it
+   yields `ARCHITECTURE-PLACEMENT-ADVISORY` in `work:add`, `work:update`, and the block verdict. It warns without
+   failing; with "Lock in the current one" it does not warn.
+4. With the answer, the session runs `nilo architecture:apply --session-id ID`. Without an answer from the owner, or in
+   an unattended session, it refuses (`ARCHITECTURE-OWNER-REQUIRED`). An answer with their own text is not applied:
+   `next` brings `architecture_question` for that app again, and the new question takes in what they said.
 
-`nilo architecture:show [--app DIR]` dice qué contrato tiene cada app.
+`nilo architecture:show [--app DIR]` says which contract each app has.
 
-## Lo que el proyecto ya declaró
+## What the project already declared
 
-La detección no sólo mira carpetas e importaciones. También lee lo que el proyecto ya dejó escrito sobre su
-arquitectura, de la app y de la raíz. El resultado queda en `detections[].declared` de `architecture:propose`, y cada
-cosa lleva su `ruta:línea`:
+Detection looks at more than folders and imports. It also reads what the project already put in writing about its
+architecture, in the app and in the root. The result is in `detections[].declared` of `architecture:propose`, and each
+item carries its `path:line`:
 
-- `documents`: `ARCHITECTURE.md`, `docs/architecture*`, los ADRs (`docs/adr/`, `doc/adr/`, `adr/`) y las secciones de
-  estructura del README y de `CONTRIBUTING.md`.
-  - Registra cada arquitectura del catálogo que nombran, por su título o sus nombres conocidos (FSD, puertos y
-    adaptadores…), y las ubicaciones de código que describen.
-  - Un documento de estructura que no nombra ninguna es organización propia (`own`).
-- `enforcement`: las configuraciones que ya hacen cumplir fronteras: Steiger, dependency-cruiser, ESLint con
-  `import/no-restricted-paths` o reglas `boundaries/`, Nx y Turborepo.
+- `documents`: `ARCHITECTURE.md`, `docs/architecture*`, the ADRs (`docs/adr/`, `doc/adr/`, `adr/`), and the structure
+  sections of the README and `CONTRIBUTING.md`.
+  - It records each catalog architecture they name, by its title or known names (FSD, ports and adapters…), and the
+    code locations they describe.
+  - A structure document that names none is the project's own organization (`own`).
+- `enforcement`: the configurations that already enforce boundaries: Steiger, dependency-cruiser, ESLint with
+  `import/no-restricted-paths` or `boundaries/` rules, Nx, and Turborepo.
 
-Es evidencia que ve el propietario, no una decisión:
+It is evidence the owner sees, not a decision:
 
-- **La propuesta:** lo que documenta el proyecto va primero, y la opción dice qué documento lo describe y en qué
-  línea. Si el documento describe una organización propia, va primero «Fijar la actual». «Fijar la actual» sigue
-  siempre entre las opciones.
-- **La adopción no instala una segunda comprobación.** Si la app ya tiene la configuración de la herramienta de la
-  arquitectura, o una que ya comprueba fronteras y sirve para cualquiera (ESLint con sus reglas,
-  dependency-cruiser), el `check` del contrato la usa:
-  - `check.config` apunta a ella;
-  - la orden es el script del proyecto que ya la corre, o la de la herramienta con esa configuración;
-  - el registro de lo existente es el suyo, si lo tiene.
+- **The proposal:** what the project documents goes first, and the option says which document describes it and on
+  which line. If the document describes an organization of its own, "Lock in the current one" goes first. "Lock in the
+  current one" is always among the options.
+- **Adoption does not install a second check.** If the app already has the configuration of the architecture's tool,
+  or one that already checks boundaries and works for any (ESLint with its rules, dependency-cruiser), the contract's
+  `check` uses it:
+  - `check.config` points to it;
+  - the command is the project script that already runs it, or the tool's command with that configuration;
+  - the record of what exists is its own, if it has one.
 
-  La unit de adopción la extiende en su sitio, y queda protegida como si la hubiera instalado Nilo.
+  The adoption unit extends it in place, and it is protected as if Nilo had installed it.
 
-## Cómo se adopta
+## How it is adopted
 
-`architecture:apply` escribe el contrato y, si la arquitectura tiene herramienta, abre su unit de adopción en la
-initiative `arquitectura-<app>`: una reorganización (`code_unit.intent: "refactor"`) que instala la herramienta del
-`check` con las reglas del contrato y registra lo existente que no cumple como `baseline`. El contrato rige desde
-antes de que nazca esa unit. Lo existente no bloquea: es deuda que sólo encoge, en otras units de refactor. Lo nuevo
-cumple desde el primer día. Sin herramienta (o el ecosistema sin ella) no hay nada que adoptar: rige sólo la
-colocación.
+`architecture:apply` writes the contract and, if the architecture has a tool, opens its adoption unit in the
+`arquitectura-<app>` initiative: a reorganization (`code_unit.intent: "refactor"`) that installs the `check` tool with
+the contract's rules and records what exists and does not comply as `baseline`. The contract applies from before that
+unit is born. What exists does not block: it is debt that only shrinks, in other refactor units. What is new complies
+from day one. Without a tool (or the ecosystem without one) there is nothing to adopt: only placement applies.
 
-## Qué rechaza al planificar
+## What it rejects at planning
 
-`work:add` y `work:update` lo comprueban con rutas, sin depender del lenguaje:
+`work:add` and `work:update` check this with paths, regardless of language:
 
-- `WORK-ARCHITECTURE-PLACEMENT`: un archivo nuevo de la unit no cae en ningún lugar del `placement` de su app. Se
-  recoloca en el lugar de su tipo de código; si la tarea de verdad no cabe, se pide al propietario un cambio.
-- `WORK-ARCHITECTURE-PROTECTED`: la unit escribe lo que el contrato protege (la configuración de su herramienta, su
-  registro). Sólo lo cambia la unit de su adopción o de su migración.
+- `WORK-ARCHITECTURE-PLACEMENT`: a new file of the unit does not fall anywhere in its app's `placement`. Move it to
+  the place for its kind of code; if the task truly does not fit, ask the owner for a change.
+- `WORK-ARCHITECTURE-PROTECTED`: the unit writes what the contract protects (its tool's configuration, its record).
+  Only the unit for its adoption or migration changes it.
 
-El brief del agente lleva el contrato de cada app que la unit escribe: partes, reglas, lugares y lo protegido.
+The agent's brief carries the contract of every app the unit writes: parts, rules, places, and what is protected.
 
-## Qué rechaza al entregar
+## What it rejects at delivery
 
-- El `check` de cada app que toca un bloque corre en la aceptación de ese bloque, una vez y en su árbol aislado. Una
-  violación nueva reprueba (`ARCHITECTURE-CHECK-FAILED`) sea cual sea el riesgo del bloque.
-- El gate de escritura deniega lo protegido a cualquier unit que no sea la de su cambio aprobado, y
-  `.Nilo/architecture/` a todos.
+- The `check` of each app a block touches runs in that block's acceptance, once and in its isolated tree. A new
+  violation fails (`ARCHITECTURE-CHECK-FAILED`) whatever the block's risk.
+- The write gate denies what is protected to any unit other than that of its approved change, and
+  `.Nilo/architecture/` to all.
 
-## La documentación que contradice el contrato
+## Documentation that contradicts the contract
 
-Con un contrato vigente, `nilo inspect` compara con él los documentos de cada app (los ADRs no: registran una
-decisión pasada). Un documento que nombra otra arquitectura, o que describe un sitio para el código que el
-`placement` no tiene, abre un hallazgo `documentacion-que-engana` con las dos evidencias. Se abre uno por documento y
-no se duplica.
+With a contract in force, `nilo inspect` compares each app's documents against it (not the ADRs: they record a past
+decision). A document that names another architecture, or that describes a place for code that `placement` does not
+have, opens a `documentacion-que-engana` finding with both pieces of evidence. One is opened per document and it is not
+duplicated.
 
-- Es de riesgo alto: la documentación humana es del propietario, y su arreglo espera su autorización.
-- Nilo nunca edita ese documento por su cuenta. El contrato manda, y el documento lo corrige una unit.
-- Cuando el documento vuelve a cuadrar con el contrato, el hallazgo se resuelve.
+- It is high risk: human documentation belongs to the owner, and its fix waits for their authorization.
+- Nilo never edits that document on its own. The contract rules, and a unit corrects the document.
+- When the document matches the contract again, the finding is resolved.
 
-## Lo que no hace nadie más que el propietario
+## What nobody but the owner does
 
-Ningún agente escribe ni cambia el contrato. `decision:record` y `work:update` no lo tocan, y el gate de escritura
-deniega `.Nilo/architecture/`. Una tarea que contradice el contrato se escala; no se resuelve rompiéndolo.
+No agent writes or changes the contract. `decision:record` and `work:update` do not touch it, and the write gate denies
+`.Nilo/architecture/`. A task that contradicts the contract is escalated; it is not solved by breaking it.
 
-Cambiarlo es otra respuesta suya: `nilo architecture:propose --change --app DIR --session-id ID` le pregunta con las
-alternativas y «Mantener la elegida». Si elige otra, `architecture:apply` abre una initiative de migración propia,
-separada de las features; el contrato anterior queda en su historial y lo nuevo sigue el contrato nuevo desde ya.
+Changing it is another answer of theirs: `nilo architecture:propose --change --app DIR --session-id ID` asks them with
+the alternatives and "Keep the chosen one". If they choose another, `architecture:apply` opens its own migration
+initiative, separate from the features; the previous contract stays in its history and new work follows the new
+contract right away.
 
-## Tamaño de archivo
+## File size
 
-Aparte del contrato, `nilo structure:check` es un límite de tamaño con trinquete, sin modelo: falla si un archivo por
-encima de `quality.structure.max_file_lines` (400 por defecto) crece o nace por encima. `architecture:propose` añade
-al mismo lote la pregunta «Tamaño»; con «Que no crezcan», `architecture:apply` lo registra como validación `lint` del
-proyecto. Con `adoption.enforce_existing_debt: true`, también bloquean los que ya
-estaban por encima.
+Apart from the contract, `nilo structure:check` is a ratcheted size limit, without a model: it fails if a file above
+`quality.structure.max_file_lines` (400 by default) grows or is born above it. `architecture:propose` adds the "Size"
+question to the same batch; with "No growth", `architecture:apply` records it as a `lint` validation of the project.
+With `adoption.enforce_existing_debt: true`, files that were already above it also block.

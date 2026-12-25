@@ -182,6 +182,6 @@ test("N1: el hook de SessionStart entrega el estado de un proyecto con historia 
   const response = JSON.parse(stdout);
   t.diagnostic(`hook SessionStart: ${elapsed} ms de reloj con ${HOOK_HISTORY} registros por almacén`);
   assert.equal(response.systemMessage, undefined, `el hook no recalculó el estado: ${response.systemMessage}`);
-  assert.match(response.hookSpecificOutput.additionalContext, /nilo-estado-autoritativo/);
+  assert.match(response.hookSpecificOutput.additionalContext, /nilo-state/);
   assert.ok(elapsed < NEXT_TIME_BUDGET_MS / 2, `el hook tardó ${elapsed} ms; el techo es ${NEXT_TIME_BUDGET_MS / 2} ms, la mitad del presupuesto`);
 });

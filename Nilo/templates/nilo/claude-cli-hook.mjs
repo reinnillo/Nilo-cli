@@ -55,7 +55,7 @@ const result = await new Promise((resolve) => {
     { cwd: ROOT, shell: false, windowsHide: true, env: { ...process.env, NILO_AGENT: "1" } });
   let stdout = "";
   let stderr = "";
-  const timer = setTimeout(() => { child.kill(); resolve({ code: null, stdout, stderr: `${stderr} sin respuesta en 110 s` }); }, 110_000);
+  const timer = setTimeout(() => { child.kill(); resolve({ code: null, stdout, stderr: `${stderr} no answer in 110 s` }); }, 110_000);
   timer.unref();
   child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
@@ -65,11 +65,11 @@ const result = await new Promise((resolve) => {
 });
 
 if (result.code !== 0) {
-  await logError(`${input.hook_event_name ?? "?"} ${input.session_id ?? "-"}: ${result.stderr || `código ${result.code}`}`);
+  await logError(`${input.hook_event_name ?? "?"} ${input.session_id ?? "-"}: ${result.stderr || `exit code ${result.code}`}`);
   process.exit(0);
 }
 try {
   const response = JSON.parse(result.stdout || "{}");
   if (Object.keys(response).length) process.stdout.write(JSON.stringify(response));
-} catch { await logError(`${input.hook_event_name ?? "?"}: respuesta no JSON: ${result.stdout.slice(0, 200)}`); }
+} catch { await logError(`${input.hook_event_name ?? "?"}: answer is not JSON: ${result.stdout.slice(0, 200)}`); }
 process.exit(0);

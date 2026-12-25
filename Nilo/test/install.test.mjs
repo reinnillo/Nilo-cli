@@ -66,7 +66,7 @@ test("init y upgrade conservan activas instrucciones ajenas y no duplican su ada
     const content = await readFile(join(root, "CLAUDE.md"), "utf8");
     assert.ok(agents.includes(foreign));
     assert.ok(content.includes(claude));
-    assert.equal((agents.match(/Nilo abre tu sesión al arrancar/g) ?? []).length, 1);
+    assert.equal((agents.match(/Nilo opens your session/g) ?? []).length, 1);
     assert.equal((content.match(/@AGENTS\.md/g) ?? []).length, 1);
   };
   await check();
@@ -129,7 +129,7 @@ test("upgrade preserva cambios fuera del bloque y rechaza cambios dentro", async
   await applyUpgrade({ project: root, apply: true });
   const updated = await readFile(path, "utf8");
   assert.match(updated, /Regla actualizada/);
-  const modified = updated.replace("Nilo abre tu sesión", "Nilo nunca abre tu sesión");
+  const modified = updated.replace("Nilo opens your session", "Nilo never opens your session");
   await writeFile(path, modified);
   assert.match((await validateProject(root)).warnings.join("\n"), /managed modified: AGENTS\.md/);
   assert.match((await doctor(root)).checks.find((entry) => entry.id === "agents").detail, /difiere/);
@@ -276,7 +276,7 @@ test("guarda byte a byte las instrucciones que reemplaza y no toca la memoria de
     assert.match(entry.preserved_at, new RegExp(`^\\.Nilo/runtime/replaced-instructions/[0-9a-f]{12}-${path.replace(".", "\\.")}$`));
     assert.equal(await readFile(join(root, entry.preserved_at), "utf8"), content, `${path} se guarda tal cual`);
   }
-  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /Nilo abre tu sesión al arrancar/);
+  assert.match(await readFile(join(root, "AGENTS.md"), "utf8"), /Nilo opens your session/);
   assert.ok((await readFile(join(root, "CLAUDE.md"), "utf8")).startsWith(claude));
   assert.match(await readFile(join(root, "CLAUDE.md"), "utf8"), /@AGENTS\.md/);
   assert.equal(await readFile(join(root, ".claude", "nested", "memory", "architecture.md"), "utf8"), "El servicio de pagos es aislado.\n");

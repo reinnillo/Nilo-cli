@@ -550,7 +550,7 @@ test("el orchestrator registra las validaciones al planificar y ningún rol cond
   const nucleo = await readFile(join(data.root, ".Nilo", "prompts", "orchestrator.md"), "utf8");
   assert.equal(await exists(join(data.root, ".Nilo", "guides", "quality-gap.md")), false, "la guía del circuito no se instala");
   assert.doesNotMatch(nucleo, /quality-gap|CONFIGURATION_REQUIRED|quality:waive/);
-  assert.match(nucleo, /Una validación que falta la registras al planificar \(`quality:validation:add`\)/);
+  assert.match(nucleo, /Register a missing validation when planning \(`quality:validation:add`\)/);
   assert.match(nucleo, /nilo decision:record/);
   assert.ok(nucleo.includes(roleContractBlock("orchestrator")), "orchestrator conserva su bloque de contrato");
   assert.equal((await roleMatrixDoctor(data.root)).ok, true);
