@@ -12,6 +12,7 @@ import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 import { startCodeRun } from "#execution/code-run";
+import { initRepository } from "./support/git-repo.mjs";
 
 /**
  * Las fases son etapas y se trabajan en orden (A2, 9.0.0): la fase abierta de
@@ -31,6 +32,7 @@ async function proyecto(t) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "project");
   await mkdir(created);
+  initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Fases en orden" }));
   return resolveProject(created);
 }

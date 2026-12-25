@@ -11,6 +11,7 @@ import { adoptWorkStore } from "#work/store-journal";
 import { unitFile } from "#work/unit-ref";
 import { unitFileName } from "#work/unit-storage";
 import { CODE_UNIT, delegar } from "./code-cycle.mjs";
+import { initRepository } from "./git-repo.mjs";
 import { addAuthorizedWorkItem } from "./planning.mjs";
 
 /**
@@ -115,6 +116,7 @@ export async function proyectoGrande(t, { units: count = UNITS, repos = 0, histo
   const created = join(parent, "grande");
   await mkdir(created);
   if (repos) await reposAnidados(created, repos);
+  else initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Grande", ...(repos ? { scm: "none" } : {}) }));
   const root = await resolveProject(created);
   if (!count) return root;
@@ -164,7 +166,7 @@ export async function proyectoGrande(t, { units: count = UNITS, repos = 0, histo
   await adoptWorkStore(root);
   if (repos) return root;
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-  git("init"); git("config", "user.email", "g@e.invalid"); git("config", "user.name", "G"); git("add", "."); git("commit", "-m", "base");
+  git("add", "."); git("commit", "-m", "base");
   return root;
 }
 

@@ -132,8 +132,8 @@ async function readProjectJsonInput(project, path, label, { fromRoot = false } =
   return { value: await readJson(absolute), relativePath };
 }
 
-function printInstall(plan, result, environment) {
-  if (output.human) { console.log(output.human({ plan, result, environment }, { detail: false })); return; }
+function printInstall(plan, result, environment, ready) {
+  if (output.human) { console.log(output.human({ plan, result, environment, ready }, { detail: false })); return; }
   const verb = result.dryRun ? "CREARIA" : "CREADO";
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
@@ -154,6 +154,7 @@ function printInstall(plan, result, environment) {
   if (result.exploration) {
     console.log(`EXPLORACIÓN: ${result.exploration.status}; next sólo ofrece explorar hasta que haya informe (${result.exploration.command}; método: ${result.exploration.guide})`);
   }
+  if (ready?.ok === false) console.log(`ANTES DE TRABAJAR: ${ready.detail}. ${ready.command}`);
   // Lo que falta del entorno lo dice init (R10, 13.0.0).
   if (!environment) return;
   const { missing } = environment;
@@ -232,7 +233,9 @@ export async function runCli(args) {
     const { root: project, scm } = await resolveInstallTarget(options.project ?? ".", options.scm);
     const plan = await buildInstallPlan({ ...options, project, scm });
     const result = await applyInstallPlan(plan, options);
-    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }));
+    const { scmFor } = await import("#core/scm");
+    const ready = result.dryRun ? null : await scmFor(plan.root).readiness();
+    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }), ready);
     return;
   }
 

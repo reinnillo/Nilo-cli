@@ -11,6 +11,7 @@ import { syncAgentIntegration } from "#agents/hooks";
 import { openFollowUps } from "#work/block-record";
 import { compactNext, nextAction } from "#work/next";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 /**
  * NX1: la salida compacta de `next` crece con la initiative de la sesión, no con
@@ -31,6 +32,7 @@ async function proyecto(t) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "project");
   await mkdir(created);
+  initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Compacto" }));
   const root = await resolveProject(created);
   await addAuthorizedWorkItem({ project: root, initiativeId: OWN, goal: "Objetivo verificable: la unit de la sesión", kind: "general", assignedRole: "orchestrator",

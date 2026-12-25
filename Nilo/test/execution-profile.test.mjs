@@ -13,9 +13,11 @@ import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, r
 import { writeDecision } from "#work/reservations";
 import { buildRunTrace, routingAggregates } from "#execution/routing-trace";
 import { addAuthorizedWorkItem, FIXTURE_EXECUTION_PROFILE, updateAuthorizedUnit, updateAuthorizedWorkItem } from "./support/planning.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "nilo-execution-profile-"));
+  initRepository(root);
   await applyInstallPlan(await buildInstallPlan({ project: root, name: "Execution profile" }));
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) };
 }

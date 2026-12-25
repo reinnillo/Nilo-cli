@@ -13,6 +13,8 @@ misma aceptación que las demás. Lee antes el código que toca: incluye en `--f
 
 ## Antes de escribir
 
+- Si `next` trae `SCM-FIRST-COMMIT-MISSING` o `SCM-IDENTITY-MISSING`, resuélvelo antes de planificar: sin un primer
+  commit y un autor ningún ciclo se abre. Revisa `.gitignore` antes del commit; el nombre y el correo pídelos.
 - Lee lo que el cambio toca: la initiative y su árbol (`nilo work:review`), las units con sus dependencias, el
   código y la memoria del proyecto. No fijes un write-set sin haber leído ese código.
 - Stack, arquitectura o dependencias nuevas son del propietario: pregúntalas en el Human-Gate con alternativas

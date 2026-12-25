@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { applyGitIdentity, checkGitIdentity, gitIdentityBlockers, guardGitIdentity, installGitHooks, showGitIdentity } from "#install/git-identity";
 import { doctor } from "#validation/doctor";
+import { initRepository } from "./support/git-repo.mjs";
 
 // S5 (12.1.0): lo que sólo existe con git responde por su nombre con
 // `scm.provider: none`, sin preguntar a git: dentro de un repo padre, git
@@ -49,6 +50,11 @@ test("doctor dice el control de versiones: none con su cabeza, y git sin reposit
   const missing = (await doctor(plain)).checks.find((check) => check.id === "git");
   assert.equal(missing.status, "WARN");
   assert.match(missing.detail, /la raíz no es un repositorio.*git init, o nilo scm:use --provider none/);
+  // Con el repositorio recién creado todavía no se puede entregar nada (PC1, 1.8.0): hasta el primer commit, avisa.
   execFileSync("git", ["init", "-q"], { cwd: plain });
+  const empty = (await doctor(plain)).checks.find((check) => check.id === "git");
+  assert.equal(empty.status, "WARN");
+  assert.match(empty.command, /git commit/);
+  initRepository(plain);
   assert.equal((await doctor(plain)).checks.find((check) => check.id === "git").status, "PASS");
 });

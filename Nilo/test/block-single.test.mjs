@@ -10,6 +10,7 @@ import { blockOf } from "#work/blocks";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { UNIT, auditar, entregar, proyecto, ejecutar } from "./support/code-cycle.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 /**
  * Bloques de una unit (F2, 15.0.0). Hasta 14.x un bloque se lanzaba con al
@@ -28,6 +29,7 @@ async function instalado(t) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "project");
   await mkdir(created);
+  initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Bloques de una" }));
   return resolveProject(created);
 }

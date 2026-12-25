@@ -25,12 +25,18 @@ const AsyncFunction = (async () => {}).constructor;
 function requireRepository(root) {
   if (repositories.has(root)) return;
   if (git(root, ["rev-parse", "--is-inside-work-tree"], { optional: true }) !== "true") {
-    throw new Error(`SCM-REPOSITORY-MISSING: ${root} no es un repositorio git y su configuración dice scm.provider git. `
-      + "Si el proyecto no va a tener repositorio, nilo scm:use none (Nilo mide y congela con instantáneas propias); "
-      + "si va a tenerlo, git init.");
+    throw new Error(missingRepository(root));
   }
   repositories.add(root);
 }
+
+const missingRepository = (root) => `SCM-REPOSITORY-MISSING: ${root} no es un repositorio git y su configuración dice scm.provider git. `
+  + "Si el proyecto no va a tener repositorio, nilo scm:use none (Nilo mide y congela con instantáneas propias); "
+  + "si va a tenerlo, git init.";
+
+/** La orden que da su primera revisión a un repositorio, también en una carpeta vacía. */
+export const FIRST_COMMIT = 'git add -A && git commit --allow-empty -m "Primer commit"';
+export const SET_IDENTITY = 'git config user.name "NOMBRE" && git config user.email CORREO';
 
 async function untrackedPaths(root) {
   return gitPaths(root, ["ls-files", "--others", "--exclude-standard"], { optional: true });
@@ -408,6 +414,14 @@ function workspaceProvider(root, repositories) {
   const grouped = (paths) => repositories
     .map((repository) => [repository, paths.filter((path) => repositoryOf(path) === repository).map((path) => inner(repository, path))])
     .filter(([, local]) => local.length);
+  const canCommit = async (paths = null) => {
+    const asked = paths ? grouped(paths).map(([found]) => found) : repositories;
+    for (const [index, result] of (await each(({ provider }) => provider.canCommit(), asked)).entries()) {
+      const repository = asked[index];
+      if (!result.ok) return single ? result : { ...result, repository: label(repository), detail: `${label(repository)}: ${result.detail}` };
+    }
+    return { ok: true };
+  };
   return {
     name: own.provider.name,
     root,
@@ -491,13 +505,27 @@ function workspaceProvider(root, repositories) {
     isIgnored: (path) => routed(path, (repository, local) => repository.provider.isIgnored(local)),
     isTracked: (path) => routed(path, (repository, local) => repository.provider.isTracked(local)),
     /** ¿Se puede congelar? En cada repo de `paths`, o en todos. */
-    canCommit: async (paths = null) => {
-      const asked = paths ? grouped(paths).map(([found]) => found) : repositories;
-      for (const [index, result] of (await each(({ provider }) => provider.canCommit(), asked)).entries()) {
-        const repository = asked[index];
-        if (!result.ok) return single ? result : { ...result, repository: label(repository), detail: `${label(repository)}: ${result.detail}` };
+    canCommit,
+    /**
+     * ¿Se podrá entregar lo que se trabaje aquí (PC1, 1.8.0)? Repositorio, una primera
+     * revisión contra la que medir, e identidad para guardar, en ese orden: lo que
+     * falta, con la orden que lo arregla. Con `paths`, la identidad se mira sólo en los
+     * repos donde se escribe (`["."]`, la raíz). Un repo anidado sin revisiones no lo impide (#96): su
+     * carpeta se mide vacía. Es la única pregunta: la hacen quien abre un ciclo, `next`,
+     * `init` y `doctor`, en vez de descubrirlo cada uno al fallar la entrega.
+     */
+    readiness: async (paths = null) => {
+      if (own.provider.name === "none") return { ok: true };
+      const born = await own.provider.headId();
+      if (!born && !own.provider.available()) return { ok: false, code: "SCM-REPOSITORY-MISSING", detail: missingRepository(root).replace(/^[A-Z-]+: |\.$/g, ""), command: "git init" };
+      const inRoot = !paths || grouped(paths).some(([repository]) => !repository.prefix);
+      if (!born && (single || inRoot)) {
+        return { ok: false, code: "SCM-FIRST-COMMIT-MISSING", command: FIRST_COMMIT,
+          detail: "el repositorio aún no tiene ningún commit, y sin él Nilo no puede medir ni guardar lo que se haga. Revisa que .gitignore deje fuera las claves y lo que se genera, y guarda lo que ya hay" };
       }
-      return { ok: true };
+      const identity = await canCommit(paths);
+      return identity.ok ? { ok: true } : { ok: false, code: "SCM-IDENTITY-MISSING", command: SET_IDENTITY, owner_decision: true,
+        detail: `git no sabe con qué nombre y correo guardar los cambios (${identity.detail}). Son los del propietario: pregúntaselos` };
     },
     /**
      * Congela `paths`: un commit por repo, en el orden de los repos, cada uno con

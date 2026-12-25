@@ -13,6 +13,7 @@ import { archivedUnitLocations, unitLocations } from "#work/unit-storage";
 import { unitFile } from "#work/unit-ref";
 import { startCodeRun } from "#execution/code-run";
 import { addAuthorizedWorkItem, addCodeUnit, planningSession } from "./support/planning.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 // PL2 (1.4.1): 19.0.0 dejaba partir una initiative que mezcla propósitos con work:update y placement, pero una unit
 // con referencia <initiative>/U-000 no cambia de initiative (UNIT-PLACE-CROSS-INITIATIVE) y work:plan:write no mueve
@@ -26,6 +27,7 @@ async function fixture(t) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const project = join(parent, "proyecto");
   await mkdir(project);
+  initRepository(project);
   await applyInstallPlan(await buildInstallPlan({ project, name: "Partición" }));
   const root = await resolveProject(project);
   return root;

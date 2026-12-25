@@ -35,8 +35,13 @@ async function exists(path) {
  * medir, con los repos git que hay bajo ella (U2, 16.0.0). Con git sin
  * repositorio el flujo no puede medir ni congelar: se dice la salida.
  */
-function versionControlCheck(root) {
-  const check = rootVersionControl(root);
+async function versionControlCheck(root) {
+  let check = rootVersionControl(root);
+  if (check.status === "PASS") {
+    // Un repositorio donde aún no se puede guardar nada no está listo (PC1, 1.8.0).
+    const ready = await scmFor(root).readiness();
+    if (!ready.ok) check = { id: "git", status: "WARN", detail: ready.detail, command: ready.command };
+  }
   const nested = scmFor(root).repositories().filter((repository) => repository.path !== ".").map((repository) => repository.path);
   return nested.length ? { ...check, detail: `${check.detail}; y ${nested.length} repo(s) git bajo la raíz: ${nested.join(", ")}` } : check;
 }
@@ -97,7 +102,7 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   }
 
   checks.push({ id: "node", status: "PASS", detail: process.version });
-  checks.push(versionControlCheck(root));
+  checks.push(await versionControlCheck(root));
   checks.push({ id: "config", status: (await exists(configPath)) ? "PASS" : "FAIL", detail: configPath });
   checks.push({ id: "current", status: (await exists(currentPath)) ? "PASS" : "FAIL", detail: currentPath });
   // Las vistas humanas son derivadas y pueden no existir en una instalación

@@ -501,6 +501,11 @@ export async function requireCycleUnit(root, workItemId) {
   // Abrir el ciclo de código es abrir la unit: una fase no se abre hasta cerrar la anterior (A2, 9.0.0).
   const gate = (await phaseGate(root)).get(workItemId);
   if (gate) throw phaseNotOpenError(workItemId, gate);
+  // Lo que hace falta para entregar se comprueba antes de trabajar (PC1, 1.8.0), no al medir lo ya hecho.
+  const ready = await scmFor(root).readiness(validated.scope.write_paths);
+  if (!ready.ok) {
+    throw Object.assign(new Error(`${ready.code}: ${ready.detail}. No se abrió el ciclo de ${workItemId}. La orden: ${ready.command}`), { code: ready.code });
+  }
   return validated;
 }
 

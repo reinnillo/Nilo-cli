@@ -37,7 +37,7 @@ import { pausedInitiatives, pausedStreams } from "#work/stream-paused";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
 import { installationRepositories, scmFor } from "#core/scm";
-import { withReadScope } from "#core/read-scope";
+import { scopedList, withReadScope } from "#core/read-scope";
 import { deployStep } from "#execution/deploy";
 import { memoryCuration } from "#knowledge/memory";
 import { memoryMaintenanceStatus } from "#knowledge/memory-maintenance";
@@ -876,7 +876,16 @@ async function blockersFor(root, { repositories }) {
         + `(nilo finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP --target-id UNIT)` });
   }
   blockers.push(...await ownerProfileBlockers(root));
-  blockers.push(...await gitIdentityBlockers(root, { repositories }));
+  const identity = await gitIdentityBlockers(root, { repositories });
+  // Lo que impediría entregar se dice antes del primer encargo (PC1, 1.8.0); con un ciclo ya abierto lo comprueba quien abre el
+  // siguiente, y la decisión no lanza procesos (RD3, 1.6.0). Con cuentas en el perfil, la identidad ya la dice su bloqueo.
+  const started = (await scopedList(harnessPaths(root).codeRuns)).length > 0;
+  const ready = started ? { ok: true } : await scmFor(root, { repositories }).readiness(["."]);
+  if (!ready.ok && !(identity.length && ready.code === "SCM-IDENTITY-MISSING")) {
+    // La orden es de git, no de Nilo: va en el texto, y `command` sigue siendo siempre un comando suyo.
+    blockers.push({ code: ready.code, detail: `${ready.detail}. La orden: ${ready.command}`, ...(ready.owner_decision ? { owner_decision: true } : {}) });
+  }
+  blockers.push(...identity);
   // Sin la integración, el agente no se reancla ni se mide el contexto: se dice con el comando que la instala.
   if (await exists(harnessPaths(root).config)) {
     const integration = await agentIntegrationStatus(root);

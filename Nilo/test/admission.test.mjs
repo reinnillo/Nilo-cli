@@ -18,6 +18,7 @@ import { validateProject } from "#validation/validate";
 import { CODE_UNIT } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { checkedNextAction as nextAction, emittedCommands } from "./support/next-contract.mjs";
+import { initRepository } from "./support/git-repo.mjs";
 
 /**
  * A3 (20.1.0): tope de subagentes Opus vivos a la vez. Vive mientras su
@@ -29,6 +30,7 @@ async function proyecto(t, limit) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "tope");
   await mkdir(created);
+  initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Tope Opus" }));
   const root = await resolveProject(created);
   if (limit !== undefined) {
@@ -234,6 +236,7 @@ async function proyectoLigero(t, limits = undefined, count = 6) {
   t.after(() => rm(parent, { recursive: true, force: true }));
   const created = join(parent, "ligero");
   await mkdir(created);
+  initRepository(created);
   await applyInstallPlan(await buildInstallPlan({ project: created, name: "Tope ligero" }));
   const root = await resolveProject(created);
   if (limits !== undefined) {
