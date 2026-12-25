@@ -87,16 +87,16 @@ function installed(text, path) {
 /**
  * Las señales del proyecto, cada una con lo que la muestra. `declared` son las
  * de sus initiatives vivas, `[{ signal, initiative }]`; `deploys`, si tiene su
- * despliegue en Nilo.
+ * despliegue en Nilo, y `docker`, si tiene el suyo propio.
  */
-export function readSignals(root, { declared = [], deploys = false, tree = projectTree(root) } = {}) {
+export function readSignals(root, { declared = [], deploys = false, docker = false, tree = projectTree(root) } = {}) {
   const project = projectReader(root, tree);
   const seen = [
     ["guarda-datos", project.find(MANIFEST, (text, path) => DATABASE.test(installed(text, path))) ?? project.find(COMPOSE, (text) => DATABASE_IMAGE.test(text))],
     ["se-publica", deploys ? "config.deploy" : project.find(HOSTING) ?? project.find(DEPLOY_WORKFLOW)],
     ["varios-servicios", project.find(COMPOSE, (text) => composeServices(text) > 1)],
   ].filter(([, evidence]) => evidence);
-  return { project, seen: new Map(seen), declared: new Map(declared.map((entry) => [entry.signal, entry.initiative])) };
+  return { project, docker, seen: new Map(seen), declared: new Map(declared.map((entry) => [entry.signal, entry.initiative])) };
 }
 
 /**
@@ -123,6 +123,17 @@ export const SUGGESTIONS = Object.freeze([
     options: [
       { label: YES, description: "Ves cada cambio funcionando antes que nadie, y un fallo no toca los datos de verdad. Cuesta un trabajo más y, según dónde esté, pagar otro sitio pequeño." },
       elsewhere("Ya pruebas en otro sitio antes de publicar."), asToday],
+  },
+  {
+    id: "docker", title: "Un Docker sólo para este proyecto", header: "Docker",
+    when: [["varios-servicios"]], planned: [["varios-servicios"], ["guarda-datos"]],
+    // Donde está comprobado que aísla (DK1, 1.8.0).
+    offered: (platform) => platform === "linux",
+    solved: ({ docker }) => (docker ? "docker:status" : null),
+    question: ({ planned }) => `${planned ? "Lo que vas a construir necesitará" : "Tu proyecto necesita"} varios programas a la vez, como una base de datos. ¿Quieres un sitio aparte donde el agente los monte y pruebe sin tocar los de otros proyectos?`,
+    options: [
+      { label: YES, description: "El agente construye y prueba por su cuenta, y no puede ver ni parar lo demás de este equipo. Gasta memoria mientras se usa y se apaga solo. Necesita Docker instalado." },
+      elsewhere("Ya lo tienes separado de otra forma."), asToday],
   },
 ]);
 

@@ -3,6 +3,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
+import { readProjectDocker } from "#execution/docker-access";
 import { ALREADY, AS_TODAY, SUGGESTIONS, YES, readSignals, suggestedBy, suggestionById, suggestionKey, suggestionQuestion } from "#quality/suggestion-catalog";
 import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
 import { requirePlanningAuthority } from "#work/planning-authority";
@@ -42,18 +43,20 @@ async function declaredSignals(root) {
   return declared;
 }
 
-/** El estado de cada pieza. El árbol sólo se recorre si alguna no tiene respuesta. */
+/** El estado de cada pieza. El árbol sólo se recorre si alguna no tiene respuesta, o si la aceptó y puede estar ya puesta. */
 async function suggestionStates(root, { all = false, tree } = {}) {
   const gate = await readHumanGate(root, PROJECT_GATE);
   const records = await readRecords(root);
   const states = SUGGESTIONS.map((entry) => ({ entry, state: answered(entry, gate, records[entry.id]) }));
-  if (!all && states.every(({ state }) => state)) return states;
+  if (!all && states.every(({ state }) => state && state.status !== "accepted")) return states;
   const config = await readJson(harnessPaths(root).config).catch(() => null);
-  const signals = readSignals(root, { declared: await declaredSignals(root), deploys: Boolean(config?.deploy?.command), tree: tree?.() });
+  const signals = readSignals(root, { declared: await declaredSignals(root), deploys: Boolean(config?.deploy?.command), docker: Boolean(readProjectDocker(root)), tree: tree?.() });
   return states.map(({ entry, state }) => {
     const because = suggestedBy(entry, signals);
+    // Aceptada y ya puesta: no hace falta que nadie lo anote.
+    if (state?.status === "accepted" && entry.solved(signals)) return { entry, state: { status: "solved", seen_in: entry.solved(signals) }, because };
     if (state) return { entry, state, because };
-    if (!because) return { entry, state: { status: "not-needed" }, because };
+    if (!because || !(entry.offered?.(process.platform) ?? true)) return { entry, state: { status: "not-needed" }, because };
     const solved = entry.solved(signals);
     return { entry, state: solved ? { status: "solved", seen_in: solved } : { status: "due" }, because };
   });

@@ -1,3 +1,4 @@
+import { PROJECT_DOCKER_NOTE, dockerEnvironment, exportedLines } from "#execution/docker-access";
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { subagentModelWarnings } from "#runtime/subagent-metrics";
@@ -257,6 +258,11 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if (env.CLAUDE_ENV_FILE && SESSION_ENV_VALUE.test(session.session_id)) {
     await appendFile(env.CLAUDE_ENV_FILE, `export ${SESSION_ENV}=${session.session_id}\n`, "utf8");
   }
+  // El Docker del proyecto, si tiene (DK1, 1.8.0): Claude lo lleva en sus órdenes; en Codex, delante de cada una. Aquí no se enciende: abrir una sesión no espera.
+  const docker = dockerEnvironment(root, env);
+  const own = exportedLines(docker);
+  if (env.CLAUDE_ENV_FILE && own.length) await appendFile(env.CLAUDE_ENV_FILE, `${own.join("\n")}\n`, "utf8");
+  const dockerNote = !own.length || env[UNATTENDED_ENV] ? null : `${env.CLAUDE_ENV_FILE ? PROJECT_DOCKER_NOTE : `Este proyecto tiene su propio Docker: antes de docker, en la misma orden, ${own.join("; ")}. Sin eso hablarías con el del equipo, donde están los demás.`} Si no contesta está apagado: nilo docker:on lo enciende.`;
   // Quién la lleva, para que otra sepa si terminó (RC3, 1.8.0), y lo que dejaron abierto las que ya terminaron.
   await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
   if (!env[EXTERNAL_ENV]) await rememberProject(root, env);
@@ -282,7 +288,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
         + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
   return { ...(update ? { systemMessage: update } : {}), hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${dockerNote ? `\n\n${dockerNote}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {

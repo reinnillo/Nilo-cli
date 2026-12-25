@@ -490,6 +490,16 @@ Uso:
     autorizacion del propietario no ejecuta nada (HUMAN-GATE-AUTHORIZATION-PENDING, DEPLOY-DENIED). El resultado y su
     salida van al registro de cada bloque; un fallo (status FAILED, exit 1) deja lo pendiente como estaba. Desde el chat
     se le ensena al propietario que commit sale, y publica ese con su «si».
+  nilo docker:on [--memory MB] [--cpus N] [--project PATH]
+    Le da al proyecto su propio Docker, aparte del de este equipo (solo en Linux): el agente construye y prueba en el sin
+    ver ni tocar los contenedores de los demas. Solo ve la carpeta del proyecto, con las claves tapadas. Se apaga tras 30
+    minutos sin contenedores y se enciende al usarlo. Tope: un cuarto de la memoria (2048 MB como mucho) y la mitad de los
+    procesadores, si no dices otro. use trae las lineas para tu terminal; el chat, las pruebas de Nilo y las sesiones nuevas
+    de Claude ya lo usan. Lo que publica nilo deploy sigue yendo al Docker del equipo.
+  nilo docker:status [--project PATH]
+    Si el proyecto tiene su Docker, lo que gasta, que hay dentro y en que direccion se ve lo que abre. No lo enciende.
+  nilo docker:off [--yes] [--project PATH]
+    Lo quita con todo lo que guarda. Si hay algo dentro, primero dice que se pierde; con --yes lo borra.
   nilo ui:paths [--path PATTERN ...] [--project PATH]
     Rutas de interfaz (config.ui.paths): sin --path las lee; con --path las fija. Se reservan al UI/UX salvo una
     unit developer visual:false sin señales visuales (config.ui.visual_signals amplía las predeterminadas).

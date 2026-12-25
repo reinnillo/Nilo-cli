@@ -926,6 +926,13 @@ export async function runCli(args) {
       : await runProbe({ project: options.project, type: options.type, params }));
     return;
   }
+  if (command === "docker:on" || command === "docker:off" || command === "docker:status") {
+    const { projectDockerOff, projectDockerOn, projectDockerStatus } = await import("#execution/project-docker");
+    const { project, memory, cpus, yes } = options;
+    printJson(command === "docker:on" ? await projectDockerOn({ project, memory, cpus }) : command === "docker:off" ? await projectDockerOff({ project, yes }) : await projectDockerStatus({ project }));
+    return;
+  }
+
   if (command === "deploy:config") {
     const { configureDeploy } = await import("#execution/deploy");
     printJson(await configureDeploy({ project: options.project, command: options.command, verify: options.verify, rollback: options.rollback, files: options.paths.length ? options.paths : undefined }));

@@ -12,6 +12,7 @@ import { confinementRemedy, diagnoseConfinement, systemHost } from "#agents/exte
 import { ACCOUNT_CREDENTIALS, accountFile, machinePaths, namedAccounts } from "#autonomy/machine";
 import { chatPaths } from "#chat/conversation";
 import { secretFiles } from "#chat/secrets";
+import { projectGuards } from "#governance/project-guards";
 import { wallFilter } from "#chat/wall-filter";
 
 /**
@@ -191,9 +192,10 @@ async function explainFailure(env, output) {
  * - `order(cwd)`: lo que va delante de una orden que el propietario permitió: el proyecto, sin las CLIs ni la puerta;
  * - `environment`, lo que el entorno del agente lleva de más, y `close()`;
  * - `covered` y `exposed`, los ficheros con claves que tapó y los que no puede tapar, porque los guarda git.
+ * `docker`, el Docker del proyecto (`useProjectDocker`): entra su llave y nada más del equipo.
  * `homes`, otras carpetas personales que el proyecto no puede contener, y `git`, ajustes de git de fuera, `[clave, valor]`.
  */
-export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, homes = [], git: settings = [], platform = process.platform } = {}) {
+export async function openWall({ root, env = process.env, door = null, shown = [], secrets = false, homes = [], git: settings = [], docker = null, platform = process.platform } = {}) {
   const limit = platformLimit(platform);
   if (limit) return unavailable("platform", limit);
   const home = real(env.HOME || homedir()) ?? homedir();
@@ -249,37 +251,16 @@ export async function openWall({ root, env = process.env, door = null, shown = [
       }
     }
     const keys = secrets ? { mounts: [], covered: [], exposed: [] } : await coverSecrets(root, scratch, env);
-    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...await protections(root), ...keys.mounts, ...gate, ...last];
+    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...(await projectGuards(root)).flatMap(({ path, writable }) => (writable ? bind(path) : show(path))), ...keys.mounts, ...(docker ? show(docker.certificates) : []), ...gate, ...last];
     const order = [...base, ...bind(root), ...keys.mounts, ...last];
     const prefix = (mounts) => (cwd = root) => (filter ? { command: "sh", args: ["-c", 'exec 9<"$0"; exec bwrap --seccomp 9 "$@"', join(scratch, "filtro"), ...mounts, "--chdir", cwd] } : { command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
     if (probe.code !== 0) { await close(); return await explainFailure(env, probe.stderr || probe.error); }
-    return { available: true, agent: prefix(agent), order: prefix(order), environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, covered: keys.covered, exposed: keys.exposed, close };
+    return { available: true, agent: prefix(agent), order: prefix(order), docker, environment: { CODEX_SQLITE_HOME: "/run/nilo/codex", ...docker?.environment, ...(door ? { PATH: [env.PATH, WALL_DOOR].filter(Boolean).join(delimiter) } : {}) }, covered: keys.covered, exposed: keys.exposed, close };
   } catch (error) {
     await close();
     throw error;
   }
-}
-
-/**
- * Lo que dentro del proyecto dice qué puede hacer un agente (PX2, 1.8.0), de sólo
- * lectura para el turno: un hook que dejara aquí lo correría después la sesión del
- * propietario, sin encierro. Las carpetas de cada CLI van enteras, para que tampoco se
- * pueda crear el ajuste que falta, y sus subcarpetas (skills, agentes) siguen
- * escribibles. Un `.mcp.json` que no existe no se puede impedir sin crearlo: ése, y lo
- * que git ejecuta por su configuración, los ve la comparación al terminar el turno.
- */
-async function protections(root) {
-  const mounts = [];
-  for (const folder of [".claude", ".codex"]) {
-    const path = join(root, folder);
-    if (real(path) !== path) continue;
-    if (folder === ".claude") for (const name of ["skills", "agents", "commands"]) await mkdir(join(path, name), { recursive: true });
-    const inner = entries(path).filter((entry) => entry.isDirectory() && entry.name !== "hooks");
-    mounts.push(...show(path), ...inner.flatMap((entry) => bind(join(path, entry.name))));
-  }
-  for (const path of [join(root, ".mcp.json"), join(root, ".git", "hooks")]) if (existsSync(path)) mounts.push(...show(path));
-  return mounts;
 }
 
 /**

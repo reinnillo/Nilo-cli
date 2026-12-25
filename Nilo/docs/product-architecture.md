@@ -90,6 +90,7 @@ Estas preguntas del dominio se respondían en varios módulos, cada uno con su f
 | ¿Autorizó el propietario este comando que actúa fuera de la máquina? | `src/execution/authorized-command.mjs` (`commandAuthorization`: pregunta en el gate del proyecto por la huella del comando y copia a `authorized_by` en la clave de config de cada llamador) | `test/authorized-command.test.mjs` | — |
 | ¿Cruza mal una unit con el resto de su plan? | `src/work/plan-lint.mjs` (`planSignals`, `sharesAcceptance`: lo usan `work:add`, `work:update`, `work:plan:write`, `plan:lint` y el lote) | `test/plan-lint.test.mjs`, `test/plan-lint-flow.test.mjs` | — |
 | ¿Qué le falta a un proyecto y no sabe pedir su dueño? | `src/quality/suggestion-catalog.mjs` (las piezas, con qué señales convienen, cuándo están resueltas y su pregunta: aquí se añade una) y `src/work/suggestions.mjs` (`suggestionDue`, para `next`, y `nilo suggest:*`). Las señales salen del árbol, sin modelo, o de `signals` de una initiative | `test/suggestions.test.mjs` | — |
+| ¿Qué Docker usa una orden de este proyecto y qué alcanza? | `src/execution/docker-access.mjs` (`dockerEnvironment`, sólo lee; `machineDockerEnvironment`, para hablar con el del equipo) y `src/execution/project-docker.mjs` (`nilo docker:*`, `useProjectDocker`). Ve el proyecto con `src/governance/project-guards.mjs`, igual que el encierro del chat | `test/project-docker.test.mjs` | — |
 | ¿Espera una initiative la auditoría de su plan? | `src/work/plan-audit.mjs` (`planAuditGate`: lo usa `next` para retener y dar el paso; `recordPlanAudit`, `nilo plan:audit`) | `test/plan-audit.test.mjs`, `test/state-reachability.test.mjs` | — |
 | ¿Quién escribe el almacén de trabajo y qué cambió por fuera? | `src/work/unit-storage.mjs` (`writeUnit`, `writeTree`: único escritor), `src/work/store-journal.mjs` (`WORK_STORE` y `WORK-STORE-OUT-OF-BAND`) y `src/core/store-journal.mjs` (el diario y la comparación de todo almacén) | `test/work-store-journal.test.mjs` | #85 |
 | ¿Qué cambió por fuera en `.Nilo/scm`? | `src/core/snapshot.mjs` (`SCM_STORE` sobre el diario de `src/core/store-journal.mjs`; `readSnapshot` y `storedContent` verifican id y objeto al leer) y el `verify` de cada proveedor en `src/core/scm.mjs` | `test/scm-store-journal.test.mjs` | #95 |
@@ -1021,6 +1022,16 @@ aislamiento. 13.0.0 retiró el runner Docker (`isolation`, `tools:ensure|status`
 `execution:doctor`, los mounts y el aprovisionamiento): sólo corría con `isolation: docker`, y el propietario
 eligió el host. Un `execution.isolation: docker` o un `code_unit.acceptance.runner: host` de antes se leen y no
 cambian nada.
+
+Desde 1.8.0 un proyecto puede tener su propio Docker (`nilo docker:on`, sólo en Linux). No es el runner que retiró
+13.0.0: no juzga nada y su falta no bloquea; es el sitio donde las órdenes del proyecto encuentran `docker`. Es el Docker
+oficial sin privilegios dentro de un contenedor del Docker del equipo, con su red, su volumen y sus topes, y del equipo
+sólo ve la carpeta del proyecto, con las partes de sólo lectura y las claves tapadas de `projectGuards` y `secretFiles`:
+las mismas del encierro del chat, porque si no montar la carpeta en un contenedor sería la forma de saltárselo. El acceso
+va por entorno (`dockerEnvironment`) y se pone aunque esté apagado, para que una orden falle antes que acabar en el del
+equipo. Lo enciende quien va a usarlo (`useProjectDocker`: un turno del chat, una orden que corre Nilo) y se apaga solo
+tras 30 minutos sin contenedores ni conexiones. `nilo deploy` va siempre al del equipo. En una sesión de terminal evita
+el descuido, no el propósito: la cuenta es la del propietario.
 
 La seguridad no promete controlar lo que el entorno no puede imponer. Los logs se acotan y redactan; las credenciales no se copian a registros ni a feedback. Un hallazgo de seguridad pasa por autorización, evidencia y revisión, no por una ejecución implícita.
 

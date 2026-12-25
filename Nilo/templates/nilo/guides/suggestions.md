@@ -32,6 +32,11 @@ señal para provocar una sugerencia: si crees que algo hace falta y no está en 
 - Una copia que falla avisa. Las claves de acceso no van en el repositorio.
 - Si la base es de un proveedor, mira primero qué copias hace ya su plan, y no montes otras encima sin decírselo.
 
+## Un Docker sólo para este proyecto (`docker`)
+
+Aquí no hay nada que planificar: corre `nilo docker:on` y dile lo que gasta (guía `docker`). Con él puesto, la sugerencia
+queda resuelta sola. Si falta Docker en el equipo, la orden dice cómo instalarlo, y eso lo hace el propietario.
+
 ## Un entorno de pruebas aparte (`pruebas`)
 
 - Los mismos pasos que publican, con otro destino: `nilo deploy:config` publica en producción; el de pruebas sale antes.

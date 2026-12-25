@@ -54,6 +54,8 @@ Then open Claude Code or Codex in that folder and talk to it. In Codex, approve 
   and resume. Each session says whether it is there to work or to answer questions.
 - **It keeps going without you.** Choose which work and in what order; Nilo moves it forward while you are away and
   leaves you a report and the questions it needs answered.
+- **A Docker for each project.** On Linux, `nilo docker:on` gives it its own: the agent builds and tests without being
+  able to touch anyone else's containers.
 - **Several machines, one project.** A private Git hub shares the work between installations.
 
 ## See the work

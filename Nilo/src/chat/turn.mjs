@@ -23,6 +23,8 @@ import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
 import { heldInTerminal, matchCodexSession } from "#chat/terminal";
 import { openWall, wallEnvironment } from "#chat/wall";
+import { PROJECT_DOCKER_NOTE } from "#execution/docker-access";
+import { useProjectDocker } from "#execution/project-docker";
 import { workInWsl } from "#chat/wsl";
 import { checkProtection } from "#governance/host-protection";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
@@ -264,13 +266,14 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
 }
 
 /** Lo que el agente tiene que saber de este turno y no puede ver: que le leen en un chat, y hasta dónde llega. */
-const chatGuide = ({ available: walled, covered = [], exposed = [] }, env) => [
+const chatGuide = ({ available: walled, covered = [], exposed = [], docker = null }, env) => [
   "[Nilo: este mensaje llega de un chat. El propietario te lee en el celular, sin terminal: contéstale corto y en palabras simples, y no le pidas que ejecute algo que puedas hacer tú.",
   "Nadie puede contestar a mitad del turno: si necesitas una decisión suya, termina preguntándosela.",
   "Las preguntas del Human-Gate le llegan solas a este chat, con sus opciones, y al contestarlas sigues: no las repitas ni las contestes tú.",
   ...(walled ? [
-    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, Docker y otros proyectos no se alcanzan.",
-    "Si algo necesita salir de ahí (reiniciar un servicio, Docker), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
+    "Trabajas encerrado en la carpeta de este proyecto: dentro ejecuta lo que haga falta (pruebas, instalaciones, commits) sin pedir permiso. El resto del equipo, su Docker y otros proyectos no se alcanzan.",
+    ...(docker ? [docker.problem ? `Este proyecto tiene su propio Docker, pero no arranca: ${docker.problem.split("\n")[0]}. Díselo.` : PROJECT_DOCKER_NOTE] : []),
+    "Si algo necesita salir de ahí (reiniciar un servicio, el Docker del equipo), no le des una orden para copiar: no tiene dónde pegarla. Pídela con `ejecutar 'ORDEN'` (está en /run/nilo/door): se la enseña entera, con los ficheros del proyecto que nombra, y con su «sí» Nilo la ejecuta en su equipo y te devuelve el resultado, que él también ve. Sin `sudo`. No busques otra vía.",
     "`git push`, `git fetch`, `git pull` y `gh` le enseñan la orden exacta y esperan su «sí». No se lo preguntes tú aparte: di en una frase qué vas a hacer y lanza la orden una vez, sola y en primer plano.",
     "Publicar el proyecto se pide igual, con `nilo deploy`: él ve qué versión sale y qué cambió, y lo que no esté guardado en git no sale.",
     "Si el proyecto no está en GitHub y quiere subirlo, propónselo con `gh repo create NOMBRE --private` (o --public si lo pide él, y --description): ve la cuenta y el nombre antes de permitirlo. Después añade el remoto y sube.",
@@ -351,7 +354,7 @@ async function work(turn, { show, secrets, homes, git, wall = null, ready = null
   const { id, turnId, root, env, waitMs } = turn;
   const gate = process.platform === "linux" ? await openGate({ root, handle: gatekeeper({ id, turnId, root, env, wall: () => turn.wall, ...(waitMs ? { waitMs } : {}) }) }) : null;
   try {
-    turn.wall = wall ?? await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show, secrets, homes, git });
+    turn.wall = wall ?? await turn.enclose({ root, env, door: gate?.directory ?? null, shown: show, secrets, homes, git, docker: await useProjectDocker(root, { env, exact: true }) });
     await ready?.(turn.wall);
     if (ready && !turn.wall.available) return;
     if (ready) await updateConversation(id, (conversation) => { conversation.place = "wsl"; }, env);

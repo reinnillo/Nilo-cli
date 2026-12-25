@@ -54,6 +54,8 @@ Después abre Claude Code o Codex en la carpeta y habla con él. En Codex, aprue
   cuando quieras. Cada sesión dice si viene a trabajar o a consultar.
 - **Sigue sin ti.** Eliges qué trabajos y en qué orden; Nilo los avanza aunque no estés delante y te deja un informe
   y las preguntas pendientes.
+- **Un Docker para cada proyecto.** En Linux, `nilo docker:on` le da uno propio: el agente construye y prueba sin poder
+  tocar los contenedores de los demás.
 - **Varias máquinas, un proyecto.** Un hub Git privado comparte el trabajo entre instalaciones.
 
 ## Mira el trabajo

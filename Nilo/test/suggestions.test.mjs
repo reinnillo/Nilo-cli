@@ -89,7 +89,8 @@ test("en una carpeta vacía la señal la declara la initiative; aceptarla no ins
   assert.equal((await suggestionDue(root, { quiet: false })).status, "accepted", "lo aceptado no se olvida por estar trabajando");
   await assert.rejects(applySuggestion({ project: root, sessionId, id: "copias", initiative: "no-existe" }), /SUGGESTION-INVALID: la initiative no-existe no existe/);
   await applySuggestion({ project: root, sessionId, id: "copias", initiative: "pedidos" });
-  assert.deepEqual([(await statusOf(root, "copias")).status, await suggestionDue(root)], ["planned", null]);
+  assert.equal((await statusOf(root, "copias")).status, "planned");
+  assert.notEqual((await suggestionDue(root))?.id, "copias");
 });
 
 test("si la pidió desde el principio se anota y no se le pregunta; cambiar de idea la reabre", async (t) => {

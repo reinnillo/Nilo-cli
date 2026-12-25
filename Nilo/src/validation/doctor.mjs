@@ -20,6 +20,8 @@ import { accountFile, machineProject, parseAccount, projectAccounts, readMachine
 import { overridingCredentials } from "#autonomy/accounts";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { chatStatus } from "#chat/listen";
+import { readProjectDocker } from "#execution/docker-access";
+import { projectDockerStatus } from "#execution/project-docker";
 import { probeFailures } from "#autonomy/install-probe";
 
 async function exists(path) {
@@ -208,6 +210,9 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push(outside.length ? { id: "agent-protection", status: "WARN", detail: `cambió por fuera de Nilo lo que vigila a los agentes: ${describeProtection(outside)}. Si lo reconoces, la orden lo da por bueno; si no, devuélvelo`, command: PROTECTION_REMEDY }
       : { id: "agent-protection", status: "PASS", detail: session.length ? `lo cambió una sesión tuya, no un agente: ${describeProtection(session)}` : "nadie cambió por fuera los permisos ni los hooks que vigilan a los agentes" });
   }
+  // El Docker del proyecto (DK1, 1.8.0), sólo si tiene.
+  const docker = readProjectDocker(root) ? await projectDockerStatus({ project: root }) : null;
+  if (docker) checks.push({ id: "project-docker", status: "INFO", detail: `este proyecto tiene su propio Docker, ${docker.running ? `encendido (${docker.using}), con ${docker.containers.length} contenedores` : docker.why}`, command: "nilo docker:status" });
   // Lo que alcanza la cuenta con que corren los agentes (PX1, 1.8.0): las reglas de Nilo evitan un descuido; el límite son sus permisos.
   const reach = agentReach(root);
   checks.push({ id: "agent-reach", status: "INFO", detail: reach.length ? `un agente en este equipo podría ${reach.map(({ what, how, remedy }) => `${what} (${how}; para quitárselo: ${remedy})`).join("; ")}. Nilo te pregunta antes de lo que no tiene vuelta atrás, pero eso evita un descuido, no a quien quiera saltárselo`

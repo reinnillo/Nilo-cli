@@ -292,6 +292,7 @@ export function parseArgs(args) {
     else if (arg === "--title") options.title = args[++index];
     else if (arg === "--id") options.id = args[++index];
     else if (arg === "--memory") options.memory = args[++index];
+    else if (arg === "--cpus") options.cpus = args[++index];
     else if (arg === "--doc") options.doc = args[++index];
     else if (arg === "--goal") options.goal = args[++index];
     else if (arg === "--assigned-role") options.assignedRole = args[++index];

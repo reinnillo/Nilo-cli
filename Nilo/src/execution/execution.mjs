@@ -13,6 +13,8 @@ import { authorizeOperation } from "#execution/execution-policy";
 import { getWorkItem } from "#work/work-items";
 import { parseCommand } from "#execution/command-line";
 import { lightCommand } from "#execution/command-kind";
+import { dockerEnvironment } from "#execution/docker-access";
+import { useProjectDocker } from "#execution/project-docker";
 import { minimumFreeMemory } from "#agents/admission";
 import { resolveExecutable } from "#core/system";
 
@@ -84,7 +86,7 @@ async function projectNiloBinding(root, requested, environment) {
   };
 }
 
-function sanitizedEnvironment(allowlist = []) {
+function sanitizedEnvironment(root, allowlist = []) {
   const allowed = new Set([...MINIMUM_ENVIRONMENT, ...allowlist]);
   const allowedFolded = new Set([...allowed].map((key) => process.platform === "win32" ? key.toLowerCase() : key));
   const environment = {};
@@ -93,12 +95,15 @@ function sanitizedEnvironment(allowlist = []) {
     if (allowedFolded.has(comparable) && value !== undefined) environment[key] = value;
   }
   environment.HARNESS_EXECUTION = "governed";
-  return environment;
+  // El Docker del proyecto, si tiene (DK1, 1.8.0): sin decirlo, `docker` hablaría con el del equipo.
+  return { ...environment, ...dockerEnvironment(root) };
 }
 
 export async function operationFromCommand(root, id, command, options = {}) {
   const parsed = parseCommand(command);
-  const environment = sanitizedEnvironment(options.environment_allowlist ?? []);
+  // Encendido antes de anotar el entorno: al arrancar puede cambiar su dirección. Si no arranca, lo dirá la orden que lo use.
+  await useProjectDocker(root);
+  const environment = sanitizedEnvironment(root, options.environment_allowlist ?? []);
   const cwd = options.cwd ?? ".";
   if (typeof cwd !== "string" || !cwd.trim() || isAbsolute(cwd) || /\0/.test(cwd)) throw new Error("cwd debe ser relativa y no vacía");
   const projectBinding = await projectNiloBinding(root, parsed.executable, environment);
@@ -136,7 +141,7 @@ export async function unitScopePaths(root, workItemId) {
 }
 
 export async function verifyExecutable(operation, root) {
-  if (!operation.environment_sha256 || operation.environment_sha256 !== sha256(sanitizedEnvironment(operation.environment_allowlist))) throw new Error("EXECUTION-ENVIRONMENT-DRIFT");
+  if (!operation.environment_sha256 || operation.environment_sha256 !== sha256(sanitizedEnvironment(root, operation.environment_allowlist))) throw new Error("EXECUTION-ENVIRONMENT-DRIFT");
   if (operation.npm_cli) {
     if (!isWindowsNpmShim(operation.requested_executable, operation.npm_cli.shim)
       || resolve(operation.npm_cli.path) !== resolve(join(dirname(operation.npm_cli.shim), "node_modules", "npm", "bin", "npm-cli.js"))
@@ -191,7 +196,7 @@ async function spawnCaptured(operation, { root, tree = null }) {
   const minutes = await commandTimeoutMinutes(root);
   const { executable, args } = localInvocation(operation);
   const cwd = underRoot(tree ?? root, operation.cwd);
-  const options = { command: executable, args, cwd, env: sanitizedEnvironment(operation.environment_allowlist), timeoutMs: minutes * 60_000, root, tree };
+  const options = { command: executable, args, cwd, env: sanitizedEnvironment(root, operation.environment_allowlist), timeoutMs: minutes * 60_000, root, tree };
   // Una suite o una compilación pide turno a la máquina (RC2, 1.8.0); un linter no.
   const argv = [operation.requested_executable, ...operation.args];
   const result = await lightCommand(argv, cwd) ? await runOwned(options) : await runHeavy({ ...options, program: argv.join(" ").slice(0, 80), minimum: await minimumFreeMemory(root) });

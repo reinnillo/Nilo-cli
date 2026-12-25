@@ -1,3 +1,4 @@
+import { machineDockerEnvironment } from "#execution/docker-access";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { WINDOWS_BUSY, readJson, writeJsonAtomic } from "#core/json";
@@ -77,7 +78,7 @@ async function deployShell(root, command, { env, head }) {
 }
 
 /** Lo que la orden de publicar puede necesitar y no ve desde una copia: la carpeta de siempre y qué versión es. */
-export const deployEnvironment = (env, root, commit) => ({ ...env, NILO_DEPLOY_PROJECT: root, ...(commit ? { NILO_DEPLOY_COMMIT: commit } : {}) });
+export const deployEnvironment = (env, root, commit) => ({ ...machineDockerEnvironment(env), NILO_DEPLOY_PROJECT: root, ...(commit ? { NILO_DEPLOY_COMMIT: commit } : {}) });
 
 const invalid = (detail) => new Error(`DEPLOY-CONFIG-INVALID: ${detail}`);
 const optionalText = (value, name) => {
