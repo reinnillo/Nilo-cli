@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { containingProject } from "#core/paths";
+import { qrLines } from "#core/qr";
 import { CHANNELS } from "#chat/channels";
 import { ORDERS, introduction } from "#chat/commands";
 import { cleanError, listConnections, readConnection, removeConnection, saveChannelState, readChannelState, saveConnection } from "#chat/connection";
@@ -70,9 +71,12 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
   const base = { id: channel.id, identity: checked.identity ?? null, data, secret, ...(checked.capabilities ? { capabilities: checked.capabilities } : {}) };
   let saved = false;
   try {
+    const link = checked.link?.(code) ?? null;
+    const drawn = link ? await qrLines(link, ui.terminal) : null;
     ui.say([{ status: "ok", text: `${channel.name} responde${checked.identity ? `: ${checked.identity}` : ""}.` }, ...(checked.notes ?? []), { title: "Falta saber que eres tú" },
-      `${checked.link ? "Abre este enlace en tu celular y pulsa el botón de empezar" : `Escribe este código a ${checked.identity ?? channel.name}`}, en los próximos ${Math.round(pairingMs / 60_000)} minutos:`]);
-    ui.print(checked.link ? `  ${checked.link(code)}\n  (o mándale el código ${code})` : `  ${code}`);
+      `${link ? `${drawn ? "Apunta con la cámara de tu celular, o abre este enlace en él," : "Abre este enlace en tu celular"} y pulsa el botón de empezar` : `Escribe este código a ${checked.identity ?? channel.name}`}, en los próximos ${Math.round(pairingMs / 60_000)} minutos:`]);
+    if (drawn) ui.print(drawn.join("\n"));
+    ui.print(link ? `  ${link}\n  (o mándale el código ${code})` : `  ${code}`);
     let cursor = checked.cursor ?? null;
     const next = async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; };
     const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now });

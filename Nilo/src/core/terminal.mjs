@@ -75,11 +75,12 @@ function drawsSymbols(env, platform) {
   return env.TERM !== "linux" && env.TERM !== "dumb";
 }
 
-/** La terminal de `stream`: su ancho (nunca más de 100, que ya no se lee bien), su color y sus símbolos. */
+/** La terminal de `stream`: su ancho (`width`, nunca más de 100, que ya no se lee bien; `columns`, el de verdad), su color y sus símbolos. */
 export function terminal(stream = process.stdout, { env = process.env, platform = process.platform } = {}) {
-  const columns = Number(stream?.columns);
-  return { width: Math.max(40, Math.min(100, Number.isInteger(columns) && columns > 0 ? columns : 80)),
-    paint: painter(colorAllowed(env)), symbols: drawsSymbols(env, platform) ? UNICODE : ASCII };
+  const asked = Number(stream?.columns);
+  const columns = Number.isInteger(asked) && asked > 0 ? asked : 80;
+  const [color, draws] = [colorAllowed(env), drawsSymbols(env, platform)];
+  return { width: Math.max(40, Math.min(100, columns)), columns, color, draws, paint: painter(color), symbols: draws ? UNICODE : ASCII };
 }
 
 /** Pregunta en la terminal y espera la línea. Con Ctrl+C, o sin nada más que leer, es que el propietario lo dejó. */

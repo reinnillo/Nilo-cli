@@ -8,6 +8,7 @@ import { recordPresence, recordTurnEnd } from "#agents/relay-state";
 import { machinePaths } from "#autonomy/machine";
 import { writeJsonAtomic } from "#core/json";
 import { openOwner } from "#core/process-owners";
+import { terminal } from "#core/terminal";
 import { redactUntrustedText } from "#core/untrusted-text";
 import { CHANNELS, channelProblems, connectedChannels, serveChannel } from "#chat/channels";
 import { connectChannel, disconnectChannel } from "#chat/connect";
@@ -469,6 +470,21 @@ test("conectar guía, prueba y no guarda nada hasta saber quién manda; desconec
   // Dice quién es, en qué equipo y en qué proyecto.
   assert.ok(s.phone.last.text.startsWith(`Soy Nilo, en tu equipo **${hostname()}**. Trabajo en **tienda**.`), s.phone.last.text);
   assert.equal(service.facts.owner, "Alex");
+
+  // Si el canal da un enlace sale también como QR, donde se puede ver; el código escrito no se quita (QR1, 1.8.0).
+  const check = s.channel.check;
+  s.channel.check = async (input) => ({ ...await check(input), link: (code) => `https://chat.example/nilo?start=${code}` });
+  for (const [env, drawn] of [[{ TERM: "xterm" }, true], [{ TERM: "xterm", NO_COLOR: "1" }, false]]) {
+    await disconnectChannel({ env: s.env, channels: [s.channel], stop: async () => {} });
+    answers.push("buena-clave-999");
+    s.phone.write("ABCD2345");
+    shown.length = 0;
+    await connectChannel({ ...options, ui: { ...ui, terminal: terminal({ columns: 80 }, { platform: "linux", env }) }, code: "ABCD2345" });
+    const screen = shown.join("\n");
+    assert.ok(screen.includes("https://chat.example/nilo?start=ABCD2345\n  (o mándale el código ABCD2345)"));
+    assert.deepEqual([/[▀▄]{2}/.test(screen), screen.includes("Apunta con la cámara")], [drawn, drawn]);
+  }
+  s.channel.check = check;
 
   // Si quien escucha no arranca, no queda a medias.
   await disconnectChannel({ env: s.env, channels: [s.channel], stop: async () => {} });

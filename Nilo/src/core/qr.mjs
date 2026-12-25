@@ -1,0 +1,23 @@
+/**
+ * Un texto como código QR para la cámara de un celular (QR1, 1.8.0), con medios
+ * bloques: dos filas del dibujo por línea. Lleva sus propios colores, tinta negra sobre
+ * blanco, porque en un tema claro saldría invertido, y su margen, sin el que
+ * muchas cámaras no lo ven.
+ */
+const INK_ON_PAPER = "\x1b[38;5;16;48;5;231m";
+const RESET = "\x1b[0m";
+const MARGIN = 4;
+
+/** Las líneas del dibujo, o null si esa terminal no puede enseñarlo: sin color, sin esos símbolos o sin ancho. */
+export async function qrLines(text, ui) {
+  if (!ui?.color || !ui.draws) return null;
+  const { encode } = await import("uqr");
+  const { data } = encode(text, { ecc: "L", border: MARGIN });
+  if (data[0].length > ui.columns) return null;
+  const lines = [];
+  for (let row = 0; row < data.length; row += 2) {
+    const drawn = data[row].map((top, column) => { const bottom = data[row + 1]?.[column] === true; return top ? (bottom ? "█" : "▀") : bottom ? "▄" : " "; });
+    lines.push(`${INK_ON_PAPER}${drawn.join("")}${RESET}`);
+  }
+  return lines;
+}
