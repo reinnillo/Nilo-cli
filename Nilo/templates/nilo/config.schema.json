@@ -411,6 +411,7 @@
                   "debugger",
                   "orchestration",
                   "contrato",
+                  "container",
                   "other"
                 ]
               },
@@ -425,6 +426,19 @@
               "cwd": {
                 "type": "string",
                 "minLength": 1
+              },
+              "container": {
+                "description": "Con qué se construye y cómo se sabe que arrancó (1.8.0): lo escribe nilo quality:container --apply, y corre al cerrar cada bloque que cambie algo que entra en el contenedor.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file"],
+                "properties": {
+                  "file": { "type": "string", "minLength": 1 },
+                  "context": { "type": "string", "minLength": 1 },
+                  "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "env_file": { "type": "string", "minLength": 1 },
+                  "build_only": { "type": "boolean" }
+                }
               },
               "interface": {
                 "description": "INITIATIVE/ID de la interfaz de la que viene (1.8.0): la escribe Nilo al cerrarse sus dos lados y corre en toda auditoría de bloque.",

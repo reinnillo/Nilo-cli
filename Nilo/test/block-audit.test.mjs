@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -596,6 +597,30 @@ test("con todo el bloque en PASS la suite corre una sola vez y el bloque llega a
   assert.deepEqual(ejecutor.corridas, [SUITE], "una vez por bloque, no por unit");
   assert.deepEqual(resultado.suite.map(({ id, exit_code }) => [id, exit_code]), [["suite", 0]]);
   for (const unit of units) assert.equal((await getWorkItem(root, unit)).item.status, "DONE");
+});
+
+const conDocker = (() => { try { execFileSync("docker", ["image", "inspect", "alpine:latest"], { stdio: "ignore", timeout: 20_000 }); return true; } catch { return false; } })();
+test("con la suite en verde, un contenedor que olvida un fichero para el bloque; uno que no se puede comprobar, no (CM1)", { skip: conDocker ? false : "necesita Docker con la imagen alpine:latest", timeout: 300_000 }, async (t) => {
+  const contenedor = (file) => ({ id: "container", category: "container", scope: ".", command: "nilo quality:container --id container", container: { file } });
+  const unidad = { id: "suite", category: "unit", scope: ".", command: SUITE };
+  // Lo que falta está en la carpeta, sin reservar por ninguna unit: es justo lo que se olvidó guardar.
+  const { root, units } = await bloque(t, "contenedor", { archivos: { Dockerfile: "FROM alpine:latest\nCOPY src manifiesto /app/\n", "compose.yml": "services:\n  s:\n    image: alpine:latest\n    privileged: true\n" } });
+  await writeFile(join(root, "manifiesto"), "olvidado\n", "utf8");
+  await conValidaciones(root, [unidad, contenedor("Dockerfile")]);
+  for (const unit of units) await entregar(root, unit, units);
+  const parado = await auditarConSuite(root, units, ejecutorDeSuite());
+  assert.equal(parado.verdict, "BLOCKED");
+  assert.deepEqual(parado.suite.map(({ id, exit_code }) => [id, exit_code]), [["suite", 0], ["container", 1]]);
+  const guardado = (await readBlockRecord(root, BLOCK)).entries.at(-1).suite.find((entry) => entry.id === "container");
+  assert.match(guardado.stderr, /manifiesto[^]*container-build: no se puede construir Dockerfile con lo que guarda el proyecto$/);
+  assert.equal((await blockAuditState(root, BLOCK)).ready, "debug", "lo mira el debugger, como cualquier validación que falla");
+
+  await conValidaciones(root, [unidad, contenedor("compose.yml")]);
+  const actor = await debuggerDelBloque(root, units);
+  await diagnoseBlock({ project: root, block: BLOCK, ...actor, diagnosis: DIAGNOSIS, culprit: "preexisting" });
+  const cerrado = await auditarConSuite(root, units, ejecutorDeSuite());
+  assert.equal(cerrado.verdict, "PASS");
+  assert.match(cerrado.validations_skipped.find((entry) => entry.id === "container").reason, /no se pudo comprobar: arrancarlo tocaría el equipo: s pide privileged/);
 });
 
 test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y el debugger nombra al culpable", async (t) => {

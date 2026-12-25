@@ -11,11 +11,13 @@ const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
 // an audit quietly never selects the validation.
 const CATEGORIES = Object.freeze([
   "developer", "auditor_analysis", "lint", "typecheck", "unit", "integration", "e2e",
-  "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "contrato", "other",
+  "visual", "a11y", "build", "coverage", "security", "harness", "debugger", "orchestration", "contrato", "container", "other",
 ]);
 
 /** La de las pruebas que juntan los dos lados de una interfaz: la escribe Nilo al cerrarse los dos (CT2, 1.8.0). */
 export const CONTRACT_CATEGORY = "contrato";
+/** La que construye y arranca el contenedor del proyecto (CM1, 1.8.0): la corre Nilo, no un comando. */
+export const CONTAINER_CATEGORY = "container";
 /** Su id sale de la initiative y la interfaz: registrarla otra vez es la misma. */
 export const contractValidationId = (initiative, id) => `${CONTRACT_CATEGORY}.${initiative}.${id}`.toLowerCase();
 
@@ -158,6 +160,7 @@ export async function assertQualityValidation(root, { id, category, scope, comma
   assertString(scope, "scope");
   assertString(command, "command");
   if (!CATEGORIES.includes(category)) throw new Error(`Categoria desconocida: ${category} (usa una de ${CATEGORIES.join(", ")})`);
+  if (category === CONTAINER_CATEGORY) throw new Error("QUALITY-VALIDATION-CONTAINER: la del contenedor la registra nilo quality:container --file Dockerfile --apply, que antes comprueba que pasa");
   if (isGlobalHealthCommand(command)) {
     throw new Error(`QUALITY-VALIDATION-GLOBAL-HEALTH-NOT-BINDING: ${command} ejecuta la salud global del Harness `
       + "(nilo validate declara candidate_effect=none y falla por estado de la cola ajeno al diff), "
@@ -200,6 +203,22 @@ export async function saveContractValidation(project, { initiative, id, command,
     if (!known && !create) return null;
     if (known?.command === command && known.interface === validation.interface) return known;
     await writeValidations(root, config, [...validations.filter((entry) => entry !== known), validation]);
+    return validation;
+  });
+}
+
+/** Deja la comprobación del contenedor como validación (CM1, 1.8.0), o cambia la que había con ese id. */
+export async function saveContainerValidation(project, { id, container }) {
+  assertString(id, "id", { pattern: VALIDATION_ID });
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  return withLock(paths.locks, "control", async () => {
+    const config = await readJson(paths.config);
+    const validations = readValidations(config);
+    const taken = validations.find((entry) => entry.id === id);
+    if (taken && !taken.container) throw new Error(`Ya existe una validacion con id ${id}: usa otro --id`);
+    const validation = { id, category: CONTAINER_CATEGORY, scope: container.context ?? ".", command: `nilo quality:container --id ${id}`, container };
+    await writeValidations(root, config, [...validations.filter((entry) => entry !== taken), validation]);
     return validation;
   });
 }

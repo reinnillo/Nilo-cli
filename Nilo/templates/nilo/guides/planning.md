@@ -152,4 +152,4 @@ con cada entrega (a mano, `nilo code:block:accept`) sin esperar al resto del blo
   `nilo work:update`; si sólo lo decide el propietario, pregúntalo reteniendo sólo lo afectado.
 - Registras al planificar la validación que falte (`quality:validation:add`), con el comando que el proyecto usa. Dale el
   `--scope` de lo que comprueba (la app o el paquete): al cerrar un bloque sólo corre si el bloque toca ese scope o algo de
-  lo que depende; con `--scope .`, en todos.
+  lo que depende; con `--scope .`, en todos. Si el proyecto se publica con Docker, también `nilo quality:container` (guía `deploy`).

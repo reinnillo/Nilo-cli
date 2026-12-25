@@ -16,6 +16,7 @@ import { markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
+import { asSuiteEntry, runContainerChecks } from "#execution/container-check";
 import { REPEATED_FAILURE_UNITS, captureCandidate, storeFailedCandidate, unreviewedFailures } from "#execution/failed-candidates";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
 import { declaredFailureClass } from "#execution/failure-taxonomy";
@@ -415,7 +416,7 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
   const items = [...units.map((unit) => runs.get(unit).item), ...await Promise.all(state.judged.map(async (unit) => (await getWorkItem(root, unit)).item))];
   const plan = joint ? await auditValidationPlan(root, await readHarnessConfig(root), items,
     { paths: [...units.flatMap((unit) => deliveredPaths(runs.get(unit).run)), ...await closedDeliveries(root, state)] })
-    : { validations: [], skipped: [], missing: [] };
+    : { validations: [], containers: [], skipped: [], missing: [] };
   const followUps = plan.missing.map(missingValidationFollowUp);
   for (const { unit, judgement } of judged) {
     if (judgement.acceptanceComparison?.status !== "PREEXISTENTE" || runs.get(unit).run.unit.intent === "refactor") continue;
@@ -428,8 +429,14 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
   // La que acaba de correr por su interfaz no corre dos veces.
   const already = new Set(joined.checks.map((entry) => contractValidationId(entry.initiative, entry.interface)));
   const validations = joint ? [...await closedAcceptances(root, state, judged), ...plan.validations.filter((entry) => !already.has(entry.id))] : [];
-  if (judged.every((entry) => entry.judgement.result === "PASS") && validations.length) {
+  if (judged.every((entry) => entry.judgement.result === "PASS") && validations.length + plan.containers.length) {
     suite = await runAuditSuite({ root, unitId: units[0] ?? state.judged[0], validations, runCommand, claimId, owner: agentId, tree });
+    // El contenedor es lo más lento: sólo si lo demás pasa, o si lo que falla ya se sabe que no es de este bloque.
+    if (diagnosis?.culprit === "preexisting" || suite.every((entry) => entry.exit_code === 0)) {
+      const checked = await runContainerChecks(root, { checks: plan.containers, mount: ({ inside }) => mountBlockTree(root, { block: state.block, units: units.map((unit) => ({ unit, run: runs.get(unit).run })), environment: false, inside }) });
+      suite.push(...checked.filter((entry) => entry.result.status !== "UNCHECKED").map(asSuiteEntry));
+      plan.skipped.push(...checked.filter((entry) => entry.result.status === "UNCHECKED").map(({ id, container, result }) => ({ id, scope: container.context ?? ".", reason: `no se pudo comprobar: ${result.why}` })));
+    }
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
     if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, units, judge, drift: suiteDrift, suite, architectureChecks: architectural.checks }) };
@@ -562,7 +569,7 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
 }
 
 function suiteSummary(suite) {
-  return suite.map(({ id, category, command, exit_code: exitCode }) => ({ id, category, command, exit_code: exitCode }));
+  return suite.map(({ id, category, command, exit_code: exitCode, checked }) => ({ id, category, command, exit_code: exitCode, ...(checked ? { checked } : {}) }));
 }
 
 /** La suite, con la salida de lo que falló. */

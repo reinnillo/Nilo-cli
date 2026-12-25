@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
 import { sessionHook } from "#agents/agents";
@@ -130,6 +131,18 @@ test("de verdad: dos proyectos no se ven, ninguno alcanza el equipo ni lo proteg
   assert.equal(inside(one, "run", "--rm", "-v", `${directory}:/x`, "alpine", "ls", "/x"), "uno", "la carpeta que lo contiene sólo enseña la suya");
   assert.match(inside(one, "run", "--rm", "-v", "/tmp/no-existe-aqui:/x", "alpine", "ls", "/x"), /FALLA/, "montar lo que no ve falla, no da una carpeta vacía");
   assert.doesNotMatch(inside(one, "run", "--rm", "--privileged", "-v", "/:/equipo", "alpine", "ls", "/equipo/var/run", "/equipo/home"), /docker\.sock/);
+
+  // Comprobar su contenedor (CM1) usa este Docker, y ve el árbol que construye.
+  await writeFile(join(one, "Dockerfile"), 'FROM alpine\nCMD ["sh", "-c", "while true; do echo hola | nc -l -p 9090; done"]\n');
+  await writeFile(join(one, "compose.yml"), "services:\n  web:\n    build: .\n    ports: ['9090:9090']\n    volumes: ['./Dockerfile:/montado:ro']\n");
+  await writeFile(join(one, ".gitignore"), "/.Nilo/\n.env*\n");
+  for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "inicio"]]) execFileSync("git", args, { cwd: one, stdio: "ignore" });
+  for (const file of ["Dockerfile", "compose.yml"]) { 
+    // En otro programa: la dirección del Docker no es local, y esta prueba no sale a la red.
+    const checked = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../bin/nilo.mjs", import.meta.url)), "quality:container", "--project", one, "--file", file, "--port", "9090"], { env: { PATH: env.PATH, HOME: env.HOME, NILO_HOME: env.NILO_HOME }, encoding: "utf8" }));
+    assert.equal(checked.checked, "arrancó y contesta en su puerto", JSON.stringify(checked));
+  }
+  assert.equal(inside(one, "ps", "-a", "--format", "{{.Names}}"), "mio");
 
   // Un fichero de claves nuevo también se tapa, y lo que estaba en marcha vuelve.
   await writeFile(join(one, ".env.local"), "OTRA=secreta\n");

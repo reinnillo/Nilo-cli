@@ -1354,6 +1354,15 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "quality:container") {
+    const { checkProjectContainer } = await import("#execution/container-check");
+    const { project, id, writeSet, context, port, envFile, buildOnly, apply } = options;
+    const report = await checkProjectContainer({ project, id, file: writeSet[0], context, port, envFile, buildOnly, apply });
+    printJson(report);
+    if (report.status === "FAIL") process.exitCode = 1;
+    return;
+  }
+
   if (command === "quality:validation:add") {
     const { addQualityValidation } = await import("#quality/quality-validations");
     printJson(await addQualityValidation({ project: options.project, id: options.id, category: options.category, scope: options.scope,

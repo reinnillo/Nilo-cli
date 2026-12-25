@@ -179,7 +179,7 @@ function localInvocation(operation) {
 /** Lo que un comando de prueba puede tardar si el proyecto no dice otra cosa (RC1, 1.8.0). */
 export const COMMAND_TIMEOUT_MINUTES = 60;
 
-async function commandTimeoutMinutes(root) {
+export async function commandTimeoutMinutes(root) {
   const config = await readJson(harnessPaths(root).config).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
   return config?.execution?.command_timeout_minutes ?? COMMAND_TIMEOUT_MINUTES;
 }

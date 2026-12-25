@@ -18,6 +18,10 @@ modo urgente que despliegue antes; la velocidad sale de no tener saltos de más,
   guarda (dependencias, datos, `.env`). Los ficheros que necesite se nombran con `--path`; las dependencias las instala el
   comando, y los datos van con su ruta completa o desde `$NILO_DEPLOY_PROJECT`, la carpeta de siempre.
   `$NILO_DEPLOY_COMMIT` es la versión que sale. Sin git no se publica desde el chat.
+- Si se publica con Docker, regístralo una vez: `nilo quality:container --file Dockerfile --port N --apply` (o `--file
+  compose.yml`). Desde entonces, al cerrar cada bloque que toque el contenedor Nilo lo construye sólo con lo que se guarda y
+  mira que arranque: el fichero olvidado sale ahí y no al publicar. Las variables que necesite salen de un ejemplo sin claves
+  de verdad (`--env-file .env.example`). Si no puede arrancar solo, `--build-only`.
 - Con Docker Compose, dos cosas que ya fallaron: Docker 29 borra la imagen anterior al construir la nueva, así que
   nómbrala antes (`docker tag app:latest app:anterior`) y vuelve a ella en `--rollback`; y valida el fichero antes de
   levantar nada (`docker compose config -q && …`), sin abrir puertos que el proyecto no necesita.

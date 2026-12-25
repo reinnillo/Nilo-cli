@@ -30,7 +30,7 @@ export async function qualityDoctor(project = ".") {
   const decisions = [];
   const graph = await buildWorkspaceGraph(root);
   const knownScopes = new Set([".", ...graph.packages.flatMap((entry) => [entry.name, entry.path])]);
-  for (const validation of validations) {
+  for (const validation of validations.filter((entry) => !entry.container)) {
     for (const scope of (validation.scope ?? ".").split(",")) if (!knownScopes.has(scope)) warnings.push(`${validation.id}: scope no detectado ${scope}; la validación se ejecutará en la raíz del proyecto`);
   }
   if (!validations.length) {

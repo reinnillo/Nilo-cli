@@ -666,6 +666,12 @@ Uso:
     (unit desde low, integration desde high).
   nilo quality:validation:remove --id ID --apply
     Quita una validacion del proyecto.
+  nilo quality:container --file FILE [--context DIR] [--port N] [--env-file FILE] [--build-only] [--id ID] [--apply] [--project PATH]
+    Construye el contenedor (un Dockerfile, o un compose entero) solo con lo que git guardaria y espera a que arranque:
+    que su comprobacion de salud pase, que conteste en --port, o que siga en marcha. Despues lo quita; no toca lo que ya
+    corre. --env-file: las variables que necesita, de un fichero que git guarda (.env.example). --build-only: solo que se
+    construye. Con --apply, si pasa, queda como validacion y corre al cerrar cada bloque que toque el contenedor; con
+    --id y sin --file repite la registrada. Sin Docker queda como no comprobado y no reprueba.
   nilo failures:list [--all] [--project PATH]
     Los defectos que reprobaron una unit y solo vio un auditor, sin revisar (--all: tambien los revisados).
   nilo failures:check --failures F-…:UNIT,F-…:UNIT --id ID --category CATEGORY --scope SCOPE --command COMMAND

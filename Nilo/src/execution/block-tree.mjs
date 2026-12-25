@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { TREE_PREFIX, ownTree } from "#core/owned-command";
-import { exists } from "#core/paths";
+import { exists, harnessPaths } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
 
@@ -62,15 +62,21 @@ async function placeEnvironment(root, tree, entry, outputs, links) {
  * Un árbol aislado en `revision` con lo que `fill(path)` ponga encima y el
  * entorno instalado. `skip` dice qué ficheros de la revisión se van a
  * reemplazar. `release` quita primero cada enlace (nunca lo enlazado) y después
- * el árbol; si montarlo falla, se quita solo.
+ * el árbol; si montarlo falla, se quita solo. Antes corre lo que quien lo usa deje en
+ * `closing`. `environment: false`: sólo lo que se guarda, sin nada de lo instalado.
+ * `inside`: dentro de `.Nilo/`, para quien sólo alcanza la carpeta del proyecto.
  */
-async function mountTree(root, { revision, skip = () => false, fill, outputs = [] }) {
+async function mountTree(root, { revision, skip = () => false, fill, outputs = [], environment = true, inside = false }) {
   const scm = scmFor(root);
-  const parent = await mkdtemp(join(tmpdir(), TREE_PREFIX));
+  const nest = inside ? harnessPaths(root).runtime : tmpdir();
+  await mkdir(nest, { recursive: true });
+  const parent = await mkdtemp(join(nest, TREE_PREFIX));
+  const closing = [];
   const path = join(parent, "tree");
   const links = [];
   // Si Nilo muere con el árbol montado, no queda: lo quita su señal o la siguiente orden (RC1, 1.8.0).
   const release = await ownTree({ root, tree: parent, release: async () => {
+    for (const close of closing) await close();
     // Un enlace se quita como enlace: borrar el árbol con él dentro podría seguirlo hasta el proyecto.
     for (const link of links.reverse()) await rm(link, { force: true });
     if (await exists(path)) await scm.dematerialize(path);
@@ -79,10 +85,10 @@ async function mountTree(root, { revision, skip = () => false, fill, outputs = [
   try {
     await scm.materialize(revision, path, { skip });
     await fill(path);
-    for (const entry of (await scm.environmentPaths()).filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
+    for (const entry of (environment ? await scm.environmentPaths() : []).filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
     }
-    return { path, release };
+    return { path, release, closing };
   } catch (error) {
     await release();
     throw error;
@@ -104,7 +110,7 @@ async function copyFrom(root, tree, files) {
  * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
  * ruta, la revisión de la que parte (`base`), lo que cambió y `release`.
  */
-export async function mountBlockTree(root, { block, units }) {
+export async function mountBlockTree(root, { block, units, environment = true, inside = false }) {
   const scm = scmFor(root);
   // Lo que se monta es lo que congeló la CLI (I2, 21.1.0): un almacén cambiado por fuera no llega a juzgarse.
   await scm.verify();
@@ -113,12 +119,19 @@ export async function mountBlockTree(root, { block, units }) {
     const replaced = new Set(own);
     const base = await scm.headId();
     const outputs = units.map(({ run }) => run?.unit?.acceptance?.visual_evidence).filter(Boolean);
-    const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs });
+    const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs, environment, inside });
     return { ...tree, base, changes: own };
   } catch (error) {
     throw new Error(`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `
       + `units): ${error.message}. El bloque no se juzga sobre el árbol compartido, que mezcla el trabajo a medias de otras units`);
   }
+}
+
+/** Lo que git guardaría ahora: HEAD más lo cambiado y lo nuevo que no ignora (CM1, 1.8.0), sin nada de lo instalado. */
+export async function mountSavedTree(root, { inside = false } = {}) {
+  const changes = await scmFor(root).workingTreePaths();
+  const replaced = new Set(changes);
+  return { ...await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, changes), environment: false, inside }), changes };
 }
 
 /**

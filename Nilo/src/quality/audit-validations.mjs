@@ -1,6 +1,7 @@
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
-import { CONTRACT_CATEGORY } from "#quality/quality-validations";
+import { containerTouched } from "#execution/container-check";
+import { CONTAINER_CATEGORY, CONTRACT_CATEGORY } from "#quality/quality-validations";
 
 /**
  * Qué corre en una auditoría además de la aceptación de cada unit (H2, 9.0.0):
@@ -14,6 +15,9 @@ import { CONTRACT_CATEGORY } from "#quality/quality-validations";
  *   riesgo: existe porque ese defecto ya se repitió y sólo lo veía un auditor.
  * - la que junta los dos lados de una interfaz ya cerrada (`contrato`, CT2 1.8.0),
  *   en cualquier riesgo: cada lado, por su cuenta, pasa contra su propia idea del otro.
+ *
+ * - la que construye y arranca el contenedor (`container`, CM1 1.8.0), aparte: la corre
+ *   Nilo desde un árbol con sólo lo que se guarda, si el bloque cambió algo que entra en él.
  *
  * Una categoría exigida sin validación registrada no detiene nada: es un
  * seguimiento del bloque que encauza la sesión del orchestrator. Nilo no inventa comandos.
@@ -68,7 +72,13 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     for (const entry of own) await consider(entry, units);
   }
   for (const entry of always) await consider(entry, items.map((item) => item.id).sort());
-  return { categories: [...required.keys()].sort(), validations, skipped, missing };
+  const containers = [];
+  for (const { id, category, scope, command, container } of registered.filter((entry) => entry.category === CONTAINER_CATEGORY && entry.container)) {
+    const units = items.map((item) => item.id).sort();
+    if (await containerTouched(root, container, paths)) containers.push({ id, command, container, units });
+    else skipped.push({ id, category, scope, reason: "nada de lo que cambió entra en el contenedor", units });
+  }
+  return { categories: [...required.keys()].sort(), validations, containers, skipped, missing };
 }
 
 /** El seguimiento de una categoría que falta: lo encauza la sesión del orchestrator. */

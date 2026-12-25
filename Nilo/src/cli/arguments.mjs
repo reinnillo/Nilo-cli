@@ -239,6 +239,9 @@ export function parseArgs(args) {
     else if (arg === "--note") options.note = args[++index];
     else if (arg === "--decision") options.decision = args[++index];
     else if (arg === "--context-tokens") options.contextTokens = Number(args[++index]);
+    else if (arg === "--context") options.context = args[++index];
+    else if (arg === "--env-file") options.envFile = args[++index];
+    else if (arg === "--build-only") options.buildOnly = true;
     else if (arg === "--port") options.port = Number(args[++index]);
     else if (arg === "--export") options.export = args[++index];
     else if (arg === "--context-limit") options.contextLimit = Number(args[++index]);

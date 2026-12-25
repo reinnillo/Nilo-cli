@@ -106,7 +106,7 @@ export async function projectChecks(root) {
   const graph = declared.length ? await buildWorkspaceGraph(root) : null;
   const checks = [];
   for (const entry of declared) {
-    if (["harness", "orchestration", "auditor_analysis", "developer", "debugger"].includes(entry.category)) continue;
+    if (["harness", "orchestration", "auditor_analysis", "developer", "debugger", "container"].includes(entry.category)) continue;
     const cwd = await resolveOperationCwd(root, graph, { id: `validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command }).catch(() => ".");
     checks.push({ id: `validacion:${entry.id}`, kind: KIND_OF_CATEGORY[entry.category] ?? "validacion", command: entry.command, cwd, source: "declarada" });
   }
