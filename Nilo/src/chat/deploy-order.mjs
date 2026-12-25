@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { sha256 } from "#core/json";
+import { WINDOWS_BUSY, sha256 } from "#core/json";
 import { porcelainEntries } from "#core/git";
 import { installationRepositories, scmFor } from "#core/scm";
 import { deployEnvironment, deployReady, planText, publish } from "#execution/deploy";
@@ -104,7 +104,7 @@ async function prune(store, keep, env) {
   const copies = join(dirname(store), "copias");
   for (const name of await readdir(copies)) {
     // Lo que un contenedor dejó dentro puede ser de otro usuario: se queda.
-    if (!keep.includes(name)) await rm(join(copies, name), { recursive: true, force: true }).catch((error) => { if (!["EACCES", "EPERM", "EBUSY"].includes(error.code)) throw error; });
+    if (!keep.includes(name)) await rm(join(copies, name), { recursive: true, force: true }).catch((error) => { if (!WINDOWS_BUSY.has(error.code)) throw error; });
   }
   await ours(store, ["worktree", "prune"], env);
 }

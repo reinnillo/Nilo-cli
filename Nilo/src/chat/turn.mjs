@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join, relative, sep } from "node:path";
-import { readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
+import { WINDOWS_BUSY, readJson, sha256, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { detachNilo, runCli, runEnding, runnerOf } from "#agents/external-agents";
@@ -252,7 +252,7 @@ async function whenFree(root, { id, env, pollMs, onWait, stopped }, operation) {
         return true;
       } catch (error) {
         // Un candado ocupado es esperar; un fallo de lo que ya corría es un fallo.
-        if (entered || !["LOCK-BUSY", "EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        if (entered || (error.code !== "LOCK-BUSY" && !WINDOWS_BUSY.has(error.code))) throw error;
         await onWait(await occupant(root, id, env));
       }
     }

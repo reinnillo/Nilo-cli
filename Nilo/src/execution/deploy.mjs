@@ -1,6 +1,6 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "#core/json";
+import { WINDOWS_BUSY, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withLock } from "#core/lock";
 import { runHeavy } from "#core/machine-load";
@@ -71,7 +71,7 @@ async function deployShell(root, command, { env, head }) {
   const logFile = join(directory, `${now().replaceAll(/[:.]/g, "-")}.log`);
   for (const name of await readdir(directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; })) {
     // En Windows, el que un servicio tiene abierto no se deja borrar: sigue siendo suyo.
-    await rm(join(directory, name), { force: true }).catch((error) => { if (!["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error; });
+    await rm(join(directory, name), { force: true }).catch((error) => { if (!WINDOWS_BUSY.has(error.code)) throw error; });
   }
   return runShell(command, { cwd: root, keep: true, logFile, env: deployEnvironment(env, root, head) });
 }
