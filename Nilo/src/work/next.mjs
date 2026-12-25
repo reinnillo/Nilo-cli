@@ -15,6 +15,7 @@ import { liveReservations, writeDecision } from "#work/reservations";
 import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unownedPayload } from "#work/unowned-changes";
 import { SUMMARIZED_SECTIONS, refInitiative, sessionScope } from "#work/next-relevance";
 import { launchBatch } from "#work/launch";
+import { admissionCause, externalCause, waitCause, waitStep } from "#work/wait-cause";
 import { recoverClaims } from "#work/claims";
 import { expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
@@ -157,7 +158,7 @@ function failedRunStep(item, run, amendment, sessions = []) {
   const { identity } = sessionRoute(sessions);
   const keep = `Si lo mantienes, registra la decisión (nilo decision:record --id ${item.id} ${identity} --decision TEXT) y al volver a delegarla se abre otro ciclo`;
   if (amendment && (decidesContract(recovery) || amendment.accepted.length)) return amendStep(item.id, amendment, because, keep);
-  return decisionStep(item.id, sessions, { subject: "la unit sin arreglo",
+  return decisionStep(item.id, sessions, { subject: "la unit sin arreglo", since: last?.at ?? run.updated_at, run: run.run_id, failure_class: recovery?.class ?? null,
     because: `${because}; ${escalated ? "el developer no puede seguir sin esa decisión" : "el developer agotó sus intentos y el debugger no lo resolvió"}`,
     then: `Con el dossier (nilo code:run:show --id ${item.id}): si cambia el contrato, enmiéndalo con nilo work:update --id ${item.id} `
       + `--from PATH --reason TEXT ${identity}; si lo mantienes, registra la decisión y al volver a delegarla se abre otro ciclo; si sólo lo decide el `
@@ -178,9 +179,10 @@ function noPathToDone(item, run, claim) {
   const command = `nilo harness:feedback --kind bug --unit ${item.id} --title "NO-PATH-TO-DONE en ${item.id}" `
     + `--detail "next no reconoce el estado ${summary}"`;
   return {
-    blocker: { code: "NO-PATH-TO-DONE", unit_id: item.id, state, command,
+    blocker: { code: "NO-PATH-TO-DONE", unit_id: item.id, state, command, cause: waitCause("no-path"),
       detail: `Ninguna regla de next lleva ${item.id} a DONE desde este estado.` },
     step: { do: "Reportar el callejón: ningún paso conocido lleva esta unit a DONE", command,
+      cause: waitCause("no-path", { unit: item.id, state }),
       why: `next no tiene regla para ${summary}; reportarlo ahora evita descubrirlo más adelante` },
   };
 }
@@ -218,6 +220,18 @@ async function blockAuditHolds(root, items, initiativeOf) {
   return { holds, blockOfUnit, running };
 }
 
+/** Por qué espera lo entregado de un bloque: lo que falló junto, el run que lo juzga, la hermana que falta o la aceptación inestable. */
+function blockCause(state, own = null) {
+  if (state.ready === "debug") return waitCause("suite-failed", { block: state.block, failures: (state.suite_failures ?? []).map((entry) => entry.id) });
+  const at = { unit: own.unit, block: state.block };
+  if (own.waits_for) return waitCause("block-audit", { ...at, on: own.waits_for });
+  const run = judgingRun(state, own);
+  if (run) return waitCause("block-audit", { ...at, run: run.run_id, kind: run.kind, since: run.started_at });
+  const auditing = auditingRun(state, own);
+  if (auditing?.status === "RUNNING") return waitCause("external-running", { ...at, run: auditing.run_id, agent: auditing.agent_id, since: auditing.dispatched_at });
+  return waitCause("acceptance-unstable", { ...at, units: state.instability?.map((entry) => entry.unit) });
+}
+
 /** El run vivo que juzga la entrega o que, al cerrarse, lanzará su aceptación; o null. */
 function judgingRun(state, entry) {
   if (entry.phase !== "awaiting" || state.ready === "debug") return null;
@@ -247,12 +261,13 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   if (state.ready === "install") {
     const [first] = state.dependency_drift;
     return { do: `Instalar las dependencias antes de volver a auditar el bloque ${state.block}`, command: first.command,
+      cause: waitCause("dependencies-drift", { unit: item.id, block: state.block }),
       why: `${state.dependency_drift.map((entry) => entry.detail).join("; ")}. La última auditoría paró sin juzgar: ninguna unit gastó ronda. `
         + "Con lo instalado igual al lockfile lo entregado se puede volver a juzgar" };
   }
   if (own.waits_for) {
     return { do: `Esperar a ${own.waits_for.join(", ")}: ${item.id} se juzga después`,
-      command: `nilo code:block:show --block ${state.block}`,
+      command: `nilo code:block:show --block ${state.block}`, cause: blockCause(state, own),
       why: `${item.id} ya entregó, pero depende de ${own.waits_for.join(", ")} o comparte sus ficheros; se juzga cuando se cierren` };
   }
   // Lo juzga un run desacoplado (BL2, 1.3.0): se lee su veredicto, que sigue aunque quien lo lanzó ya no esté.
@@ -261,7 +276,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     const mine = run.units.includes(item.id);
     return { do: mine ? `Esperar el veredicto de ${item.id}: lo está juzgando el run ${run.run_id}`
       : `Esperar al run ${run.run_id} del bloque ${state.block}: al cerrarse lanza el juicio de ${item.id}`,
-      command: `nilo code:block:status --run ${run.run_id} --wait`,
+      command: `nilo code:block:status --run ${run.run_id} --wait`, cause: blockCause(state, own),
       why: `la ${run.kind === "accept" ? "aceptación" : "auditoría"} de ${run.units.join(", ") || state.block} corre desacoplada desde ${run.started_at} con su claim, y las de un bloque van `
         + "de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo" };
   }
@@ -270,11 +285,11 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
   // Al propio auditor, si pregunta, le toca su paso y no esperarse a sí mismo.
   if (auditing?.status === "RUNNING" && process.env[ROLE_AGENT_ENV] !== auditing.agent_id) {
     return { do: `Esperar el veredicto de ${item.id}: lo juzga el auditor ${auditing.agent_id}, que lanzó Nilo`,
-      command: `nilo external:status --run ${auditing.run_id} --wait`,
+      command: `nilo external:status --run ${auditing.run_id} --wait`, cause: blockCause(state, own),
       why: `es de riesgo alto y su auditor corre en su propio proceso desde ${auditing.dispatched_at}, sin la sesión: reclama, juzga y cierra él; no delegues otro` };
   }
   if (state.instability?.some((entry) => entry.unit === item.id)) {
-    return { do: `Estabilizar la aceptación de ${item.id} antes de volver a juzgarla`,
+    return { do: `Estabilizar la aceptación de ${item.id} antes de volver a juzgarla`, cause: blockCause(state, own),
       command: `nilo code:block:show --block ${state.block}`,
       why: `INESTABLE: ${state.instability.map((entry) => entry.unit).join(", ")} dio resultados distintos al repetir el candidato. `
         + "El run de cada unit conserva candidato, repetición y base; ninguna de esas units gastó ronda. Corrige la prueba o su entorno y "
@@ -372,6 +387,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   if (citable) {
     const outputs = (failures) => failures.map((entry) => `${entry.id}: ${entry.output || "(sin salida)"}`).join(" | ");
     return { do: `Citar el diagnóstico preexisting de ${citable.block} si la suite de ${state.block} falla por lo mismo`,
+      cause: blockCause(state),
       command: `nilo code:block:diagnose --block ${state.block} --cite ${citable.block} --session-id ${session?.session_id ?? "SESSION"}`,
       why: `la comprobación conjunta del bloque falló (${failures}). ${citable.block} la diagnosticó preexisting `
         + `(${citable.diagnosis?.cause ?? "sin causa"}) y su seguimiento ${citable.follow_ups.join(", ")} sigue abierto. `
@@ -380,7 +396,7 @@ function blockDebugStep(item, claim, state, { delegations = [], sessions = [], i
   }
   const capability = capabilityStep(session);
   if (capability) return capability;
-  return { do: `Delegar al debugger la suite del bloque ${state.block}`, delegation: delegationIntent(session, "debugger", { block: state.block, risk: blockRisk(state) }),
+  return { do: `Delegar al debugger la suite del bloque ${state.block}`, cause: blockCause(state), delegation: delegationIntent(session, "debugger", { block: state.block, risk: blockRisk(state) }),
     command: `nilo delegation:add --session-id ${session?.session_id ?? "SESSION"} --block ${state.block} --role debugger --agent-id ID `
       + "--objective TEXT",
     why: `la comprobación conjunta del bloque falló (${failures}) y no se sabe de qué unit es: el debugger lo diagnostica antes de otra auditoría` };
@@ -402,9 +418,18 @@ function blockedStep(item, run, { history = null, sessions = [] } = {}) {
     return { do: "Devolver la unit a su rol con la decisión registrada", ...claimOf(item.id, item.assigned_role),
       why: `${because}; la decisión ya está registrada (decisions de la unit), y con ella el rol la retoma` };
   }
-  return decisionStep(item.id, sessions, { subject: "el bloqueo", because,
+  return decisionStep(item.id, sessions, { subject: "el bloqueo", because, since: blocked?.recorded_at ?? null, by: blocked?.agent_id ?? null,
     then: `Si sólo lo decide el propietario, pregúntalo con nilo human-gate:add reteniendo sólo ${item.id} (affects); `
       + "con la decisión registrada, el rol la retoma" });
+}
+
+/** Una unit devuelta sin poder seguir, mientras nadie decida; con la decisión registrada la retoma su rol. */
+async function blockedCause(root, item) {
+  if (item.status !== "BLOCKED") return null;
+  const history = await readHistory(root, item.id);
+  if (blockDecided(item, history, await readCodeRun(root, item.id).catch(() => null))) return null;
+  const blocked = [...(history?.events ?? [])].reverse().find((event) => event.to === "BLOCKED");
+  return waitCause("unit-blocked", { since: blocked?.recorded_at, by: blocked?.agent_id });
 }
 
 function unitStep(item, roles, run, claim, context = {}) {
@@ -467,7 +492,7 @@ function firstUnitStep(sessions) {
   return { do: "Planificar el pedido: escribir sus units",
     command: `nilo work:add --from PATH ${identity}`,
     ...(prerequisites.length ? { prerequisites } : {}),
-    alternatives: [`nilo work:quick ${identity} --goal TEXT --file FILE --test COMMAND`],
+    alternatives: [`nilo work:quick ${identity} --goal TEXT --file FILE --test COMMAND`], cause: waitCause("no-work"),
     why: "no hay units abiertas. Un pedido pequeño (hasta 3 ficheros con nombre, sin riesgo alto) se crea y se lanza con work:quick, en una orden. Las units de los demás las escribes tú con tu sesión, una por work:add: PATH es un JSON (goal, kind, "
       + "placement y, con kind=code, code_unit y execution_profile; el resto se deriva), en una initiative existente o nueva "
       + "(placement.initiative, un slug; una nueva declara el frente de su pedido, placement.stream { id, title }). --dry-run valida sin escribir y work:add devuelve todos los errores juntos; Nilo asigna la "
@@ -484,7 +509,7 @@ function outsideWriteStep(sessions, unitId, problem) {
   return { do: `Replanificar ${unitId}: escribe fuera de la instalación`,
     command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${identity}`,
     alternatives: [`nilo work:remove --id ${unitId} --reason TEXT ${identity}`],
-    ...(prerequisites.length ? { prerequisites } : {}),
+    ...(prerequisites.length ? { prerequisites } : {}), cause: waitCause("outside-writes", { unit: unitId }),
     why: `${outsideWriteRetention(unitId, problem)}. PATH trae el write_set (y el code_unit) dentro de la instalación` };
 }
 
@@ -498,7 +523,7 @@ function restructureStep(sessions, pending) {
   const { prerequisites, identity } = sessionRoute(sessions);
   return { do: `Reestructurar ${pending.initiative_id} con el estándar vigente`,
     command: `nilo work:plan:write --plan PATH ${identity}`,
-    ...(prerequisites.length ? { prerequisites } : {}),
+    ...(prerequisites.length ? { prerequisites } : {}), cause: waitCause("legacy-tree", { initiative: pending.initiative_id, missing: pending.errors.length }),
     why: `${pending.initiative_id} es un árbol anterior al estándar vigente${pending.reason ? ` (${pending.reason})` : ""}: sus units se siguen trabajando, `
       + `pero no admite units nuevas hasta que work:plan:write lo reescriba con ${RESTRUCTURE_REMEDY} y sin ${RESTRUCTURE_MARK}. `
       + `Le falta: ${pending.errors.join("; ")}. Una unit sin kind o sin rol no cabe en ninguna fase tipada: termínala en este árbol `
@@ -510,13 +535,16 @@ function restructureStep(sessions, pending) {
  * `next` deduciría de él vendría de una edición a mano, así que va antes que
  * todo. Lo resuelve el orchestrator, que es quien tiene el árbol de trabajo.
  */
+const driftCause = (code, drift) => waitCause(code, { files: drift.slice(0, 5).map((entry) => entry.path), total: drift.length });
+
 function outOfBandStep(drift) {
   // Otro comando está escribiendo y no soltó el almacén a tiempo (AL2, 1.8.0): no hay nada que restaurar.
   if (drift.every((entry) => entry.problem === "unverified")) {
-    return { do: "Volver a pedir el siguiente paso: otro comando de Nilo está escribiendo", command: "nilo next", why: drift.map((entry) => driftRemedy(entry)).join("; ") };
+    return { do: "Volver a pedir el siguiente paso: otro comando de Nilo está escribiendo", command: "nilo next", cause: driftCause("store-busy", drift),
+      why: drift.map((entry) => driftRemedy(entry)).join("; ") };
   }
   return { do: "Restaurar el almacén de trabajo cambiado por fuera de sus comandos",
-    command: "nilo work:verify",
+    command: "nilo work:verify", cause: driftCause("store-drift", drift),
     why: `${drift.length} fichero(s) de .Nilo/work no son lo que escribió su último comando según el diario: ${drift.map(driftRemedy).join("; ")}. `
       + "work:verify los lista con su remedio; una unit o un árbol sólo cambian con work:add, work:update, work:remove o work:plan:write" };
 }
@@ -529,7 +557,7 @@ function exploreStep(sessions) {
   const { identity, prerequisites } = sessionRoute(sessions);
   return { do: "Explorar el proyecto antes de cualquier otro trabajo",
     command: `nilo explore ${identity}`,
-    ...(prerequisites.length ? { prerequisites } : {}),
+    ...(prerequisites.length ? { prerequisites } : {}), cause: waitCause("exploration-required"),
     why: "la verdad de un proyecto es lo que corre: un explorador por dimensión lo prueba con sondas de sólo lectura, el propietario "
       + "autoriza en un solo lote lo que muta y queda EXPLORACION.md con lo urgente primero; hasta entonces no se ofrece otro trabajo" };
 }
@@ -632,6 +660,7 @@ function capabilityStep(session) {
   const capability = session.subagent_capability;
   if (capability?.state === "reported_available" && capability.runtime) return null;
   if (capability?.state === "unavailable") return { do: "Informar el bloqueo de delegación", command: "nilo session:list",
+    cause: waitCause("delegation-unavailable", { session: session.session_id, since: capability.reported_at }),
     why: "DELEGATION-BLOCKED: el llamador reportó que el host no permite delegar; no simules agentes" };
   return { do: "Comprobar la capacidad de delegar", command: `nilo session:capability --session-id ${session.session_id} --state STATE --runtime RUNTIME --evidence TEXT`,
     why: "la capacidad es desconocida; comprueba herramienta, superficie e instrucciones superiores antes de declararla; omite runtime si no está disponible" };
@@ -721,22 +750,23 @@ async function cappedDelegation(root, step, item, sessions, capacity, initiative
   step = await withExecutor(root, step, initiative, { capacity });
   const verdict = await intentAdmission(root, step?.delegation, sessions, capacity);
   if (!verdict || verdict.admitted) return step;
+  const cause = { ...admissionCause(verdict, step.delegation), unit: item.id };
   if (verdict.cap === "budget") {
-    return { do: `Esperar a que el presupuesto de ${verdict.budget.provider} deje sitio antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+    return { do: `Esperar a que el presupuesto de ${verdict.budget.provider} deje sitio antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true, cause,
       ...(verdict.until ? { until: verdict.until } : {}),
       why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente (agent_runtime.budget lo cambia)` };
   }
   if (verdict.cap === "memory") {
-    return { do: `Esperar a que la máquina tenga memoria antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+    return { do: `Esperar a que la máquina tenga memoria antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true, cause,
       why: `${verdict.why}. Mientras, sigue lo que no lanza otro agente` };
   }
   if (verdict.pause) {
-    return { do: `Esperar a que vuelva ${step.delegation.executor.provider}:${step.delegation.executor.account} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+    return { do: `Esperar a que vuelva ${step.delegation.executor.provider}:${step.delegation.executor.account} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true, cause,
       ...(verdict.until ? { until: verdict.until } : {}),
       why: `${verdict.why}. ${step.delegation.executor.why}. Mientras, sigue lo que no espera a esto` };
   }
   const what = verdict.kind === "external-run" ? `un run de ${step.delegation.executor.provider}` : verdict.cap === "heavy" ? "un subagente pesado" : "un subagente";
-  return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true,
+  return { do: `Esperar a que termine ${what} antes de delegar ${item.id} al ${step.delegation.role}`, command: "nilo status", capped: true, cause,
     ...(verdict.until ? { until: verdict.until } : {}),
     why: `la admisión está llena: ${verdict.why}. Cuando haya sitio, ${step.command}; mientras, sigue lo que no espera a esto (agent_runtime.limits lo cambia)` };
 }
@@ -763,13 +793,14 @@ async function launchPayload(root, { agents, capacity, unattended = false, reser
       why: `lista en la fase ${batch.phase}, sin dependencias abiertas y con su write-set libre` }, { ...agents, initiative: batch.initiative }, entry.unit,
       entry.risk ?? (await getWorkItem(root, entry.unit)).item.risk), batch.initiative, { capacity, reserved });
     if (!step.actor && batchLimit > 0 && launched >= batchLimit) {
-      waiting.push({ unit: entry.unit, reason: "capacity", detail: `la sesión desatendida lanza ${batchLimit} units a la vez (agent_runtime.limits.unattended_batch)` });
+      waiting.push({ unit: entry.unit, reason: "capacity", detail: `la sesión desatendida lanza ${batchLimit} units a la vez (agent_runtime.limits.unattended_batch)`,
+        cause: waitCause("capacity", { cap: "unattended-batch", limit: batchLimit }) });
       continue;
     }
     const verdict = await intentAdmission(root, step.delegation, agents.sessions, capacity, reserved);
     if (verdict && !verdict.admitted) {
       waiting.push({ unit: entry.unit, reason: ["budget", "memory"].includes(verdict.cap) ? verdict.cap : verdict.kind === "external-run" ? "admission" : verdict.cap === "heavy" ? "opus-cap" : "capacity",
-        detail: verdict.why, ...(verdict.until ? { until: verdict.until } : {}) });
+        detail: verdict.why, ...(verdict.until ? { until: verdict.until } : {}), cause: admissionCause(verdict, step.delegation) });
       continue;
     }
     reserve(reserved, verdict);
@@ -777,6 +808,12 @@ async function launchPayload(root, { agents, capacity, unattended = false, reser
     units.push({ ...entry, command: step.command, ...(step.actor ? { actor: step.actor } : {}), ...(step.delegation ? { delegation: step.delegation } : {}) });
   }
   return { initiative: batch.initiative, phase: batch.phase, units, ...(waiting.length ? { waiting } : {}) };
+}
+
+/** El subagente que tiene la unit: desde cuándo, según su delegación o su claim. */
+function actorCause({ item, claim, step: { actor } }, delegations) {
+  const delegation = openDelegation(delegations, item.id, actor.role, actor.agent_id);
+  return waitCause("agent-working", { unit: item.id, role: actor.role, agent: actor.agent_id, since: delegation?.dispatched_at ?? claim?.acquired_at });
 }
 
 /** Descuenta de cada tope lo que un agente admitido ya va a ocupar. */
@@ -845,37 +882,44 @@ const PLANNING_COMMANDS = new Set(["work:add", "work:update", "work:remove", "wo
 function withKnownValues(step, claim, agents, unitId, item = null) {
   if (!step?.command || PLANNING_COMMANDS.has(step.command.split(" ")[1])) return step;
   if (step.claim) return delegatedClaim(step, agents, unitId, item?.risk ?? null);
-  let command = step.command;
-  if (claim && !claim.expired && command.includes("--claim-id UUID")) {
-    command = command.replace("--claim-id UUID", `--claim-id ${claim.claim_id}`).replace(/--owner OWNER(?= |$)/, `--owner ${claim.owner}`);
-  }
-  const role = delegatedRole(command.split(" ")[1], item);
+  const role = delegatedRole(step.command.split(" ")[1], item);
   const delegation = role && openDelegation(agents.delegations, unitId, role);
-  if (delegation) {
-    command = command.replace("--agent-id ID", `--agent-id ${delegation.agent_id}`).replace("--delegation-id UUID", `--delegation-id ${delegation.delegation_id}`);
+  const acting = claim && !claim.expired && step.command.includes("--claim-id UUID");
+  // Lo que se sabe va también en campos (F0, 1.8.0): quien lo necesite no lo saca del texto del comando.
+  const values = { ...(acting ? { claim_id: claim.claim_id, owner: claim.owner } : {}),
+    ...(delegation ? { agent_id: delegation.agent_id, delegation_id: delegation.delegation_id } : {}) };
+  let command = step.command;
+  const used = {};
+  for (const [key, marker] of Object.entries(VALUE_MARKERS)) {
+    if (!values[key] || !marker.test(command)) continue;
+    command = command.replace(marker, `$1 ${values[key]}`);
+    used[key] = values[key];
   }
-  return command === step.command ? step : { ...step, command };
+  return Object.keys(used).length ? { ...step, command, values: used } : step;
 }
+
+/** El marcador que cada valor sustituye en un comando. */
+const VALUE_MARKERS = Object.freeze({ claim_id: /(--claim-id) UUID(?= |$)/, owner: /(--owner) OWNER(?= |$)/, agent_id: /(--agent-id) ID(?= |$)/, delegation_id: /(--delegation-id) UUID(?= |$)/ });
 
 /** Bloqueos que ya existen y van a aparecer más adelante si nadie los mira. `repositories`: la topología de la decisión. */
 async function blockersFor(root, { repositories }) {
   const blockers = [];
   if (!(await exists(harnessPaths(root).config))) {
-    blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init" });
+    blockers.push({ code: "NILO-NOT-INSTALLED", detail: "no hay .Nilo/config.json en esta raíz", command: "nilo init", cause: waitCause("installation") });
   }
   // Los seguimientos que abrieron las auditorías (H2, 9.0.0): no detienen nada, los encauza la sesión (P1, 20.0.0).
   for (const followUp of await openBlockFollowUps(root)) {
     if (followUp.kind === "repeated-failures") {
-      blockers.push({ code: "REPEATED-FAILURES", block: followUp.block, follow_up: followUp.id, detail: followUp.detail, command: "nilo failures:list",
+      blockers.push({ code: "REPEATED-FAILURES", block: followUp.block, follow_up: followUp.id, detail: followUp.detail, command: "nilo failures:list", cause: waitCause("follow-up", { since: followUp.opened_at }),
         why: "míralos juntos: el que se repite se convierte en una comprobación con nilo failures:check, que la prueba contra lo que reprobó, y los demás se descartan con nilo failures:dismiss" });
       continue;
     }
     blockers.push({ code: "BLOCK-FOLLOW-UP", block: followUp.block, follow_up: followUp.id, detail: followUp.detail,
-      command: "nilo work:add --from PATH --session-id SESSION",
+      command: "nilo work:add --from PATH --session-id SESSION", cause: waitCause("follow-up", { since: followUp.opened_at }),
       why: `encauza ${followUp.id}: registra la validación o crea la unit de seguimiento y enlázala `
         + `(nilo finding:add --finding-id ${followUp.id} --classification RELATED-FOLLOW-UP --target-id UNIT)` });
   }
-  blockers.push(...await ownerProfileBlockers(root));
+  blockers.push(...(await ownerProfileBlockers(root)).map((blocker) => ({ ...blocker, cause: waitCause("owner-profile") })));
   const identity = await gitIdentityBlockers(root, { repositories });
   // Lo que impediría entregar se dice antes del primer encargo (PC1, 1.8.0); con un ciclo ya abierto lo comprueba quien abre el
   // siguiente, y la decisión no lanza procesos (RD3, 1.6.0). Con cuentas en el perfil, la identidad ya la dice su bloqueo.
@@ -883,14 +927,14 @@ async function blockersFor(root, { repositories }) {
   const ready = started ? { ok: true } : await scmFor(root, { repositories }).readiness(["."]);
   if (!ready.ok && !(identity.length && ready.code === "SCM-IDENTITY-MISSING")) {
     // La orden es de git, no de Nilo: va en el texto, y `command` sigue siendo siempre un comando suyo.
-    blockers.push({ code: ready.code, detail: `${ready.detail}. La orden: ${ready.command}`, ...(ready.owner_decision ? { owner_decision: true } : {}) });
+    blockers.push({ code: ready.code, detail: `${ready.detail}. La orden: ${ready.command}`, ...(ready.owner_decision ? { owner_decision: true } : {}), cause: waitCause("repository", { command: ready.command }) });
   }
-  blockers.push(...identity);
+  blockers.push(...identity.map((blocker) => ({ ...blocker, cause: waitCause("git-identity") })));
   // Sin la integración, el agente no se reancla ni se mide el contexto: se dice con el comando que la instala.
   if (await exists(harnessPaths(root).config)) {
     const integration = await agentIntegrationStatus(root);
     if (integration.status !== "current") {
-      blockers.push({ code: integration.code ?? "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command });
+      blockers.push({ code: integration.code ?? "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command, cause: waitCause("agent-integration") });
     }
   }
   return { blockers };
@@ -901,6 +945,7 @@ async function blockersFor(root, { repositories }) {
  * retienen`. Una unit lo está si una pregunta pendiente de su initiative la
  * afecta en su fase, o si depende de otra retenida: su prerequisito no avanza
  * hasta que el propietario responda. Esperar no retiene claims ni para el resto.
+ * `asked` dice desde cuándo espera cada pregunta.
  */
 async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
   const gates = new Map();
@@ -908,6 +953,7 @@ async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
     gates.set(initiative, await readHumanGate(root, initiative));
   }
   const holds = new Map();
+  const asked = new Map([...gates.values()].flatMap((gate) => gate.questions.map((question) => [question.id, question.opened_at])));
   for (const item of items) {
     const questions = [...unitHolds(gates.get(initiativeOf.get(item.id)), item.id, gatePhase(item)).map((question) => question.id), ...(base.get(item.id) ?? [])];
     if (questions.length) holds.set(item.id, [...new Set(questions)]);
@@ -920,7 +966,7 @@ async function humanGateHolds(root, items, initiativeOf, base = new Map()) {
       if (blocking.length) { holds.set(item.id, [...new Set(blocking)]); changed = true; }
     }
   }
-  return holds;
+  return { holds, asked };
 }
 
 /**
@@ -1016,7 +1062,7 @@ function pruneEmpty(value) {
  * cada turno. Lo que no es de ninguna (la instalación, la identidad) va entero.
  */
 export function compactNext(payload) {
-  const { generated_at: _generated, project: _project, authority: _authority, session = {}, restructure, ...state } = payload;
+  const { generated_at: _generated, project: _project, authority: _authority, waits: _waits, session = {}, restructure, ...state } = payload;
   const verdict = session.measured
     ? { measured: true, used_pct: session.used_pct, window: session.window, source: session.source, window_source: session.window_source }
     : { measured: false };
@@ -1026,7 +1072,7 @@ export function compactNext(payload) {
 
 
 /** Las secciones que `nilo next --detail SECCION` da enteras; `unowned` se mide en vivo al pedirla (RD2, 1.6.0). */
-export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies", "unowned"]);
+export const NEXT_DETAIL_SECTIONS = Object.freeze([...Object.keys(SUMMARIZED_SECTIONS), "blocked_dependencies", "unowned", "waits"]);
 
 /**
  * De cada sección resumida, lo de la initiative de la unit activa (y la de su
@@ -1090,14 +1136,15 @@ function launchStep(step, unitId, launch) {
 function planAuditStep(agents, orchestrator, initiative, gate) {
   const open = latestDelegation(agents.delegations, (entry) => entry.plan === initiative && ["PREPARED", "DISPATCHED"].includes(entry.status));
   if (open) {
-    return { do: `Esperar la auditoría del plan de ${initiative}`, wait: true,
-      actor: { role: "auditor", agent_id: open.agent_id, delegation_id: open.delegation_id },
-      why: `su auditor deja el veredicto con nilo plan:audit; hasta un PASS no se lanza ninguna unit de ${initiative} que no haya empezado` };
+    return waitStep(waitCause("plan-audit", { initiative, agent: open.agent_id, since: open.dispatched_at ?? open.prepared_at }), {
+      do: `Esperar la auditoría del plan de ${initiative}`, actor: { role: "auditor", agent_id: open.agent_id, delegation_id: open.delegation_id },
+      why: `su auditor deja el veredicto con nilo plan:audit; hasta un PASS no se lanza ninguna unit de ${initiative} que no haya empezado` });
   }
   const command = `nilo delegation:add --session-id ${orchestrator?.session_id ?? "SESSION"} --plan ${initiative} --role auditor --agent-id auditor-plan-${initiative} `
     + `--objective "Auditar el plan de ${initiative} contra la guía de planificación antes de lanzar sus units"`;
   if (gate.state === "failed") {
     return { do: `Corregir el plan de ${initiative} con los hallazgos de su auditoría y pedir otra`, command, findings: gate.findings,
+      cause: waitCause("plan-audit", { initiative, state: gate.state }),
       why: `su auditor dejó FAIL: corrige las units con work:update o work:add (nilo guide planning) y vuelve a delegar la auditoría; hasta un PASS no se lanza ninguna` };
   }
   return { do: `Delegar la auditoría del plan de ${initiative} antes de lanzar sus units`, command,
@@ -1326,12 +1373,16 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const blockedDependencies = new Map();
   // Lo que espera a la parte de otra máquina (S3, 22.0.0): no se elige, y no es un bloqueo que resolver aquí.
   const waitingParts = new Map();
+  // Lo que depende de algo que aún se trabaja: no es un bloqueo, pero tampoco puede empezar.
+  const openDependencies = new Map();
   for (const item of open) {
-    const blocked = [], parts = [];
+    const blocked = [], parts = [], unfinished = [];
     for (const ref of item.depends_on ?? []) {
       const verdict = await dependency(ref, item);
       if (verdict.kind === "part") { if (!verdict.satisfied) parts.push(verdict); } else if (verdict.blocking) blocked.push(ref);
+      else if (!verdict.satisfied) unfinished.push(ref);
     }
+    if (unfinished.length) openDependencies.set(item.id, unfinished);
     if (blocked.length) blockedDependencies.set(item.id, blocked);
     if (parts.length) waitingParts.set(item.id, parts);
   }
@@ -1381,7 +1432,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   checkpoint("insumos");
   const consentHolds = new Map([...external].filter(([, need]) => need.state === "consent").map(([id, need]) => [id, need.questions]));
-  const holds = await humanGateHolds(root, startable, initiativeOf, consentHolds);
+  const { holds, asked } = await humanGateHolds(root, startable, initiativeOf, consentHolds);
   // La auditoría del plan (AU1, 1.5.0): una initiative grande o de riesgo alto sin PASS no lanza lo que no empezó.
   const planGate = await planAuditGate(root, open, initiativeOf);
   const planHeld = new Set(startable.filter((item) => planGate.has(initiativeOf.get(item.id)) && item.status === "READY"
@@ -1401,6 +1452,22 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   checkpoint("preguntas");
   const blocks = await blockAuditHolds(root, startable, initiativeOf);
   checkpoint("bloques");
+  /** Por qué no se puede empezar una unit abierta (F0, 1.8.0): la misma causa en el paso, en el lote y en `waits`. */
+  const heldCause = (id) => {
+    if (blockedDependencies.has(id)) return waitCause("dependency-blocked", { on: blockedDependencies.get(id) });
+    if (waitingParts.has(id)) { const [part] = waitingParts.get(id); return waitCause("shared-part", { ref: part.ref, state: part.status }); }
+    if (outsideWrites.has(id)) return waitCause("outside-writes");
+    if (exploring && !exploring.has(id)) return waitCause("exploration-required");
+    if (phases.has(id)) { const { phase, open: current, pending } = phases.get(id); return waitCause("phase-order", { phase, open: current, pending: pending.length }); }
+    if (holds.has(id)) return waitCause("human-gate", { questions: holds.get(id), since: holds.get(id).map((question) => asked.get(question)).filter(Boolean).sort()[0] });
+    if (planHeld.has(id)) return waitCause("plan-audit", { initiative: initiativeOf.get(id), state: planGate.get(initiativeOf.get(id)).state });
+    if (EXTERNAL_WAITING.has(external.get(id)?.state)) return externalCause(external.get(id));
+    if (blocks.holds.has(id) || blocks.running.has(id)) {
+      const state = blocks.blockOfUnit.get(id);
+      return blockCause(state, state.units.find((entry) => entry.unit === id));
+    }
+    return null;
+  };
   const workable = startable.filter((item) => !holds.has(item.id) && !planHeld.has(item.id) && !blocks.holds.has(item.id) && !EXTERNAL_WAITING.has(external.get(item.id)?.state));
   // Las reclamadas primero, después las que no están bloqueadas y al final las bloqueadas, cada grupo en orden del árbol.
   const claimed = (item) => claims.some((claim) => claim.work_item_id === item.id);
@@ -1419,7 +1486,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const { blockers } = await blockersFor(root, { repositories });
   for (const [unit, problem] of outsideWrites) {
     blockers.push({ code: "UNIT-WRITES-OUTSIDE-PROJECT", unit, detail: outsideWriteRetention(unit, problem),
-      command: `nilo work:show --id ${unit}` });
+      command: `nilo work:show --id ${unit}`, cause: waitCause("outside-writes") });
   }
 
   // El tope de subagentes Opus (A3, 20.1.0) se mide una vez y sólo si algún paso delega a uno.
@@ -1440,7 +1507,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
       ? { do: "Preguntar al propietario el Human-Gate que retiene el trabajo",
         command: "nilo human-gate:list",
         why: `todo el trabajo elegible espera respuestas del Human-Gate (${[...new Set([...holds.values()].flat())].join(", ")}); `
-          + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true }
+          + "pregúntalas en lote con la herramienta de opción múltiple y registra lo que responda", owner_decision: true, cause: { ...heldCause(item.id), unit: item.id } }
       : externalStepOf(external.get(item.id)) ?? unitStep(item, roles, run, claim, {
           expired: claim ? null : expiredByUnit.get(item.id) ?? await lastExpiredClaim(root, item.id),
           amendment: await amendmentContext(root, item, run, agents.sessions), delegations: agents.delegations,
@@ -1460,7 +1527,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const head = candidates[0] ?? startable.find(inFocus) ?? startable[0] ?? null;
   const launch = head ? await launchPayload(root, { initiative: initiativeOf.get(head.id) ?? (await getWorkItem(root, head.id)).initiative_id,
     items, order, initiativeOf, claims, holds, planHeld, phases, outside: outsideWrites, external, agents, capacity, reservations: await reservations(),
-    unattended }) : null;
+    unattended, heldCause }) : null;
   // El paso del orchestrator (S1, 9.0.0): el primero sin `actor` de las candidatas.
   // Lo que el lote deja esperando no da paso (su claim fallaría), y lo que está
   // con un subagente sólo es el paso si no queda nada del orchestrator: entonces
@@ -1477,6 +1544,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   }
   const fallback = candidates.find((entry) => waiting.has(entry.id)) ?? head;
   chosen ??= delegated ?? (fallback ? await plan(fallback) : null);
+  // Lo único que queda lo tiene un subagente: se dice a quién se espera.
+  if (chosen?.step.actor && !chosen.step.cause) chosen = { ...chosen, step: { ...chosen.step, cause: actorCause(chosen, agents.delegations) } };
   // El plan se audita antes que nada de su initiative: la del foco aunque haya trabajo fuera, y sin trabajo, la primera (AU1, 1.5.0).
   // Lo que se eligió de reserva (`head`) puede ser una unit que espera la auditoría: no es trabajo hasta el PASS.
   if (chosen && planHeld.has(chosen.item.id)) chosen = null;
@@ -1488,7 +1557,16 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Sólo a la sesión que coordina, y no a la que se ligó a una initiative: no podría delegar lo de otra.
   const parallel = chosen && head && !focus && !agentId && !exploring && orchestrator ? await parallelPayload(root, { candidates: ready, chosen, launch,
     initiative: initiativeOf.get(head.id), items, order, initiativeOf, claims, holds, planHeld, phases, outside: outsideWrites, external, agents, capacity,
-    reservations: await reservations(), unattended }) : null;
+    reservations: await reservations(), unattended, heldCause }) : null;
+
+  // Todo lo abierto que espera, con su causa (F0, 1.8.0): entero en `next` y en --detail waits; la compacta lleva la de su paso y la de su lote.
+  const inLot = new Map((launch?.waiting ?? []).map((entry) => [entry.unit, entry.cause]));
+  const waits = [];
+  for (const item of open) {
+    const cause = heldCause(item.id) ?? inLot.get(item.id) ?? (claimed(item) ? null
+      : openDependencies.has(item.id) ? waitCause("dependency-open", { on: openDependencies.get(item.id) }) : await blockedCause(root, item));
+    if (cause) waits.push({ unit: item.id, cause });
+  }
 
   checkpoint("elección");
   let active = null;
@@ -1516,18 +1594,19 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     step = planAuditStep(agents, orchestrator, auditing, planGate.get(auditing));
   } else if (scope) {
     const waitingOwner = holds.size > 0;
-    step = { do: "Esperar trabajo autorizado", wait: true, ...(waitingOwner ? { owner_decision: true } : {}),
-      why: waitingOwner ? "Las initiatives autorizadas esperan al propietario" : "La lista autorizada no tiene una unit ejecutable en este momento" };
+    step = waitStep(waitingOwner ? waitCause("human-gate", { questions: [...new Set([...holds.values()].flat())] }) : waitCause("no-work", { initiatives: scope }), {
+      do: "Esperar trabajo autorizado", ...(waitingOwner ? { owner_decision: true } : {}),
+      why: waitingOwner ? "Las initiatives autorizadas esperan al propietario" : "La lista autorizada no tiene una unit ejecutable en este momento" });
   } else if (blockedDependencies.size) {
     const [dependent, dependencies] = blockedDependencies.entries().next().value;
     step = { do: `Resolver el bloqueo de ${dependencies.join(", ")} antes de abrir ${dependent}`,
-      command: `nilo history --id ${dependencies[0]}`,
+      command: `nilo history --id ${dependencies[0]}`, cause: { ...heldCause(dependent), unit: dependent },
       why: `${dependent} depende de ${dependencies.join(", ")} en estado BLOCKED; no hay otra unit elegible` };
   } else if (waitingParts.size) {
     // Sin comando: esperar a otra máquina no es trabajo de esta sesión, ni lo es de un wake.
     const [dependent, [part]] = waitingParts.entries().next().value;
-    step = { do: `Esperar la parte de ${part.part?.project ?? part.ref} antes de abrir ${dependent}`, wait: true,
-      why: `${dependent} depende de ${part.ref}: ${part.why}. La trabaja su máquina con su cuenta; esta no hace nada por ella. Si el encargo no sirve, se corrige con otro (nilo initiative:share)` };
+    step = waitStep({ ...heldCause(dependent), unit: dependent }, { do: `Esperar la parte de ${part.part?.project ?? part.ref} antes de abrir ${dependent}`,
+      why: `${dependent} depende de ${part.ref}: ${part.why}. La trabaja su máquina con su cuenta; esta no hace nada por ella. Si el encargo no sirve, se corrige con otro (nilo initiative:share)` });
   } else if (outsideWrites.size) {
     const [unit, problem] = outsideWrites.entries().next().value;
     step = outsideWriteStep(agents.sessions, unit, problem);
@@ -1540,6 +1619,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // Lo que queda está en pausa: retomarlo o empezar otro pedido lo decide el propietario.
     const plan = firstUnitStep(agents.sessions);
     step = { do: "Retomar un frente en pausa o planificar un pedido nuevo", command: plan.command, owner_decision: true,
+      cause: waitCause("stream-paused", { streams: [...new Set([...paused.values()].map((stream) => stream.id))] }),
       alternatives: [...new Set([...paused.values()].map((stream) => `nilo stream:resume --stream ${stream.id}`))],
       why: `todo lo abierto está en frentes en pausa (${[...new Set([...paused.values()].map((stream) => stream.title))].join(", ")}): retomarlos es del propietario` };
   } else {
@@ -1551,7 +1631,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Lo aprobado y commiteado se despliega antes de seguir (F3, 15.0.0): es un paso
   // del orchestrator, corto, y lo que espera la autorización o falló es un bloqueo.
   const deploy = await deployStep(root);
-  if (deploy?.blocker) blockers.push(deploy.blocker);
+  if (deploy?.blocker) blockers.push({ ...deploy.blocker, cause: deploy.blocker.code === "DEPLOY-FAILED" ? waitCause("deploy-failed") : waitCause("human-gate", { questions: ["deploy"] }) });
   if (deploy?.step) step = deploy.step;
   // La memoria obsoleta, duplicada o que no cabe (M3, 17.0.0): se propone siempre y,
   // sin otro trabajo, es el paso. Nunca bloquea lo que está en curso.
@@ -1629,6 +1709,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     ...(memoryMaintenance ? { memory_maintenance: (({ step: _step, ...proposal }) => proposal)(memoryMaintenance) } : {}),
     ...(notesMaintenance ? { notes_maintenance: (({ step: _step, ...proposal }) => proposal)(notesMaintenance) } : {}),
     ...(launch ? { launch } : {}),
+    ...(waits.length ? { waits: pruneEmpty(waits) } : {}),
     ...(parallel ? { parallel } : {}),
     ...await openViewUrl(root),
     session: contextVerdict(context),

@@ -362,6 +362,14 @@ curso, no una unit:
   cierra (un auditor o la aceptación con la sesión);
 - `launch`: el lote lanzable, cada unit con su comando de delegación, y lo que
   espera con su motivo;
+- `waits` (F0, 1.8.0): cada unit abierta que no puede empezar, con su causa. Va en
+  la respuesta entera y en `nilo next --detail waits`; la compacta de cada turno
+  no la repite;
+- `cause`: en el paso que espera, en cada bloqueo, en lo que espera del lote y en
+  `waits`, `{ code, unit, since, evidence }`. El código sale de un vocabulario
+  cerrado (`WAIT_CAUSES`, `#work/wait-cause`) y se pone donde se toma la decisión;
+  `why` sigue siendo la frase para el agente, y nadie tiene que sacarla de ella.
+  `values` lleva en campos lo que Nilo ya escribió en el comando;
 - `parallel` (VF6, 1.7.0): sin nada más que lanzar en la initiative de la sesión,
   las units listas de las otras que puede trabajar (sin pausar, sin otra sesión y
   dentro de lo que se le fijó) que no comparten escritura ni aceptación con lo

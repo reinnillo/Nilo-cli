@@ -238,7 +238,7 @@ export function admission(capacity, { kind = "subagent", provider, model = null,
     const free = bucket.limit === 0 ? Infinity : Math.max(0, bucket.limit - live.length - ownReserved);
     if (free <= 0) return { ...base, admitted: false, free, why: `hay ${live.length} runs de ${provider} vivos y el límite es ${bucket.limit}${account ? ` por cuenta, en ${account}` : ""} (agent_runtime.limits.${provider}.external_runs): ${describeLive(base)}` };
     if (capacity.local.live + reservedRuns >= capacity.local.limit) {
-      return { ...base, admitted: false, free: 0, why: `la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
+      return { ...base, cap: "machine", limit: capacity.local.limit, admitted: false, free: 0, why: `la máquina ya corre ${capacity.local.live} procesos de CLI de Nilo y deja ${capacity.local.limit} (la mitad de sus núcleos)` };
     }
     return { ...base, admitted: true, free, why: null };
   }

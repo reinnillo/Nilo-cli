@@ -5,6 +5,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { dependencyResolver } from "#work/dependency-graph";
 import { blockSiblings } from "#work/blocks";
 import { sharesAcceptance } from "#work/plan-lint";
+import { externalCause, waitCause } from "#work/wait-cause";
 
 /**
  * El lote lanzable (L4, 9.0.0): las units que el orchestrator puede delegar a
@@ -35,9 +36,10 @@ import { sharesAcceptance } from "#work/plan-lint";
  * las que esperan lo que necesitan de otro proveedor (`externalNeedStep`, W2 21.3.0).
  * `beside` son las units (`{ unit, item, write_set }`) que `next` ya propone o que
  * están delegadas sin claim todavía, de cualquier initiative (VF6, 1.7.0): cuentan
- * como ya elegidas.
+ * como ya elegidas. `heldCause(id)` da la causa (`waitCause`, F0 1.8.0) de lo que
+ * `next` ya decidió retener; la de lo que decide el lote se pone aquí.
  */
-export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), planHeld = new Set(), phases, outside = new Map(), external = new Map(), reservations: known = null, beside = [] }) {
+export async function launchBatch(root, { initiative, items, order, initiativeOf, claims = [], holds = new Map(), planHeld = new Set(), phases, outside = new Map(), external = new Map(), reservations: known = null, beside = [], heldCause = () => null }) {
   if (!initiative) return null;
   const rank = (item) => order.get(item.id) ?? Infinity;
   const own = items.filter((item) => initiativeOf.get(item.id) === initiative && isOpenStatus(item.status) && order.has(item.id))
@@ -64,20 +66,23 @@ export async function launchBatch(root, { initiative, items, order, initiativeOf
     if (run && run.state !== "DEVELOPING") continue;
     const open = [];
     for (const ref of item.depends_on ?? []) if (!(await dependency(ref, item)).satisfied) open.push(ref);
-    if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open }); continue; }
-    if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id) }); continue; }
-    if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id) }); continue; }
-    if (planHeld.has(item.id)) { waiting.push({ unit: item.id, reason: "plan-audit" }); continue; }
+    if (open.length) { waiting.push({ unit: item.id, reason: "depends_on", on: open, cause: waitCause("dependency-open", { on: open }) }); continue; }
+    if (outside.has(item.id)) { waiting.push({ unit: item.id, reason: "write-outside-project", detail: outside.get(item.id), cause: waitCause("outside-writes") }); continue; }
+    if (holds.has(item.id)) { waiting.push({ unit: item.id, reason: "human-gate", questions: holds.get(item.id),
+      cause: heldCause(item.id) ?? waitCause("human-gate", { questions: holds.get(item.id) }) }); continue; }
+    if (planHeld.has(item.id)) { waiting.push({ unit: item.id, reason: "plan-audit", cause: heldCause(item.id) ?? waitCause("plan-audit", { initiative }) }); continue; }
     // Antes de delegarla, lo que necesita de otro proveedor (W2, 21.3.0): su paso es el run, o esperar.
-    if (external.has(item.id) && external.get(item.id).state !== "without") { waiting.push({ unit: item.id, reason: "external-input", state: external.get(item.id).state }); continue; }
+    if (external.has(item.id) && external.get(item.id).state !== "without") { waiting.push({ unit: item.id, reason: "external-input", state: external.get(item.id).state,
+      cause: externalCause(external.get(item.id)) }); continue; }
     const writeSet = item.write_set ?? [];
     const reserved = await retainingReservation(root, item, writeSet, { reservations, siblings });
-    if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id }); continue; }
+    if (reserved) { waiting.push({ unit: item.id, reason: "reservation", with: reserved.unit_id, cause: waitCause("reservation-conflict", { with: reserved.unit_id }) }); continue; }
     const chosen = [...beside, ...units];
     const sibling = chosen.find((entry) => reservationOverlaps({ patterns: entry.write_set }, writeSet));
-    if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit }); continue; }
+    if (sibling) { waiting.push({ unit: item.id, reason: "reservation", with: sibling.unit, cause: waitCause("reservation-conflict", { with: sibling.unit }) }); continue; }
     const sharing = chosen.find((entry) => sharesAcceptance(entry.item, item)) ?? inFlight.find((other) => sharesAcceptance(other, item));
-    if (sharing) { waiting.push({ unit: item.id, reason: "acceptance-overlap", with: sharing.unit ?? sharing.id }); continue; }
+    if (sharing) { waiting.push({ unit: item.id, reason: "acceptance-overlap", with: sharing.unit ?? sharing.id,
+      cause: waitCause("acceptance-overlap", { with: sharing.unit ?? sharing.id }) }); continue; }
     units.push({ unit: item.id, item, role: item.assigned_role ?? null, block: placements.get(item.id).block, write_set: writeSet,
       ...(item.kind === "code" && !run ? { opens: true } : {}) });
   }

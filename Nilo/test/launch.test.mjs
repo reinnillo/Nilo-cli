@@ -103,17 +103,19 @@ test("L4: el lote es de la fase abierta, y lo que pisa, depende o espera al prop
   assert.deepEqual(ids(lote.units), ["UNIT-A", "UNIT-B"]);
   assert.ok(lote.units.every((entry) => entry.prepare === undefined && entry.opens === undefined), "una orden por unit: delegarla abre su ciclo (VF3, 1.7.0)");
   assert.equal(lote.units[0].command, "nilo next --session-id SESSION", "sin sesión identificada no inventa un lanzamiento");
-  assert.deepEqual(lote.waiting, [
+  assert.deepEqual(lote.waiting.map(({ cause: _cause, ...entry }) => entry), [
     { unit: "UNIT-C", reason: "reservation", with: "UNIT-A" },
     { unit: "UNIT-D", reason: "depends_on", on: ["UNIT-B"] },
     { unit: "UNIT-E", reason: "human-gate", questions: ["Q-001"] },
   ]);
+  assert.deepEqual(lote.waiting.map(({ cause }) => [cause.code, cause.evidence]), [["reservation-conflict", { with: "UNIT-A" }],
+    ["dependency-open", { on: ["UNIT-B"] }], ["human-gate", { questions: ["Q-001"] }]], "cada espera del lote, con su causa (F0, 1.8.0)");
 
   // A trabaja: sale del lote, y C sigue esperando a su reserva viva aunque A ya no esté en él.
   await claimWorkItem({ project: root, id: "UNIT-A", owner: "dev-a", role: "developer" });
   const despues = (await nextAction({ project: root })).launch;
   assert.deepEqual(ids(despues.units), ["UNIT-B"]);
-  assert.deepEqual(despues.waiting[0], { unit: "UNIT-C", reason: "reservation", with: "UNIT-A" });
+  assert.deepEqual(despues.waiting[0], { unit: "UNIT-C", reason: "reservation", with: "UNIT-A", cause: { code: "reservation-conflict", evidence: { with: "UNIT-A" } } });
 });
 
 // La invariante, sobre árboles generados: write-sets que se solapan o no,

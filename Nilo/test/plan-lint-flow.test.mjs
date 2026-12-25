@@ -59,7 +59,7 @@ test("PL1: con la misma aceptación, la segunda unit espera acceptance-overlap; 
     "work:add avisa de la colisión en riesgo medio y la registra");
   const lote = (await nextAction({ project: root })).launch;
   assert.deepEqual(ids(lote.units), [a.id]);
-  assert.deepEqual(lote.waiting, [{ unit: b.id, reason: "acceptance-overlap", with: a.id }]);
+  assert.deepEqual(lote.waiting, [{ unit: b.id, reason: "acceptance-overlap", with: a.id, cause: { code: "acceptance-overlap", evidence: { with: a.id } } }]);
 
   const otro = await proyecto(t);
   const c = await codigo(otro, "UNIT-C", ["src/c/**"]);

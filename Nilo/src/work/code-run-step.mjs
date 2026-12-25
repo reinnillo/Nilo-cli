@@ -4,6 +4,7 @@ import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/fa
 import { placementFile } from "#work/unit-placement";
 import { fieldClass } from "#work/unit-fields";
 import { unitDeliveryCommand } from "#execution/delivery-input";
+import { waitCause } from "#work/wait-cause";
 
 /**
  * El paso exacto de un ciclo de código abierto: quién lo continúa y con qué
@@ -95,12 +96,12 @@ export function amendStep(unitId, amendment, because, otherwise) {
  * una escalación con gate de decisión, un run que terminó sin arreglo (N1,
  * 9.0.0) y una unit BLOCKED.
  */
-export function decisionStep(unitId, sessions, { subject, because, then }) {
+export function decisionStep(unitId, sessions, { subject, because, then, ...evidence }) {
   const { identity, prerequisites } = sessionRoute(sessions);
   return { do: `Decidir ${subject} y registrarlo`,
     command: `nilo decision:record --id ${unitId} ${identity} --decision TEXT`,
     ...(prerequisites.length ? { prerequisites } : {}),
-    why: `${because}; lo decides tú, con motivo. ${then}` };
+    why: `${because}; lo decides tú, con motivo. ${then}`, cause: waitCause("unit-blocked", { unit: unitId, ...evidence }) };
 }
 
 /**
@@ -125,7 +126,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, sessions = [])
   // La decisión no es del propietario (F1, 8.0.0): la toma la sesión sin claim de la unit.
   if (policy && !decided) {
     const after = decidesContract(recovery) ? "la aplicas al contrato con work:update o, si lo mantienes, " : "";
-    return decisionStep(unitId, sessions, { subject: "la escalación", because,
+    return decisionStep(unitId, sessions, { subject: "la escalación", because, since: run.escalation.created_at, run: run.run_id, failure_class: recovery.class,
       then: `No es trabajo del debugger: code:run:debug:open rechaza la escalación (CODE-RUN-DECISION-REQUIRED) hasta que esté `
         + `registrada. Con la decisión, ${after}el debugger abre la depuración` });
   }

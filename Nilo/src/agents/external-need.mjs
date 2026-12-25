@@ -24,7 +24,7 @@ export async function unitRunsStep(root, { item }) {
   const live = runs.find((run) => run.status === "RUNNING");
   if (live) {
     const name = EXTERNAL_AGENTS[live.provider]?.name ?? live.provider;
-    return { state: "running", provider: live.provider, run: live.run_id, why: `${item.id} espera el run ${live.run_id} de ${name}, que sigue vivo`,
+    return { state: "running", provider: live.provider, run: live.run_id, since: live.started_at, why: `${item.id} espera el run ${live.run_id} de ${name}, que sigue vivo`,
       step: { do: `Esperar el run externo de ${item.id}`, command: `nilo external:status --run ${live.run_id} --wait`,
         why: `el run ${live.run_id} sigue vivo (latido ${live.heartbeat_at ?? live.started_at}): su final lo escribe su supervisor en el registro; `
           + "no lo compruebes por la tabla de procesos" } };

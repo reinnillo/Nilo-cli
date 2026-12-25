@@ -307,6 +307,9 @@ test("un ciclo dentro del bloque se rechaza sin escribir", async (t) => {
  */
 const pisaRunner = (letras, patron = RUNNER) => Object.fromEntries(letras.map((letra) => [letra, [patron]]));
 const lanzadas = async (root) => (await lanzables(root)).units.map((entry) => entry.unit);
+/** Lo que el lote dice de una unit que espera los ficheros de otra, con su causa (F0, 1.8.0). */
+const reservada = (unit, other) => ({ unit, reason: "reservation", with: other, cause: { code: "reservation-conflict", evidence: { with: other } } });
+
 const esperando = async (root, id) => (await lanzables(root)).waiting.find((entry) => entry.unit === id) ?? null;
 
 async function cerrarBloque(root, block, ids) {
@@ -333,7 +336,7 @@ for (const [caso, comparten] of [["la misma ruta", pisaRunner(["a", "b"])],
     await startAgentSession({ project: root, provider: "claude", workItemId: a });
     await entregar(root, unit, a, { comun: true });
     assert.equal(await estado(root, a), "AWAITING_AUDIT");
-    assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+    assert.deepEqual(await esperando(root, b), reservada(b, a));
     await cerrarEntrega(root, block, [a]);
     assert.deepEqual(await lanzadas(root), [b], "cerrada a, b se lanza");
     await entregar(root, unit, b, { comun: true });
@@ -411,16 +414,16 @@ test("hermanas del bloque sin dependencia que se pisan no escriben a la vez, y l
   const { a, b } = unit;
   await startAgentSession({ project: root, provider: "claude", workItemId: a });
   assert.deepEqual(await lanzadas(root), [a]);
-  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  assert.deepEqual(await esperando(root, b), reservada(b, a));
   await startCodeRun({ project: root, workItemId: a });
   await reclamar(root, a);
   await startCodeRun({ project: root, workItemId: b });
   await assert.rejects(reclamar(root, b), new RegExp(`RESERVATION-CONFLICT: el write-set de ${b} pisa la reserva viva de ${a}`),
     "con su developer trabajándola, la reserva de a retiene");
-  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  assert.deepEqual(await esperando(root, b), reservada(b, a));
   await rm(unitFile(harnessPaths(root).claims, a));
   await entregar(root, unit, a, { comun: true });
-  assert.deepEqual(await esperando(root, b), { unit: b, reason: "reservation", with: a });
+  assert.deepEqual(await esperando(root, b), reservada(b, a));
   await cerrarEntrega(root, block, [a]);
   assert.deepEqual(await lanzadas(root), [b]);
   await entregar(root, unit, b, { comun: true });
