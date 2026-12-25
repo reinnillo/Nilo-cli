@@ -31,7 +31,7 @@ const listOption = (value) => String(value ?? "").split(",").map((entry) => entr
  */
 const INSTALLING = new Set(["init", "mount", "setup"]);
 const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", "owner:show", "owner:set", "git:credential",
-  "git:identity:guard", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
+  "git:identity:guard", "tool:gate", "upgrade:verify", "update", "autonomy:status", "wake:runs", "wake", "wake:probe-beat",
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
   "account:connect", "account:offer", "account:use", "account:list", "account:share", "account:remove",
@@ -202,6 +202,10 @@ export async function runCli(args) {
     options.givenProject = options.project;
     options.project = await commandProject(command, options.project);
     const { EXTERNAL_ENV } = await import("#agents/roles");
+    if (process.env[EXTERNAL_ENV]) {
+      const { PROTECTION_COMMANDS, protectionOrderProblem } = await import("#governance/host-protection");
+      if (PROTECTION_COMMANDS.includes(command)) throw new Error(protectionOrderProblem(command));
+    }
     // En el run de un rol (K2, 22.8.0), las credenciales que faltan salen de su entorno, sea cual sea el proveedor.
     if (process.env[EXTERNAL_ENV] && options.project) {
       const { runCredentials } = await import("#agents/caller-identity");
@@ -264,7 +268,10 @@ export async function runCli(args) {
   // y por eso es lo primero que perdía al crecer o compactarse la sesión.
   if (command === "agents:integration" || command === "agents:hooks:sync") {
     const { removeAgentIntegration, syncAgentIntegration } = await import("#agents/hooks");
-    printJson(await (options.remove ? removeAgentIntegration(options) : syncAgentIntegration(options)));
+    const result = await (options.remove ? removeAgentIntegration(options) : syncAgentIntegration(options));
+    // Pedirlo a mano es dar por bueno lo que hay (PX2, 1.8.0); cuando lo corre otra orden, lo cambiado por fuera sigue avisado.
+    if (options.apply) await (await import("#governance/host-protection")).acceptProtection(await resolveProject(options.project));
+    printJson(result);
     return;
   }
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
@@ -330,6 +337,7 @@ export async function runCli(args) {
     const { recordSubagentMetrics } = await import("#runtime/subagent-metrics");
     const { trackSubagent } = await import("#runtime/live-subagents");
     const { releaseAgentClaims } = await import("#work/claims");
+    const { checkProtection } = await import("#governance/host-protection");
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
     const input = JSON.parse(raw || "{}");
@@ -354,6 +362,8 @@ export async function runCli(args) {
     const [tracked, claims] = results.map((result) => result.value);
     results.push(...await Promise.allSettled([stopping
       ? recordSubagentMetrics({ project: options.project, input, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
+    // Lo que el agente cambiara por la terminal en sus permisos o hooks, el gate no lo vio (PX2, 1.8.0).
+    if (stopping) results.push(...await Promise.allSettled([checkProtection(await resolveProject(options.project), { seen: `al terminar ${[input.agent_type, input.agent_id].filter(Boolean).join(" ")}` })]));
     if (looked) results.push(looked);
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;

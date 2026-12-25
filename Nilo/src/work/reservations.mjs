@@ -11,6 +11,7 @@ import { compilePathPattern, pathMatchesPattern, patternsIntersect } from "#exec
 import { unitFile } from "#work/unit-ref";
 import { listWorkItems, unitWritePaths } from "#work/work-items";
 import { areaDecision, harnessArea } from "#work/harness-areas";
+import { isHostProtection, noteSessionEdit } from "#governance/host-protection";
 import { uiPathsProblem } from "#work/ui-paths";
 import { UI_ROLE } from "#agents/roles";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
@@ -316,6 +317,12 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
   }
   // El estado del arnés no es producto: no se reserva, lo decide su área.
   if (area) return areaDecision(area, path);
+  // Los ajustes, permisos y hooks que vigilan a los agentes (PX2, 1.8.0): sólo los edita la sesión principal.
+  if (agentId && isHostProtection(path)) {
+    return { decision: "deny", reason: `AGENT-PROTECTION: ${path} dice qué puede hacer un agente en este proyecto (permisos y hooks del anfitrión o de Git), y ningún agente cambia sus propias protecciones. `
+      + "Si tu tarea lo necesita, dilo en tu entrega: lo hace la sesión del propietario" };
+  }
+  if (record && isHostProtection(path)) await noteSessionEdit(root, path, sessionId);
   if (path.startsWith(".claude/")) return { decision: "allow", reason: "configuración del host" };
 
   const units = await agentUnits(root, agentId);

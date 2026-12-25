@@ -6,6 +6,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { takeTurn } from "#core/machine-load";
+import { checkProtection } from "#governance/host-protection";
 import { endOwner, openOwner } from "#core/process-owners";
 import { detachedEnvironment, processIdentity } from "#core/process-table";
 import { killTree, superviseProcess } from "#core/processes";
@@ -889,6 +890,7 @@ export async function superviseExternalRun({ project = ".", runId, env = process
   const reminder = await deliveryReminder(root, run, result);
   const last = reminder ? await launch(reminder.args, reminder.message) : result;
   await turn.release();
+  await checkProtection(root, { seen: `al terminar un run de ${run.provider}${run.role_run ? ` (${run.role_run.role}, ${run.role_run.agent_id})` : ""}`, env });
   // Lo que el agente dejó de prueba se cierra con él (RC3, 1.8.0). Es una limpieza: si falla, queda en processes:list y el run termina como lo que es.
   await endOwner(runId, env);
   const { closeOrphanTests } = await import("#execution/leftovers");

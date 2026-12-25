@@ -10,6 +10,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { unitKey } from "#work/unit-ref";
 import { getWorkItem, listWorkItems, outsideWriteRetention, unitWriteOutsideProblem } from "#work/work-items";
 import { gatePhase, listHumanGates, readHumanGate, unitHolds } from "#work/human-gate";
+import { protectionNotice } from "#governance/host-protection";
 import { liveReservations, writeDecision } from "#work/reservations";
 import { measureUnownedChanges, readUnownedMeasure, recordUnownedMeasure, unownedPayload } from "#work/unowned-changes";
 import { SUMMARIZED_SECTIONS, refInitiative, sessionScope } from "#work/next-relevance";
@@ -1260,9 +1261,10 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const alias = isOwnerAlias(candidateAlias) ? candidateAlias : null;
   const modelWarnings = await subagentModelWarnings(root);
   const notices = await modelNotices(root, { launched: true });
+  const protection = await protectionNotice(root);
   const header = { schema_version: NEXT_SCHEMA_VERSION, generated_at: new Date().toISOString(), project: root, authority: NEXT_AUTHORITY,
     owner: { name: isOwnerName(owner.effective.name) ? owner.effective.name : null, alias },
-    ...(modelWarnings.length ? { model_warnings: modelWarnings } : {}), ...(notices.length ? { model_notices: notices } : {}) };
+    ...(modelWarnings.length ? { model_warnings: modelWarnings } : {}), ...(notices.length ? { model_notices: notices } : {}), ...(protection ? { protection_notice: protection } : {}) };
   // El veredicto del gate sin registrar nada (L1, 9.0.0): sin agent_id es el del orchestrator.
   const write = async () => (writePath === undefined ? {} : { write: { path: writePath, ...await writeDecision(root, writePath, { agentId, sessionId }) } });
   // Una sesión atendida que no trabaja la cola recibe un resumen, no un paso (SES1, 1.4.0); la de trabajo con frente, sólo su frente.

@@ -45,7 +45,8 @@ try { input = JSON.parse(raw || "{}"); } catch { process.exit(0); }
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 // Un hook que corre en cada herramienta sólo arranca la CLI si el comando le concierne.
-const MATCH = String.raw`{{NILO_MATCH}}`;
+const agent = Boolean(input.agent_id || (process.env["{{NILO_EXTERNAL_ENV}}"] && process.env["{{NILO_ROLE_AGENT_ENV}}"]));
+const MATCH = agent ? String.raw`{{NILO_MATCH_AGENT}}` : String.raw`{{NILO_MATCH}}`;
 if (MATCH && !new RegExp(MATCH).test(String(input.tool_input?.command ?? ""))) process.exit(0);
 
 // Ruta absoluta al CLI que generó este hook, fijada en el sync.

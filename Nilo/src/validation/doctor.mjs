@@ -7,6 +7,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { PROTECTION_REMEDY, checkProtection, describeProtection, pendingProtection } from "#governance/host-protection";
 import { minimumFreeMemory } from "#agents/admission";
 import { agentAccounts } from "#agents/agent-accounts";
 import { observeHookTrust } from "#agents/hook-trust";
@@ -193,6 +194,13 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     checks.push({ id: "machine", status: short ? "WARN" : "INFO", detail: `quedan ${memory.free_mb} de ${memory.total_mb} MB de memoria`
       + `${memory.swap_free_mb === null ? "" : ` y ${memory.swap_free_mb} MB de swap`}; ${minimum ? `Nilo deja libres ${minimum}${memory.decides ? "" : ", pero en macOS sólo lo enseña: no está comprobado qué cuenta el sistema"}` : "sin mínimo (agent_runtime.limits.min_free_memory_mb es 0)"}. `
       + `En marcha: ${running.length ? describeTasks(running) : "nada pesado de Nilo"}${waiting.length ? `; ${waiting.length} esperan su turno` : ""}` });
+  }
+  // Si alguien cambió por fuera los permisos y hooks que vigilan a los agentes (PX2, 1.8.0).
+  if (await exists(configPath)) {
+    await checkProtection(root, { seen: "al revisar la instalación" });
+    const { outside, session } = await pendingProtection(root);
+    checks.push(outside.length ? { id: "agent-protection", status: "WARN", detail: `cambió por fuera de Nilo lo que vigila a los agentes: ${describeProtection(outside)}. Si lo reconoces, la orden lo da por bueno; si no, devuélvelo`, command: PROTECTION_REMEDY }
+      : { id: "agent-protection", status: "PASS", detail: session.length ? `lo cambió una sesión tuya, no un agente: ${describeProtection(session)}` : "nadie cambió por fuera los permisos ni los hooks que vigilan a los agentes" });
   }
   // Lo que dejó un Nilo que murió con pruebas en marcha (RC1, 1.8.0): sólo se cuenta; lo cierra la siguiente orden que pruebe algo.
   const { commands, trees } = await abandonedWork();

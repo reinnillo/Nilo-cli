@@ -34,6 +34,7 @@ import { readModelCatalog } from "#agents/model-catalog";
 import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { profileLaunch, startRoleRun } from "#agents/external-agents";
+import { checkProtection, protectionNotice } from "#governance/host-protection";
 import { hostProcess, openOwner } from "#core/process-owners";
 import { leftoversNotice } from "#execution/leftovers";
 import { hubIndex } from "#hub/hub-index";
@@ -261,6 +262,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   await openOwner({ id: session.session_id, kind: "session", root, provider: host, host: hostProcess(host), env });
   const leftovers = env[EXTERNAL_ENV] ? null : await leftoversNotice({ env })
     .catch((error) => `Nilo no pudo mirar lo que dejaron abierto otras sesiones: ${error.message}. Repítelo con nilo processes:list.`);
+  await checkProtection(root, { seen: "al abrir una sesión", env });
+  const protection = env[EXTERNAL_ENV] ? null : await protectionNotice(root, { env });
   // Lo que la sesión sabe de las demás máquinas sin que nadie lo explique (H4, 22.0.0): el índice del hub, dentro de su presupuesto.
   const hub = await hubIndex({ env });
   const limit = await sessionLimitNotice(root, { env });
@@ -276,7 +279,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : `Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `
         + `(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`;
   return { hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `${opening}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
 }
 
 export async function listAgentSessions(project = ".") {

@@ -909,6 +909,18 @@ son el mismo defecto y:
 
 `nilo failures:list` los enseña; con `--all`, también los revisados.
 
+### Lo que un agente no puede cambiar
+
+Ningún subagente ni run de otra IA cambia sus propias protecciones (PX2, 1.8.0): los
+ajustes, permisos y hooks de `.claude/`, `.codex/`, `.mcp.json` y `.git/`, y los
+comandos de Nilo que los reescriben. El gate lo niega con `AGENT-PROTECTION`; la
+sesión del propietario sí puede. Lo que se escribe por la terminal no pasa por el
+gate: Nilo compara su huella al terminar cada agente, cada turno del chat y al abrir
+una sesión, y avisa de lo que cambió hasta que el propietario lo da por bueno con
+`nilo agents:hooks:sync --apply`. Fuera del encierro del chat eso es detección, no
+una barrera. Los permisos concretos que el anfitrión añade cuando el propietario
+responde «no volver a preguntar» no son un aviso; uno que lo abre todo, sí.
+
 ### Lo que un agente deja abierto
 
 Lo que un agente lanza por su terminal hereda la marca de su sesión o de su run

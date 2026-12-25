@@ -20,6 +20,7 @@ import { gatekeeper, grantedPrompt, pendingApprovals, pinRepository, runOrder, w
 import { openGate } from "#chat/gate";
 import { readChatProject } from "#chat/projects";
 import { openWall, wallEnvironment } from "#chat/wall";
+import { checkProtection } from "#governance/host-protection";
 import { joinUsage, outputUsage } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 
@@ -324,6 +325,7 @@ async function enclosed(turn, operation) {
   } finally {
     await turn.wall?.close?.();
     await gate?.close();
+    await checkProtection(root, { seen: "al terminar un turno del chat", env });
   }
 }
 

@@ -8,6 +8,7 @@ import { resolveProject } from "#core/paths";
 import { installationRepositories, scmFor, scmProviderName } from "#core/scm";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { unattendedPublishing } from "#autonomy/unattended-store";
+import { changingProtection } from "#governance/host-protection";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, ROLE_AGENT_ENV } from "#agents/roles";
 import { nativeProfileName } from "#agents/native-profiles";
 import { liveSubagents } from "#runtime/live-subagents";
@@ -306,7 +307,7 @@ async function applyOne(project, repository, apply) {
     ...(transport === "https" && !helper ? { gh_session: session,
       owner_action: `gh no tiene sesión para ${account.login}: el propietario la abre con \`! gh auth login\` y vuelve a aplicar; el helper no se escribió` } : {}) };
   if (!apply) return { status: "preview", project: root, ...plan };
-  for (const [key, value] of writes) git(root, ["config", "--local", key, value]);
+  await changingProtection(root, async () => { for (const [key, value] of writes) git(root, ["config", "--local", key, value]); });
   if (helper) {
     // Primero un helper vacío, que reinicia la lista y anula los de ámbitos
     // superiores (global, sistema); después el del repo. Se reescribe entero
@@ -462,7 +463,7 @@ export async function installGitHooks({ project = ".", apply = false } = {}) {
   return forEachRepository(project, async (repository) => {
     const root = repository?.path ?? await resolveProject(project);
     if (!repository && scmProviderName(root) === "none") throw identityError(withoutGit(root));
-    return installHooksIn(root, apply);
+    return apply ? changingProtection(root, () => installHooksIn(root, true)) : installHooksIn(root, false);
   });
 }
 

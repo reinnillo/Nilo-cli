@@ -1,4 +1,5 @@
 import { guardGitIdentity } from "#install/git-identity";
+import { protectionOrder, protectionOrderProblem } from "#governance/host-protection";
 import { writeDecision } from "#work/reservations";
 import { CLAIM_COMMAND, assertWorkSession } from "#agents/session-purpose";
 import { hookAgentId } from "#agents/roles";
@@ -63,6 +64,9 @@ export async function toolDecision(root, input, { env = process.env } = {}) {
     if (verdict.extension) notices.push(`Nilo: ${verdict.reason}`);
   }
   const command = shellCommand(input?.tool_name, input?.tool_input);
+  // Ni reinstala o quita sus protecciones con un comando de Nilo (PX2, 1.8.0).
+  const order = command && agentId ? protectionOrder(command) : null;
+  if (order) return { decision: "deny", reason: `Nilo: ${protectionOrderProblem(order)}` };
   // Una consulta no reclama units (SES1, 1.4.0): en Codex la sesión llega en la entrada del hook, no en el entorno.
   if (command && CLAIM_COMMAND.test(command) && input?.session_id) {
     try { await assertWorkSession(root, String(input.session_id)); } catch (error) { if (error.code !== "SESSION-CONSULT") throw error; return { decision: "deny", reason: `Nilo: ${error.message}` }; }

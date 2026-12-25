@@ -231,7 +231,7 @@ export async function openWall({ root, env = process.env, door = null, shown = [
         if (first) gate.push(...show(first, `${WALL_REAL}/${name}`), ...[first, ...others].flatMap((place) => show(join(door, name), place)));
       }
     }
-    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...gate, ...last];
+    const agent = [...base, ...caches, ...clis, ...state, ...bind(root), ...await protections(root), ...gate, ...last];
     const order = [...base, ...bind(root), ...last];
     const prefix = (mounts) => (cwd = root) => ({ command: "bwrap", args: [...mounts, "--chdir", cwd] });
     const probe = await runCli("true", [], { cwd: root, env: wallEnvironment(env), timeoutMs: 20_000, prefix: prefix(agent)() });
@@ -241,6 +241,27 @@ export async function openWall({ root, env = process.env, door = null, shown = [
     await close();
     throw error;
   }
+}
+
+/**
+ * Lo que dentro del proyecto dice qué puede hacer un agente (PX2, 1.8.0), de sólo
+ * lectura para el turno: un hook que dejara aquí lo correría después la sesión del
+ * propietario, sin encierro. Las carpetas de cada CLI van enteras, para que tampoco se
+ * pueda crear el ajuste que falta, y sus subcarpetas (skills, agentes) siguen
+ * escribibles. Un `.mcp.json` que no existe no se puede impedir sin crearlo: ése, y lo
+ * que git ejecuta por su configuración, los ve la comparación al terminar el turno.
+ */
+async function protections(root) {
+  const mounts = [];
+  for (const folder of [".claude", ".codex"]) {
+    const path = join(root, folder);
+    if (real(path) !== path) continue;
+    if (folder === ".claude") for (const name of ["skills", "agents", "commands"]) await mkdir(join(path, name), { recursive: true });
+    const inner = entries(path).filter((entry) => entry.isDirectory() && entry.name !== "hooks");
+    mounts.push(...show(path), ...inner.flatMap((entry) => bind(join(path, entry.name))));
+  }
+  for (const path of [join(root, ".mcp.json"), join(root, ".git", "hooks")]) if (existsSync(path)) mounts.push(...show(path));
+  return mounts;
 }
 
 /** Una ruta que el propietario quiere enseñar dentro del encierro (`chat:project --show`), o por qué no se puede. */

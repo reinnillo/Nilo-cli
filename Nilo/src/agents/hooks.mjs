@@ -1,4 +1,5 @@
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -36,6 +37,8 @@ import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
 // El marcador tiene que reconocer la ruta tal como quedó escrita, y en Windows
 // eso lleva `\`. Compararla con `/` hacía que un segundo sync no reconociera su
 // propio hook y acumulara una copia por ejecución.
+const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
+const GIT_PUBLISHES = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}`;
 const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
@@ -175,7 +178,10 @@ export const NEXT_TIME_BUDGET_MS = 10_000;
 export const HANDLERS = Object.freeze({
   context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
-  git: { file: "claude-git-guard.mjs", template: "claude-git-guard.mjs" },
+  // La misma decisión que en Codex (PX2, 1.8.0): `match` y `matchAgent` sólo evitan arrancar la CLI en lo que no le concierne,
+  // y en el run de un agente le concierne también el Git que muta y quitarse sus protecciones.
+  git: { file: "claude-git-guard.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "claude"], timeout: 30,
+    match: GIT_PUBLISHES, matchAgent: `\\bgit\\b|${GH_ORDER}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -552,7 +558,7 @@ async function renderHandlers(root) {
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "")
+      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", definition.matchAgent ?? definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
         .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV) };
   }
@@ -753,31 +759,32 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     mcp_server_removed: Boolean(mcp),
     native_profiles: profiles };
   if (!apply) return result;
-
-  if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
-  await syncNativeProfiles(root, { apply: true });
-  await mkdir(paths.hooks, { recursive: true });
-  for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
-  await mkdir(dirname(paths.local), { recursive: true });
-  await writeJsonAtomic(paths.local, next);
-  await mkdir(memorySettings(root).autoMemoryDirectory, { recursive: true });
-  await mkdir(dirname(paths.codexHooks), { recursive: true });
-  await writeJsonAtomic(paths.codexHooks, codexHooks);
-  if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
-  if (cleanedShared && result.shared_settings.nilo_entries_removed) {
-    if (Object.keys(cleanedShared).length) await writeJsonAtomic(paths.shared, cleanedShared);
-    else await rm(paths.shared, { force: true });
-  }
-  await mkdir(dirname(paths.record), { recursive: true });
-  if (previous && previous !== savedStatusline) await writeJsonAtomic(paths.previousStatusline, previous);
-  if (savedChanged) {
-    if (Object.keys(previousSettings.claude).length || Object.keys(previousSettings.codex).length) {
-      await writeJsonAtomic(paths.previousSession, { ...previousSettings, saved_at: new Date().toISOString() });
-    } else await rm(paths.previousSession, { force: true });
-  }
-  // Lleva rutas de esta máquina: nunca va al repositorio.
-  await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
-  await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, settings: result.settings, written: writes, written_at: new Date().toISOString() });
+  await changingProtection(root, async () => {
+    if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
+    await syncNativeProfiles(root, { apply: true });
+    await mkdir(paths.hooks, { recursive: true });
+    for (const entry of Object.values(handlers)) await writeFile(entry.path, entry.content, "utf8");
+    await mkdir(dirname(paths.local), { recursive: true });
+    await writeJsonAtomic(paths.local, next);
+    await mkdir(memorySettings(root).autoMemoryDirectory, { recursive: true });
+    await mkdir(dirname(paths.codexHooks), { recursive: true });
+    await writeJsonAtomic(paths.codexHooks, codexHooks);
+    if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
+    if (cleanedShared && result.shared_settings.nilo_entries_removed) {
+      if (Object.keys(cleanedShared).length) await writeJsonAtomic(paths.shared, cleanedShared);
+      else await rm(paths.shared, { force: true });
+    }
+    await mkdir(dirname(paths.record), { recursive: true });
+    if (previous && previous !== savedStatusline) await writeJsonAtomic(paths.previousStatusline, previous);
+    if (savedChanged) {
+      if (Object.keys(previousSettings.claude).length || Object.keys(previousSettings.codex).length) {
+        await writeJsonAtomic(paths.previousSession, { ...previousSettings, saved_at: new Date().toISOString() });
+      } else await rm(paths.previousSession, { force: true });
+    }
+    // Lleva rutas de esta máquina: nunca va al repositorio.
+    await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
+    await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, settings: result.settings, written: writes, written_at: new Date().toISOString() });
+  });
   return result;
 }
 
@@ -801,28 +808,30 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
     statusline_restored: Boolean(previous?.statusLine), mcp_server_removed: Boolean(mcp),
     codex_removed: Boolean(codexHooks) || hasNiloSettings(codexConfig ?? "") };
   if (!apply) return result;
-  result.native_profiles_removed = (await removeNativeProfiles(root, [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS])).map((role) => `nilo-${role}`);
-  if (codexHooks) {
-    const hooks = withoutNiloHooks(codexHooks.hooks);
-    const rest = { ...codexHooks, hooks };
-    if (!Object.keys(hooks).length) delete rest.hooks;
-    if (Object.keys(rest).length) await writeJsonAtomic(paths.codexHooks, rest); else await rm(paths.codexHooks, { force: true });
-  }
-  if (codexConfig !== null) {
-    const keys = managedKeys(codexWrites(), written.codex);
-    const cleaned = withCodexSettings(codexConfig, removedSettings({ current: codexSettingValues(codexConfig, keys), written: written.codex, saved: saved.codex }));
-    if (cleaned.text) await writeFile(paths.codexConfig, cleaned.text, "utf8"); else await rm(paths.codexConfig, { force: true });
-  }
-  if (local) {
-    const keys = managedKeys(claudeWrites(root, modelProfile), written.claude);
-    const cleaned = withClaudeValues(withoutNiloEntries(local),
-      removedSettings({ current: claudeValues(local, keys), written: written.claude, saved: saved.claude }));
-    if (previous?.statusLine) cleaned.statusLine = previous.statusLine;
-    await writeJsonAtomic(paths.local, cleaned);
-  }
-  if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
-  await rm(paths.previousStatusline, { force: true });
-  await rm(paths.previousSession, { force: true });
-  await rm(paths.record, { force: true });
+  await changingProtection(root, async () => {
+    result.native_profiles_removed = (await removeNativeProfiles(root, [...DELEGATE_ROLE_IDS, ...RETIRED_ROLE_IDS])).map((role) => `nilo-${role}`);
+    if (codexHooks) {
+      const hooks = withoutNiloHooks(codexHooks.hooks);
+      const rest = { ...codexHooks, hooks };
+      if (!Object.keys(hooks).length) delete rest.hooks;
+      if (Object.keys(rest).length) await writeJsonAtomic(paths.codexHooks, rest); else await rm(paths.codexHooks, { force: true });
+    }
+    if (codexConfig !== null) {
+      const keys = managedKeys(codexWrites(), written.codex);
+      const cleaned = withCodexSettings(codexConfig, removedSettings({ current: codexSettingValues(codexConfig, keys), written: written.codex, saved: saved.codex }));
+      if (cleaned.text) await writeFile(paths.codexConfig, cleaned.text, "utf8"); else await rm(paths.codexConfig, { force: true });
+    }
+    if (local) {
+      const keys = managedKeys(claudeWrites(root, modelProfile), written.claude);
+      const cleaned = withClaudeValues(withoutNiloEntries(local),
+        removedSettings({ current: claudeValues(local, keys), written: written.claude, saved: saved.claude }));
+      if (previous?.statusLine) cleaned.statusLine = previous.statusLine;
+      await writeJsonAtomic(paths.local, cleaned);
+    }
+    if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
+    await rm(paths.previousStatusline, { force: true });
+    await rm(paths.previousSession, { force: true });
+    await rm(paths.record, { force: true });
+  });
   return result;
 }
