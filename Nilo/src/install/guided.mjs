@@ -18,7 +18,8 @@ async function guidedRunner(executable, args) {
   if (direct.available || process.platform !== "win32" || !["npm", "codex", "claude", "nilo"].includes(executable)) return direct;
   // npm and some agent installations expose only a .cmd shim on Windows. The
   // command and arguments are constants, never values supplied by the UI.
-  return fixedCommandRunner(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `${executable}.cmd --version`]);
+  const { failure: _, ...shim } = await fixedCommandRunner(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `${executable}.cmd --version`]);
+  return shim; // cmd arranca siempre: que falle suele ser que el .cmd no está.
 }
 
 async function probeSession(id) {
@@ -53,15 +54,16 @@ async function probeApp(protocol, { platform = process.platform } = {}) {
 export async function inspectGuidedRequirements({ runner = guidedRunner, sessionProbe = probeSession, appProbe = probeApp, platform = process.platform } = {}) {
   const environment = await inspectEnvironment({ runner });
   const providers = guidedProviders(platform);
+  const seen = (found) => ({ state: found.available ? "available" : found.failure ? "broken" : "missing", version: found.version ?? null, ...(found.failure ? { failure: found.failure } : {}) });
   const tool = async (id) => {
     const found = await runner(id, ["--version"]);
-    return [id, { state: found.available ? "available" : "missing", version: found.version ?? null }];
+    return [id, seen(found)];
   };
   const agent = async (provider) => {
     // Una app trae su agente y su cuenta: se detecta su instalación; su sesión no se puede comprobar desde fuera.
     if (provider.kind === "app") return [provider.id, { state: (await appProbe(provider.protocol, { platform })) ? "available" : "missing", version: null, session: "unverifiable" }];
     const found = await runner(provider.command, ["--version"]);
-    return [provider.id, { state: found.available ? "available" : "missing", version: found.version ?? null,
+    return [provider.id, { ...seen(found),
       session: found.available ? await sessionProbe(provider.id) : "unknown" }];
   };
   const results = await Promise.all([tool("npm"), tool("nilo"), ...providers.map(agent)]);

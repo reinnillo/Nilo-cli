@@ -286,7 +286,7 @@ const FORMS = Object.freeze({
     { pairs: [[t("ficheros"), result.dryRun ? null : plural(result.created.length, t("nuevo"), t("nuevos"))], [t("sin tocar"), result.preserved.length || null], [t("reemplazados"), some(result.replaced)?.join(", ")], [t("actualizados"), some(result.updated)?.join(", ")],
       [t("control de versiones"), plan.scm === "none" ? t("ninguno: Nilo guarda sus propias instantáneas") : null]] },
     ...(result.preservedInstructions ?? []).map((entry) => ({ status: "info", text: t`Tus instrucciones de ${entry.path} se conservan${entry.preserved_at ? t` en ${entry.preserved_at}` : ""}` })),
-    ...(environment?.missing ?? []).map((entry) => ({ status: "warn", text: `${entry.tool} ${entry.state === "unsupported" ? t("tiene una versión no soportada") : t("no está")}: ${entry.why}. ${entry.remedy}` })),
+    ...(environment?.missing ?? []).map((entry) => ({ status: "warn", text: `${entry.tool} ${entry.state === "unsupported" ? t("tiene una versión no soportada") : entry.state === "broken" ? t("no arranca") : t("no está")}: ${entry.why}. ${entry.remedy}` })),
     ready?.ok === false ? { status: "warn", text: t`Antes del primer encargo: ${ready.detail}` } : null,
     ready?.ok === false ? { next: ready.command, text: t("La orden:") } : null,
     result.dryRun ? { next: "nilo init", text: t("Nada se ha escrito. Para instalarlo:") } : t("Abre Claude Code o Codex en esa carpeta y pídele lo que quieras hacer. Si quieres que antes conozca el proyecto, pídele que lo explore."),

@@ -42,14 +42,19 @@ export function safeEnvironment(platform = process.platform, env = process.env) 
   return platform === "win32" ? safe : { ...safe, HOME: env.HOME || homedir() };
 }
 
-/** Ejecuta un detector fijo y devuelve si respondió y su versión, sin la salida. */
+/**
+ * Ejecuta un detector fijo y devuelve si respondió y su versión, sin la salida. Uno que está pero no arranca (el Node
+ * de nvm sin una biblioteca del sistema) no es uno que falta: `failure` trae lo último que dijo (LNX1, 1.8.0).
+ */
 export function fixedCommandRunner(executable, args, { platform = process.platform, env = process.env } = {}) {
   return new Promise((resolveRun) => {
-    const child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: safeEnvironment(platform, env), cwd: tmpdir() });
+    const child = spawn(executable, args, { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: safeEnvironment(platform, env), cwd: tmpdir() });
     let stdout = "";
+    let stderr = "";
     child.stdout?.on("data", (chunk) => { if (stdout.length < 128) stdout += String(chunk).slice(0, 128 - stdout.length); });
+    child.stderr?.on("data", (chunk) => { stderr = (stderr + chunk).slice(-2_000); });
     child.once("error", () => resolveRun({ available: false }));
-    child.once("close", (code) => resolveRun({ available: code === 0, version: /v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?/.exec(stdout.trim())?.[0] ?? null }));
+    child.once("close", (code) => resolveRun({ available: code === 0, ...(code === 0 ? {} : { failure: stderr.trim().split("\n").at(-1).trim().slice(-200) || t`código ${code}` }), version: /v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?/.exec(stdout.trim())?.[0] ?? null }));
   });
 }
 
@@ -72,10 +77,10 @@ export async function inspectEnvironment({ scm = "git", runner = fixedCommandRun
   const missing = [];
   for (const [id, tool] of Object.entries(TOOLS)) {
     const result = await runner(...tool.command);
-    const state = !result?.available ? "missing" : id === "node" && !nodeSupported(result.version) ? "unsupported" : "available";
-    tools[id] = { state, version: result?.version ?? null };
+    const state = !result?.available ? (result?.failure ? "broken" : "missing") : id === "node" && !nodeSupported(result.version) ? "unsupported" : "available";
+    tools[id] = { state, version: result?.version ?? null, ...(state === "broken" ? { failure: result.failure } : {}) };
     if (state === "available" || (id === "git" && scm === "none")) continue;
-    missing.push({ tool: id, state, why: tool.why, remedy: tool.remedy });
+    missing.push({ tool: id, state, why: tool.why, remedy: state === "broken" ? t`está instalada, pero no arranca. El sistema dice: ${result.failure}` : tool.remedy });
   }
   return { schema_version: "1.0.0", tools, missing };
 }

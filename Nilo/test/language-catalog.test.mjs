@@ -29,7 +29,12 @@ function said(area) {
   }
   if (area === "desktop") {
     const html = read("desktop/index.html").replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
-    for (const [, inside, label] of html.matchAll(/>([^<>]*[A-Za-zÁ-ú][^<>]*)<|aria-label="([^"]+)"/g)) texts.set((inside ?? label).trim().replaceAll("&amp;", "&"), "desktop/index.html");
+    for (const [, inside, label] of html.matchAll(/>([^<>]*[A-Za-zÁ-ú][^<>]*)<|aria-label="([^"]+)"/g)) {
+      const text = (inside ?? label).trim().replaceAll("&amp;", "&");
+      // La ventana busca el texto ya leído por el navegador: con otra entidad no lo encontraría en el catálogo.
+      assert.doesNotMatch(text, /&#?\w+;/, "escríbelo sin entidades");
+      texts.set(text, "desktop/index.html");
+    }
   }
   return texts;
 }

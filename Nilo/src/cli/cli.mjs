@@ -164,7 +164,7 @@ function printInstall(plan, result, environment, ready, { chat = false } = {}) {
   if (!environment) return;
   const { missing } = environment;
   console.log(t`ENTORNO: ${missing.length ? t`falta ${missing.length}` : t("completo")}`);
-  for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? t("versión no soportada") : t("no está")}): ${entry.why}; ${entry.remedy}`);
+  for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? t("versión no soportada") : entry.state === "broken" ? t("no arranca") : t("no está")}): ${entry.why}; ${entry.remedy}`);
 }
 
 export async function runCli(args) {

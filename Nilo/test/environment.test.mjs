@@ -36,6 +36,20 @@ test("el entorno dice cada herramienta que falta o no se soporta, con su uso y c
   }
 });
 
+// LNX1 (1.8.0): el Node de nvm sin una biblioteca del sistema salía como «no está», y quien lo acababa de instalar no tenía salida.
+test("LNX1: una herramienta que está pero no arranca no se da por ausente, y se dice qué responde el sistema", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-roto-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const tool = join(parent, "programa.mjs");
+  await writeFile(tool, 'console.error("aviso previo\\nlibatomic.so.1: cannot open shared object file"); process.exitCode = 127;');
+  const broken = await fixedCommandRunner(process.execPath, [tool]);
+  assert.deepEqual([broken.available, broken.failure], [false, "libatomic.so.1: cannot open shared object file"]);
+  assert.deepEqual(await fixedCommandRunner(join(parent, "no-existe"), []), { available: false }, "lo que no está sigue siendo lo que no está");
+  const report = await inspectEnvironment({ runner: respuestas({ node: broken }) });
+  assert.deepEqual([report.tools.node.state, report.missing[0].state], ["broken", "broken"]);
+  assert.match(report.missing[0].remedy, /no arranca.*libatomic\.so\.1/);
+});
+
 // GT1 (1.8.0): los informes de fallos se quedan en el equipo desde 1.0.22, y el aviso seguía diciendo que gh los abría.
 test("GT1: que falte gh se dice con lo que hoy se hace con ella", async () => {
   const { why } = (await inspectEnvironment({ runner: respuestas({}) })).missing.find((entry) => entry.tool === "gh");

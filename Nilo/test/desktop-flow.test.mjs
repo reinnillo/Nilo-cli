@@ -242,3 +242,25 @@ test("en Windows la app de Claude es la vía por defecto: exige la app, no el CL
   assert.deepEqual(copied, ["C:\Proyectos\tienda", "petición"]);
   assert.equal(launched, false);
 });
+
+test("mientras se comprueba el equipo, los botones de la página se ven apagados, y después responden", async () => {
+  const missing = { state: "missing" };
+  let answer;
+  const nodes = await screen({ requirements: () => new Promise((resolve) => { answer = () => resolve({ platform: "linux", node: missing, npm: missing, git: missing, nilo: missing, requiredNiloVersion: "1.2.0" }); }) });
+  const checking = nodes["#next"].onclick();
+  await new Promise(setImmediate);
+  assert.equal(find(nodes["#content"], "Obtener Node.js").disabled, true, "pulsarlo ahora no haría nada, y se nota");
+  answer(); await checking;
+  assert.equal(find(nodes["#content"], "Obtener Node.js").disabled, false);
+  await find(nodes["#content"], "Obtener Node.js").onclick();
+  assert.ok(find(nodes["#content"], "nvm install --lts"));
+});
+
+test("un Node que está pero no arranca lo dice, con lo que responde el sistema, y no deja seguir", async () => {
+  const missing = { state: "missing" };
+  const nodes = await screen({ requirements: async () => ({ platform: "linux", node: { state: "broken", version: null, failure: "libatomic.so.1: cannot open shared object file" }, npm: missing, git: missing, nilo: missing, requiredNiloVersion: "1.2.0" }) });
+  await nodes["#next"].onclick();
+  assert.ok(find(nodes["#content"], "No arranca"));
+  assert.ok(find(nodes["#content"], "Está instalado, pero no arranca. El sistema dice: libatomic.so.1: cannot open shared object file"));
+  assert.equal(nodes["#next"].disabled, true);
+});

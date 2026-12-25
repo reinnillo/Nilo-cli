@@ -24,7 +24,7 @@
  "Conoce qué es Nilo y qué puedes hacer.": "Learn what Nilo is and what you can do.",
  "Conservar": "Keep",
  "Continuar  →": "Continue  →",
- "Continuar &nbsp; →": "Continue &nbsp; →",
+ "Continuar →": "Continue →",
  "Control de versiones ": "Version control ",
  "Copiar la ruta de la carpeta": "Copy the folder path",
  "Copiar petición": "Copy request",
@@ -50,6 +50,7 @@
  "Eliminar": "Delete",
  "En Linux, instala Node.js con nvm, el gestor que propone nodejs.org. Abre una terminal y ejecuta:": "On Linux, install Node.js with nvm, the manager nodejs.org suggests. Open a terminal and run:",
  "Esta carpeta está dentro de otro proyecto con Git. Elige la carpeta principal de ese proyecto o selecciona «Instantáneas de Nilo (sin Git)».": "This folder is inside another Git project. Choose that project's main folder or select \"Nilo snapshots (no Git)\".",
+ "Está instalado, pero no arranca. El sistema dice: {0}": "It's installed but doesn't start. The system says: {0}",
  "Etapas": "Stages",
  "Finalizar": "Finish",
  "Gracias. Lo ves y lo paras cuando quieras con: nilo improve": "Thanks. You can see it and stop it whenever you like with: nilo improve",
@@ -73,6 +74,7 @@
  "Nilo te guía paso a paso para dejar todo listo y crear tu proyecto con IA.": "Nilo guides you step by step to get everything ready and create your project with AI.",
  "Nilo {0} instalado y comprobado.": "Nilo {0} installed and checked.",
  "Nilo – Instalador": "Nilo – Installer",
+ "No arranca": "Doesn't start",
  "No detectado": "Not detected",
  "No encontramos la app de Claude en este equipo. Descárgala con el botón de abajo, instálala y pulsa «Comprobar de nuevo».": "We didn't find the Claude app on this computer. Download it with the button below, install it and click \"Check again\".",
  "No encontramos una terminal en este equipo. Abre una y escribe: nilo account:connect NOMBRE": "We didn't find a terminal on this computer. Open one and type: nilo account:connect NAME",
@@ -129,5 +131,5 @@
  "¿Quieres ayudar a mejorar Nilo? Cuando falle, {0} sabrá qué error fue y podrá arreglarlo. Nunca lleva nada de tu proyecto. Esto es todo lo que se enviaría hoy:": "Want to help improve Nilo? When it fails, {0} will know which error it was and can fix it. It never carries anything from your project. This is everything that would be sent today:",
  "¿Tienes más de una cuenta de {0}? Puedes conectar las demás y cambiar de una a otra sin volver a iniciar sesión. Si sólo tienes una, no hagas nada.": "Do you have more than one {0} account? You can connect the others and switch between them without signing in again. If you only have one, don't do anything.",
  "Órdenes copiadas.": "Commands copied.",
- "← &nbsp;Anterior": "← &nbsp;Back"
+ "← Anterior": "← Back"
 }

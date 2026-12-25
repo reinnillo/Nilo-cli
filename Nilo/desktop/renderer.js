@@ -18,10 +18,12 @@ const isApp = () => report?.providers?.find(({ id }) => id === provider)?.kind =
 const labels = [t("Bienvenida"), t("Requisitos"), t("Agente y cuenta"), t("Proyecto"), t("Revisa los cambios"), t("Primera exploración")];
 const groupFor = [0, 1, 1, 2, 2, 3];
 const say = (text = "") => { message.textContent = text; };
-const button = (label, action) => { const node = document.createElement("button"); node.className = "inline"; node.textContent = label; node.onclick = () => run(action); return node; };
+// Mientras algo está en marcha, los botones de la página se ven apagados: pulsarlos no haría nada.
+let inline = [];
+const button = (label, action) => { const node = document.createElement("button"); node.className = "inline"; node.textContent = label; node.onclick = () => run(action); inline.push(node); return node; };
 const run = async (action) => {
   if (busy) return;
-  busy = true; next.disabled = true; back.disabled = true; say();
+  busy = true; updateButtons(); say();
   try { await action(); } catch (error) {
     const messages = {
       NILO_REPOSITORY_ROOT_REQUIRED: t("Esta carpeta está dentro de otro proyecto con Git. Elige la carpeta principal de ese proyecto o selecciona «Instantáneas de Nilo (sin Git)»."),
@@ -32,24 +34,25 @@ const run = async (action) => {
   finally { busy = false; updateButtons(); }
 };
 function updateButtons() {
+  for (const node of inline) node.disabled = busy;
   back.disabled = busy || step === 0 || step === 5;
   next.disabled = busy || (step === 1 && (!report || report.node.state !== "available" || report.npm.state !== "available" || report.nilo.version !== report.requiredNiloVersion))
     || (step === 2 && report?.[provider]?.state !== "available") || (step === 3 && !project);
   next.textContent = step === 5 ? t("Finalizar") : step === 4 ? t("Confirmar y preparar →") : t("Continuar  →");
 }
-function row(title, description, state, version) {
+function row(title, description, { state, version, failure }) {
   const el = document.createElement("div"); el.className = `row${state === "available" ? " good" : ""}`;
   const body = document.createElement("div"); const name = document.createElement("strong"); const detail = document.createElement("small");
-  name.textContent = title; detail.textContent = description; body.append(name, detail);
+  name.textContent = title; detail.textContent = state === "broken" ? t`Está instalado, pero no arranca. El sistema dice: ${failure}` : description; body.append(name, detail);
   const badge = document.createElement("span"); badge.className = "badge";
-  badge.textContent = state === "available" ? `✓ ${version || t("Detectado")}` : state === "unsupported" ? t("Versión incompatible") : t("No detectado");
+  badge.textContent = state === "available" ? `✓ ${version || t("Detectado")}` : state === "unsupported" ? t("Versión incompatible") : state === "broken" ? t("No arranca") : t("No detectado");
   el.append(body, badge); return el;
 }
 function render() {
   const group = groupFor[step];
   document.querySelectorAll(".progress li").forEach((el, i) => { el.classList.toggle("active", i === group); el.classList.toggle("done", i < group); el.querySelector("span").textContent = i < group ? "✓" : String(i + 1); });
   document.querySelectorAll(".sections > div").forEach((el, i) => el.classList.toggle("active", i === group));
-  content.replaceChildren();
+  content.replaceChildren(); inline = [];
   const heading = document.createElement("h2"); heading.textContent = step === 5 && preview?.operation === "upgrade" ? t("Proyecto actualizado") : labels[step]; content.append(heading);
   const paragraph = (text, className = "") => { const p = document.createElement("p"); p.textContent = text; p.className = className; content.append(p); return p; };
   const actions = () => { const a = document.createElement("div"); a.className = "actions"; content.append(a); return a; };
@@ -59,10 +62,10 @@ function render() {
   } else if (step === 1) {
     paragraph(t("Revisamos las herramientas de tu computador. Si instalas algo, vuelve a comprobarlo."));
     if (report) {
-      content.append(row("Node.js", t`Ejecuta Nilo (versión ${report.nodeRequirement})`, report.node.state, report.node.version));
-      content.append(row("npm", t("Permite instalar el programa Nilo y otras herramientas"), report.npm.state, report.npm.version));
-      content.append(row("Nilo", t`Se necesita la versión ${report.requiredNiloVersion} para el agente${report.nilo.version ? t`; detectada: ${report.nilo.version}` : ""}`, report.nilo.version === report.requiredNiloVersion ? "available" : report.nilo.state === "available" ? "unsupported" : "missing", report.nilo.version));
-      content.append(row("Git", t("Opcional; Nilo también puede guardar instantáneas"), report.git.state, report.git.version));
+      content.append(row("Node.js", t`Ejecuta Nilo (versión ${report.nodeRequirement})`, report.node));
+      content.append(row("npm", t("Permite instalar el programa Nilo y otras herramientas"), report.npm));
+      content.append(row("Nilo", t`Se necesita la versión ${report.requiredNiloVersion} para el agente${report.nilo.version ? t`; detectada: ${report.nilo.version}` : ""}`, { ...report.nilo, state: report.nilo.version === report.requiredNiloVersion ? "available" : report.nilo.state === "available" ? "unsupported" : report.nilo.state }));
+      content.append(row("Git", t("Opcional; Nilo también puede guardar instantáneas"), report.git));
     } else paragraph(t("Todavía no se ha completado la comprobación."));
     const linux = report?.platform === "linux";
     const a = actions(); a.append(button(t("Comprobar de nuevo"), check), button(t("Obtener Node.js"), async () => { if (linux) { showNodeSteps = true; render(); } else await api.source("node"); }));
@@ -86,13 +89,13 @@ function render() {
     const label = providerLabel(); const found = report?.[provider];
     if (isApp()) {
       if (found) content.append(row(label, found.state !== "available" ? t("No encontramos la app de Claude en este equipo. Descárgala con el botón de abajo, instálala y pulsa «Comprobar de nuevo».")
-        : t("Instalada. Al abrirla te pedirá iniciar sesión con tu cuenta de Claude; desde aquí no se puede comprobar."), found.state, found.version));
+        : t("Instalada. Al abrirla te pedirá iniciar sesión con tu cuenta de Claude; desde aquí no se puede comprobar."), found));
       actions().append(button(t("Descargar la app de Claude"), () => api.source(provider)), button(t("Comprobar de nuevo"), check));
       paragraph(t("La app de Claude trae dentro todo lo necesario para trabajar con Nilo: no necesitas la terminal. Si prefieres trabajar en la terminal, elige «Claude Code (terminal)» en la lista. Tu cuenta puede tener costes o límites de uso."), "notice");
     } else {
     if (found) content.append(row(label, found.state !== "available" ? t`No encontramos ${label}. Instálalo con el botón de abajo y pulsa «Comprobar de nuevo» si hace falta.`
       : found.session === "credentials-present" ? t("Instalado, con una sesión iniciada. El acceso y el saldo de tu cuenta no se pueden comprobar desde aquí.")
-      : t("Instalado. No pudimos comprobar si has iniciado sesión: si al abrirlo te lo pide, entra con tu cuenta."), found.state, found.version));
+      : t("Instalado. No pudimos comprobar si has iniciado sesión: si al abrirlo te lo pide, entra con tu cuenta."), found));
     const a = actions();
     if (found && found.state !== "available" && report?.npm.state === "available") a.append(button(t`Instalar ${label}`, async () => {
       say(t`Si aceptas, se instalará ${label}; espera a que termine.`);

@@ -392,6 +392,7 @@
  "nilo top te enseña cómo va, nilo help lo que puedes hacer y nilo completion activa el tabulador.": "nilo top shows you how it's going, nilo help what you can do, and nilo completion turns on Tab completion.",
  "ninguno: Nilo guarda sus propias instantáneas": "none: Nilo keeps its own snapshots",
  "ningún paso del flujo leía el catálogo de conectores: un servicio externo lo usa la prueba o el proyecto con sus propias credenciales": "no step of the flow read the connector catalog: an external service is used by the test or the project with its own credentials",
+ "no arranca": "doesn't start",
  "no empieza por nilo: {0}": "doesn't start with nilo: {0}",
  "no está": "not found",
  "no hay aprobaciones de ejecución que reatar: la aceptación y las validaciones {0}": "there are no execution approvals to rebind: acceptance and validations {0}",

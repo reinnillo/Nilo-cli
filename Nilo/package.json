@@ -86,6 +86,13 @@
     "directories": {
       "output": "../artifacts/desktop"
     },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "appImage": {
+      "artifactName": "nilo-${version}-linux-${arch}.${ext}",
+      "category": "Development"
+    },
     "files": [
       "desktop/**/*",
       "src/**/*",
