@@ -98,6 +98,10 @@ async function expiredEntries(root, area, known) {
     if (owner && (known.open.has(owner) || (known.closed.get(owner) ?? 0) > cutoff)) return;
     expired.push({ path, bytes, ...(except.length ? { except } : {}), auto: area.type === "derived" || Boolean(owner && known.closed.has(owner)) });
   };
+  if (area.name === "metrics") {
+    for (const entry of await children(join(runtime, "metrics", "reads"))) await consider(`metrics/reads/${entry.name}`, { unit: null });
+    return expired;
+  }
   if (area.name === "external") {
     const entries = await children(join(runtime, "external")); const archived = archivedIds(entries);
     for (const entry of entries.filter((candidate) => candidate.isDirectory() && archived.has(candidate.name))) {
@@ -143,7 +147,7 @@ async function plan(root, { now, only = null }) {
       named.push({ name: entry.name, bytes, why: area ? area.label : "no es de Nilo: alguien lo dejó ahí", cited: known.isCited(entry.name) });
       continue;
     }
-    const removes = area.keep === "days" && entry.isDirectory() ? await expiredEntries(root, area, known) : area.keep === "last" ? await oldBackups(root, known) : [];
+    const removes = ["days", "summary"].includes(area.keep) && entry.isDirectory() ? await expiredEntries(root, area, known) : area.keep === "last" ? await oldBackups(root, known) : [];
     areas.push({ area, name: entry.name, bytes, removes });
   }
   return { areas, named };
@@ -186,10 +190,10 @@ export async function cleanRuntime({ project = ".", apply = false, names = [], n
     const total = [...areas, ...named].reduce((sum, entry) => sum + entry.bytes, 0);
     const report = { schema_version: "1.0.0", applied: apply, total: sizeText(total), total_bytes: total,
       areas: areas.filter((entry) => entry.bytes).sort((left, right) => right.bytes - left.bytes).map((entry) => {
-        const own = entry.area.name === "metrics" ? { count: metrics.usage.lines + metrics.stages.lines, bytes: freedMetrics } : { count: entry.removes.length, bytes: entry.removes.reduce((sum, item) => sum + item.bytes, 0) };
+        const own = entry.area.name === "metrics" ? { count: metrics.usage.lines + metrics.stages.lines + entry.removes.length, bytes: freedMetrics + entry.removes.reduce((sum, item) => sum + item.bytes, 0) } : { count: entry.removes.length, bytes: entry.removes.reduce((sum, item) => sum + item.bytes, 0) };
         return { name: entry.name, what: entry.area.label, type: entry.area.type, size: sizeText(entry.bytes), bytes: entry.bytes, keep: KEEP_RULES[entry.area.keep],
           ...(own.count ? { removes: { count: own.count, size: sizeText(own.bytes), bytes: own.bytes,
-            why: WHY[entry.area.keep] ?? `medidas repetidas, y tiempos de más de ${RETENTION_DAYS} días, que quedan resumidos por mes`,
+            why: WHY[entry.area.keep] ?? `medidas repetidas, lo que leyó cada agente hace más de ${RETENTION_DAYS} días y los tiempos de entonces, que quedan resumidos por mes`,
             ...(entry.removes.length ? { first: entry.removes.slice(0, 3).map((item) => `.Nilo/runtime/${item.path}`) } : {}) } } : {}) };
       }),
       ...(named.length ? { only_if_named: named.sort((left, right) => right.bytes - left.bytes).map(({ name, bytes: size, why, cited }) => ({ name, size: sizeText(size), bytes: size, why, ...(cited ? { kept: "lo nombra un hallazgo, una nota o el plan abierto" } : {}) })) } : {}) };

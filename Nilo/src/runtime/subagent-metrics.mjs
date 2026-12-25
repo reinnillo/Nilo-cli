@@ -6,6 +6,7 @@ import { lastModel, responseUsage } from "#runtime/transcript-usage";
 import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { getWorkItem } from "#work/work-items";
+import { recordReads, summarizeReads, transcriptReads, withReadFiles } from "#runtime/transcript-reads";
 import { recordTranscriptTiming } from "#runtime/transcript-timing";
 import { sessionAccount } from "#autonomy/machine";
 
@@ -122,7 +123,7 @@ export async function recordSubagentMetrics({ project = ".", input = {}, known =
       executor: `${delegation.executor?.provider ?? "claude"}:${delegation.executor?.surface ?? "subagent"}` } : {}),
     expected_model: delegation?.model ?? null, model_source: delegation?.model_source ?? null,
     model_mismatch: modelMismatch("claude", delegation?.model, measured.model),
-    stops: (previous?.stops ?? 0) + 1, ...measured });
+    stops: (previous?.stops ?? 0) + 1, ...measured, ...(agentId ? { reads: await recordReads(root, `agent:${agentId}`, transcriptReads(transcript.split("\n"), { provider: "claude", root })) } : {}) });
   return { recorded: true, line };
 }
 
@@ -168,6 +169,8 @@ function aggregate(lines) {
 export async function summarizeSubagentMetrics({ project = ".", since, role } = {}) {
   const root = await resolveProject(project);
   const lines = await readSubagentMetrics(root, { since, role });
+  // Lo que se relee (X0, 1.8.0) se ve también entre la sesión y los agentes que lanza.
+  const reads = summarizeReads(await withReadFiles(root, [...lines, ...(role ? [] : await readUsage(root, { since, source: "session" }))]));
   const group = (key) => {
     const groups = new Map();
     for (const line of lines) {
@@ -177,5 +180,5 @@ export async function summarizeSubagentMetrics({ project = ".", since, role } = 
     return Object.fromEntries([...groups.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([name, entries]) => [name, aggregate(entries)]));
   };
   return { source: ".Nilo/runtime/metrics/usage.jsonl", ...(since ? { since } : {}), ...(role ? { role } : {}),
-    total: aggregate(lines), by_role: group("role"), by_type: group("agent_type") };
+    total: aggregate(lines), by_role: group("role"), by_type: group("agent_type"), ...(reads.agents ? { reads } : {}) };
 }

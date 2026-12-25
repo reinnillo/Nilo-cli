@@ -915,6 +915,7 @@ Uso:
     Resumen de las metricas de cada subagente (duracion, turnos, herramientas, tokens y contexto pico) por rol de
     Nilo y por tipo, desde el registro de consumo (.Nilo/runtime/metrics/usage.jsonl). Las registra el hook SubagentStop; no limitan nada.
     Un subagente cuenta una vez aunque se detenga y se reanude: gana su ultima parada (stops dice cuantas).
+    reads: que ficheros lee cada rol, lo que vuelve a leer y lo que ya habia leido otro agente de su unit o su sesion.
   nilo write:gate --path PATH [--agent-id ID] [--session-id ID] [--project PATH]
     Uso interno del hook PreToolUse de escritura: el veredicto sobre la ruta para el agente del hook. Quien trabaja una
     unit escribe en su reserva y, fuera de toda reserva viva, la extiende; la reserva de otra unit se deniega con su dueno.
