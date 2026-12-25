@@ -15,7 +15,7 @@ test("la documentación distribuida cubre actualización privada y no entrega cr
   assert.match(organization, /SHA-256/);
   assert.match(organization, /upgrade:rollback/);
   // U1 (1.0.22): la release publica en npm el tarball verificado y comprueba los bytes del registro.
-  assert.match(release, /npm publish \.\.\/artifacts\/nilo-cli-X\.Y\.Z\.tgz/);
+  assert.match(release, /npm publish \.\/artifacts\/nilo-cli-X\.Y\.Z\.tgz/);
   assert.match(release, /npm view nilo-cli@X\.Y\.Z dist\.integrity/);
   assert.match(release, /npm whoami/);
   assert.match(release, /no se pone en `package\.json`/);
@@ -69,7 +69,7 @@ test("cada portada permite instalar y comenzar antes de los detalles históricos
     assert.doesNotMatch(readme, /La calidad la garantizan/, file);
     assert.ok(readme.length < 12000, file);
     assert.ok(packageJson.files.includes(file), `${file} viaja en el paquete`);
-    for (const other of PORTADAS.filter((name) => name !== file)) assert.ok(readme.includes(`/Nilo/${other})`), `${file} enlaza a ${other}`);
+    for (const other of PORTADAS.filter((name) => name !== file)) assert.ok(readme.includes(`/blob/main/${other})`), `${file} enlaza a ${other}`);
   }
 });
 
@@ -94,7 +94,7 @@ test("la ficha de npm dice qué es, cómo buscarlo y dónde está su código", (
   assert.match(packageJson.description, /Claude Code and Codex/);
   for (const word of ["claude-code", "codex", "ai-agents", "agent-orchestration"]) assert.ok(packageJson.keywords.includes(word), word);
   assert.equal(new Set(packageJson.keywords).size, packageJson.keywords.length);
-  assert.deepEqual(packageJson.repository, { type: "git", url: "git+https://github.com/reinnillo/Nilo-cli.git", directory: "Nilo" });
+  assert.deepEqual(packageJson.repository, { type: "git", url: "git+https://github.com/reinnillo/Nilo-cli.git" });
   assert.match(packageJson.homepage, /^https:\/\/github\.com\/reinnillo\/Nilo-cli/);
   assert.equal(packageJson.bugs.url, "https://github.com/reinnillo/Nilo-cli/issues");
 });

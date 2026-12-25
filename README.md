@@ -2,7 +2,7 @@
 
 ![Nilo: your agents, working as a team. A pink axolotl wearing a purple bandana.](https://unpkg.com/nilo-cli@latest/assets/nilo-portada-en.png)
 
-**English** · [Español](https://github.com/reinnillo/Nilo-cli/blob/main/Nilo/README.es.md)
+**English** · [Español](https://github.com/reinnillo/Nilo-cli/blob/main/README.es.md)
 
 ### Your AI coding agents, working as a team. You say what you want; Nilo organizes it, checks it and shows you how it is going.
 

@@ -28,7 +28,7 @@ npm run verify:package
 npm run pack:artifact
 ```
 
-El último comando deja `../artifacts/nilo-cli-X.Y.Z.tgz`. Calcula su SHA-256 y entrega nombre, versión y checksum
+El último comando deja `artifacts/nilo-cli-X.Y.Z.tgz`. Calcula su SHA-256 y entrega nombre, versión y checksum
 juntos. Comprueba que su `package.json` y su `src/core/version.mjs` dicen `X.Y.Z` y que no contiene pruebas,
 metadatos de remotos, credenciales ni rutas hacia el producto productor. `verify:package` bloquea esos casos
 conocidos y cualquier referencia al canal privado de descarga, que ya nadie puede usar.
@@ -38,7 +38,7 @@ conocidos y cualquier referencia al canal privado de descarga, que ya nadie pued
 Publica el archivo verificado, no el árbol de trabajo:
 
 ```text
-npm publish ../artifacts/nilo-cli-X.Y.Z.tgz
+npm publish ./artifacts/nilo-cli-X.Y.Z.tgz
 ```
 
 `package.json` declara `publishConfig.access: public`. El código propio de Nilo se distribuye bajo MIT; `LICENSE` señala que los componentes de terceros conservan sus propias licencias. El campo de npm remite a ese archivo.
@@ -47,7 +47,7 @@ Después comprueba que el registro sirve los mismos bytes y que se instalan:
 
 ```text
 npm view nilo-cli@X.Y.Z dist.integrity
-node -e "const {createHash}=require('node:crypto');console.log('sha512-'+createHash('sha512').update(require('node:fs').readFileSync(process.argv[1])).digest('base64'))" ../artifacts/nilo-cli-X.Y.Z.tgz
+node -e "const {createHash}=require('node:crypto');console.log('sha512-'+createHash('sha512').update(require('node:fs').readFileSync(process.argv[1])).digest('base64'))" artifacts/nilo-cli-X.Y.Z.tgz
 npm install -g nilo-cli@X.Y.Z --prefix <directorio-temporal>
 ```
 

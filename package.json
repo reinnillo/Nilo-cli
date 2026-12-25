@@ -22,8 +22,7 @@
   "homepage": "https://github.com/reinnillo/Nilo-cli#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/reinnillo/Nilo-cli.git",
-    "directory": "Nilo"
+    "url": "git+https://github.com/reinnillo/Nilo-cli.git"
   },
   "bugs": {
     "url": "https://github.com/reinnillo/Nilo-cli/issues"
@@ -54,7 +53,7 @@
     "check": "npm run -s test && node ./bin/nilo.mjs --help",
     "verify:package": "node ./src/validation/package-verify.mjs",
     "verify:release-docs": "node ./src/validation/release-documentation.mjs",
-    "pack:artifact": "npm pack --pack-destination ../artifacts",
+    "pack:artifact": "node -e \"fs.mkdirSync('artifacts',{recursive:true})\" && npm pack --pack-destination artifacts",
     "prepack": "npm run --silent verify:package",
     "prepublishOnly": "npm run --silent verify:package && npm run --silent verify:release-docs && npm run --silent pack:artifact"
   },
@@ -84,7 +83,7 @@
       "main": "desktop/main.mjs"
     },
     "directories": {
-      "output": "../artifacts/desktop"
+      "output": "artifacts/desktop"
     },
     "toolsets": {
       "appimage": "1.0.3"

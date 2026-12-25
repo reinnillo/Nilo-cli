@@ -1,16 +1,7 @@
-# Generado en cualquier carpeta
+# Generado
 node_modules/
 *.tgz
+/artifacts/
 .coverage/
 .harness/
 .claude/
-
-# El entorno de trabajo sobre Nilo (no es parte de Nilo). Anclado a la raíz: un fichero con el mismo nombre dentro
-# de Nilo/ (p. ej. una plantilla CLAUDE.md o AGENTS.md) se versiona.
-/AGENTS.md
-/CLAUDE.md
-/pipeline/
-/scripts/
-/artifacts/
-/manual/
-/canal/
