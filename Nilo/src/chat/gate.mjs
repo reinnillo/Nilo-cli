@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "#agents/external-agents";
+import { readChatProject } from "#chat/projects";
 import { WALL_REAL, wallEnvironment } from "#chat/wall";
 
 /**
@@ -131,7 +132,7 @@ export async function destination({ verdict, cwd, wall, env }) {
 }
 
 /** Corre la orden que el propietario permitió, con su cuenta de GitHub, que se pide a `gh` fuera del encierro. */
-export async function perform({ order, wall, env, run = runCli }) {
+async function perform({ order, wall, env, run = runCli }) {
   const { code, stdout } = await run("gh", ["auth", "token", "--hostname", "github.com", ...(order.login ? ["--user", order.login] : [])], { env, timeoutMs: 20_000 });
   const token = stdout.trim();
   if (code !== 0 || !token) return { code: 1, stdout: "", stderr: `En este equipo no hay sesión de GitHub${order.login ? ` de ${order.login}` : ""}: el propietario la abre ahí con \`gh auth login\`.\n` };
@@ -140,6 +141,38 @@ export async function perform({ order, wall, env, run = runCli }) {
   // La clave no vuelve al agente ni aunque la orden la escriba.
   return { ...result, stdout: result.stdout.replaceAll(token, "***"), stderr: result.stderr.replaceAll(token, "***") };
 }
+
+/** Lo que recibe el agente en vez de un resultado. */
+export const noAnswer = (text) => ({ code: 1, stdout: "", stderr: `${text}\n` });
+
+/** Las órdenes de `git` y `gh` que usan la cuenta: ver `KINDS` en `#chat/approvals`. */
+export const githubOrder = Object.freeze({
+  programs: ["git", "gh"],
+
+  async prepare(asked, { root, env, wall }) {
+    const verdict = judge(asked);
+    if (verdict.refuse) return verdict;
+    const cwd = await insideProject(root, asked.cwd, verdict.folder);
+    if (!cwd) return refuse("Esa carpeta no es de este proyecto.");
+    const to = await destination({ verdict, cwd, wall, env });
+    if (to.refuse) return to;
+    const order = { program: asked.program, args: verdict.args, cwd, repository: to.repository, login: to.login };
+    const known = await readChatProject(root, env);
+    const free = verdict.reads && known.repository === to.repository && (known.login ?? null) === (to.login ?? null);
+    return { free, order: { ...order, ...(free ? { pinned: to.repository } : {}) }, command: shown(order), title: verdict.title,
+      details: [`${verdict.reads || verdict.verb === "fetch" || verdict.verb === "ls-remote" ? "De" : "En"} github.com/${to.repository}${to.login ? `, con la cuenta ${to.login}` : ""}.`,
+        ...(to.hooks ? ["Este proyecto corre un programa suyo al subir (pre-push), con tu cuenta a la vista."] : [])] };
+  },
+
+  async run(order, { env, wall, run }) {
+    // Lo que sólo consulta se acaba de juzgar.
+    if (!order.pinned) {
+      const to = await destination({ verdict: judge(order), cwd: order.cwd, wall, env });
+      if (to.repository !== order.repository || (to.login ?? null) !== (order.login ?? null)) return noAnswer("El destino cambió después de pedir el permiso. Pídelo otra vez.");
+    }
+    return perform({ order, wall, env, run });
+  },
+});
 
 const quoted = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 

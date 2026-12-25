@@ -358,7 +358,7 @@ async function converse(turn) {
   if (!batch) return false;
   const texts = [];
   for (const { text, granted } of batch.parts) {
-    texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder({ order: granted.order, wall: turn.wall, env })
+    texts.push(!granted ? text : grantedPrompt(granted, turn.wall.available ? await runOrder(granted.order, { root: turn.root, env, wall: turn.wall })
       : { code: 1, stdout: "", stderr: "Nilo no pudo ejecutarla: el encierro no arranca en este equipo." }));
   }
   batch.text = texts.join("\n\n");

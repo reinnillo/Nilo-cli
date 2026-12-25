@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { listConnections, withoutSecrets } from "#chat/connection";
 import { appendMessage, readConversation, updateConversation } from "#chat/conversation";
-import { destination, insideProject, judge, perform, shown, wellFormed } from "#chat/gate";
+import { destination, githubOrder, noAnswer as no, wellFormed } from "#chat/gate";
 import { readChatProject, updateChatProject } from "#chat/projects";
 import { unreadable } from "#chat/readable";
 import { redactUntrustedText } from "#core/untrusted-text";
@@ -37,30 +37,36 @@ export async function pinRepository({ root, wall, env }) {
   return found.repository ? updateChatProject(root, (project) => { project.repository ??= found.repository; project.login ??= found.login; }, env) : known;
 }
 
-const no = (text) => ({ code: 1, stdout: "", stderr: `${text}\n` });
+/**
+ * Las clases de orden que se pueden pedir. Cada una dice, sin saber de permisos, de
+ * conversaciones ni de canales:
+ *
+ * - `programs`: los que piden una así desde el encierro;
+ * - `prepare(petición, contexto)`: `{ refuse }`, o la `order` que correría, su `command`
+ *   tal como se enseña, su `title` y sus `details`; con `free`, corre sin preguntar;
+ * - `run(order, contexto)`: vuelve a comprobar que es lo que se enseñó, y la corre.
+ *
+ * El contexto es `{ root, env, wall }`, y `run`, con lo que se llama a otra CLI.
+ */
+const KINDS = Object.freeze({ github: githubOrder });
 
 /** Quien atiende la puerta de un turno: juzga la orden, pregunta si hace falta y la corre. */
 export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, pollMs = 500, run = undefined }) {
   return async (asked, gone) => {
-    if (!wellFormed(asked)) return no("Esa orden no se puede pedir desde el chat.");
-    const verdict = judge(asked);
-    if (verdict.refuse) return no(verdict.refuse);
-    const cwd = await insideProject(root, asked.cwd, verdict.folder);
-    if (!cwd) return no("Esa carpeta no es de este proyecto.");
-    const to = await destination({ verdict, cwd, wall: wall(), env });
-    if (to.refuse) return no(to.refuse);
-    const order = { program: asked.program, args: verdict.args, cwd, repository: to.repository, login: to.login };
-    const pinned = await readChatProject(root, env);
-    if (verdict.reads && pinned.repository === to.repository && (pinned.login ?? null) === (to.login ?? null)) return perform({ order: { ...order, pinned: to.repository }, wall: wall(), env, run });
-    const command = shown(order);
+    const [kind, { prepare }] = Object.entries(KINDS).find(([, { programs }]) => programs.includes(asked?.program)) ?? [null, {}];
+    if (!kind || !wellFormed(asked)) return no("Esa orden no se puede pedir desde el chat.");
+    const context = { root, env, wall: wall(), run };
+    const asking = await prepare(asked, context);
+    if (asking.refuse) return no(asking.refuse);
+    const { command, title, details } = asking;
+    const order = { kind, ...asking.order };
+    if (asking.free) return runOrder(order, context);
     // Por cualquiera de los canales por los que se le puede enseñar.
     const connections = await listConnections(env);
     const hidden = unreadable(command, (text) => connections.reduce(withoutSecrets, redactUntrustedText(text)));
     if (hidden) return no(hidden);
     const now = Date.now();
-    const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title: verdict.title, command, order, waiting: turnId,
-      details: [`${verdict.reads || verdict.verb === "fetch" || verdict.verb === "ls-remote" ? "De" : "En"} github.com/${to.repository}${to.login ? `, con la cuenta ${to.login}` : ""}.`,
-        ...(to.hooks ? ["Este proyecto corre un programa suyo al subir (pre-push), con tu cuenta a la vista."] : [])],
+    const approval = { id: `P-${randomBytes(4).toString("hex")}`, status: "pending", title, command, order, waiting: turnId, details,
       created_at: new Date(now).toISOString(), expires_at: new Date(now + APPROVAL_MS).toISOString() };
     await updateConversation(id, (conversation) => {
       // La misma orden pedida otra vez es el mismo permiso: el de antes ya no hace falta.
@@ -81,19 +87,14 @@ export function gatekeeper({ id, turnId, root, env, wall, waitMs = WAIT_MS, poll
         return read(conversation);
       }, env);
     }
-    if (status === "allowed") return runOrder({ order, wall: wall(), env, run });
+    if (status === "allowed") return runOrder(order, { ...context, wall: wall() });
     if (status === "pending") return { code: 75, stdout: "", stderr: "El propietario aún no contesta. La petición sigue en su chat: si la permite, Nilo ejecuta la orden y te llega el resultado. No la repitas; termina diciendo qué falta.\n" };
     return no(status === "denied" ? "El propietario no lo permite. No lo intentes de otra forma." : "El propietario escribió otra cosa en vez de permitirlo. No repitas la orden: termina y te llegará su mensaje.");
   };
 }
 
-/** Corre lo permitido si sigue yendo a donde el propietario leyó. */
-export async function runOrder({ order, wall, env, run }) {
-  const verdict = judge(order);
-  const to = await destination({ verdict, cwd: order.cwd, wall, env });
-  if (to.repository !== order.repository || (to.login ?? null) !== (order.login ?? null)) return no("El destino cambió después de pedir el permiso. Pídelo otra vez.");
-  return perform({ order, wall, env, run });
-}
+/** Corre lo permitido, si sigue siendo lo que el propietario leyó. */
+export const runOrder = (order, context) => KINDS[order.kind ?? "github"].run(order, context);
 
 /** Lo que el agente lee de una orden que se permitió cuando él ya había terminado. */
 export const grantedPrompt = (approval, { code, stdout, stderr }) => ["El propietario permitió esta orden y Nilo ya la ejecutó; no la repitas.", `$ ${approval.command}`, `Código de salida: ${code}`,
