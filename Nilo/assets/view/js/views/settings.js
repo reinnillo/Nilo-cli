@@ -88,8 +88,8 @@ function connectingCard({ value, busy }) {
 }
 
 /** Cada canal que se puede conectar, con lo que hay que saber antes. */
-const connectButtons = (chat) => chat.available.map(({ id, name }) => decision(`chat:connect/${id}`, { label: `Conectar ${name}`, name: "chat:connect", data: () => ({ channel: id }), done: "Vamos paso a paso",
-  effect: () => ["Te guío paso a paso; son unos minutos. Nilo sólo te hará caso a ti.", "El chat es de todo tu equipo: en cada proyecto decides si se puede trabajar desde ahí.", ...(chat.limit ? [`Por ahora, ${esc(chat.limit)}.`] : [])],
+const connectButtons = (chat) => chat.available.map(({ id, name, needs }) => decision(`chat:connect/${id}`, { label: `Conectar ${name}`, name: "chat:connect", data: () => ({ channel: id }), done: "Vamos paso a paso",
+  effect: () => [...(needs ? [`Esto ${esc(needs)}.`] : []), "Te guío paso a paso; son unos minutos. Nilo sólo te hará caso a ti.", "El chat es de todo tu equipo: en cada proyecto decides si se puede trabajar desde ahí.", ...(chat.limit ? [`Por ahora, ${esc(chat.limit)}.`] : [])],
   after: (result, ctx) => { acting.connecting.error = null; acting.connectingIs(result, ctx); return []; } })).join("");
 
 /** Contestar a la conexión a medias, o dejarla. */

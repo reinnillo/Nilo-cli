@@ -24,9 +24,10 @@ import { installedProjects, rememberProject } from "#autonomy/installed-projects
 import { OWNER, bareChannel, fullChannel, pushChannel } from "./support/fake-channels.mjs";
 import { nextcloudChannel } from "./support/fake-nextcloud.mjs";
 import { telegramChannel } from "./support/fake-telegram.mjs";
+import { webchatChannel } from "./support/fake-webchat.mjs";
 
 /** CH4 (1.7.5): la misma prueba para todos los canales, sepan hacer mucho o poco. */
-const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel, nextcloud: nextcloudChannel };
+const KINDS = { completo: fullChannel, "sin botones ni hilos": bareChannel, "que avisa él": pushChannel, telegram: telegramChannel, nextcloud: nextcloudChannel, webchat: webchatChannel };
 const HOUR = 3_600_000;
 
 async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
@@ -40,8 +41,8 @@ async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
     await writeJsonAtomic(join(root, ".Nilo", "config.json"), { schema_version: "1.0.0" });
     roots.push((await configureChatProject({ project: root, open: true, env })).project);
   }
-  const { channel, phone, data = { token: "clave-secreta-123" }, secret = ["token"], cursor = null } = await make(t);
-  const connection = await saveConnection({ id: channel.id, identity: "@bot", data, secret, owner: { ...OWNER }, connected_at: new Date().toISOString() }, env);
+  const { channel, phone, data = { token: "clave-secreta-123" }, secret = ["token"], cursor = null, owner = OWNER } = await make(t, { env });
+  const connection = await saveConnection({ id: channel.id, identity: "@bot", data, secret, owner: { ...owner }, connected_at: new Date().toISOString() }, env);
   // Lo que se habló al emparejar ya está leído.
   await saveChannelState(channel.id, { ...(await readChannelState(channel.id, env)), cursor }, env);
   const launched = [];
@@ -50,8 +51,13 @@ async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
   const serve = () => serveChannel(channel, connection, { env, now, options: { detach: async (args) => { launched.push(args.at(-1)); } } });
   let service = await serve();
   const push = channel.capabilities.inbound === "push";
+  // El que recibe tiene su puerta abierta mientras se escucha.
+  let open = new AbortController();
+  const listen = () => { open = new AbortController(); if (push) (async (signal) => { while (!signal.aborted) await service.receive({ signal }).catch(() => new Promise((done) => { setTimeout(done, 5); })); })(open.signal); };
+  listen();
+  t.after(() => open.abort());
   /** Una vuelta entera: lo que llega se atiende y lo que hay que mandar sale. */
-  const turn = async () => { await (push ? service.arrive(phone.inbox.splice(0)) : service.receive({ signal: new AbortController().signal })); await service.deliver(); };
+  const turn = async () => { await (push ? phone.flush() : service.receive({ signal: new AbortController().signal })); await service.deliver(); };
   const only = async () => (await listConversations(env))[0];
   const agent = (id, change) => updateConversation(id, change, env);
   const ends = (id) => agent(id, (conversation) => { conversation.last_turn = { id: conversation.turn.id, status: "COMPLETED" }; conversation.turn = null; });
@@ -59,7 +65,7 @@ async function scene(t, make = fullChannel, { projects = ["tienda"] } = {}) {
     conversation.approvals = [...(conversation.approvals ?? []), { id: approval, status: "pending", title: "Subir cambios", command, order: {}, waiting: conversation.turn?.id ?? null, expires_at: new Date(Date.now() + HOUR).toISOString() }];
     appendMessage(conversation, { role: "approval", approval, title: "Subir cambios", text: command, details: ["En github.com/yo/tienda."] });
   });
-  return { env, directory, roots, channel, phone, connection, launched, turn, only, agent, ends, asks, get service() { return service; }, restart: async () => { service = await serve(); }, later: (ms) => { clock += ms; }, state: () => readChannelState(channel.id, env) };
+  return { env, directory, roots, channel, phone, connection, launched, turn, only, agent, ends, asks, get service() { return service; }, restart: async () => { open.abort(); service = await serve(); listen(); }, later: (ms) => { clock += ms; }, state: () => readChannelState(channel.id, env) };
 }
 
 for (const [kind, make] of Object.entries(KINDS)) {
@@ -458,9 +464,10 @@ test("conectar guía, prueba y no guarda nada hasta saber quién manda; desconec
   const options = { channel: "basico", project: s.directory, ui, env: s.env, channels: [s.channel], start: async () => {} };
   await assert.rejects(connectChannel({ ...options, ui: null }), /CHAT-CONNECT-TERMINAL/);
   await assert.rejects(connectChannel({ ...options, channel: "otro" }), /CHAT-CHANNEL-UNKNOWN/);
-  await assert.rejects(connectChannel({ ...options, channel: "avisador", channels: [pushChannel().channel] }), /CHAT-CHANNEL-PUSH/);
+  // Basta con el principio del nombre, si no hay dudas.
+  await assert.rejects(connectChannel({ ...options, channel: "ba", channels: [s.channel, { ...s.channel, id: "basta" }] }), /CHAT-CHANNEL-UNKNOWN/);
   s.phone.write("ABCD2345");
-  const connected = await connectChannel({ ...options, code: "ABCD2345" });
+  const connected = await connectChannel({ ...options, channel: "bas", code: "ABCD2345" });
   assert.deepEqual([connected.status, connected.owner, connected.projects.length], ["connected", "Alex", 1]);
   const everything = shown.join("\n");
   assert.ok(everything.includes("es corta") && everything.includes("la clave [REDACTED] no vale") && !/(?:mala|buena)-clave/.test(everything));

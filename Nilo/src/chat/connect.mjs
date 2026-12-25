@@ -5,6 +5,7 @@ import { qrLines } from "#core/qr";
 import { CHANNELS } from "#chat/channels";
 import { ORDERS, introduction } from "#chat/commands";
 import { cleanError, listConnections, readConnection, removeConnection, saveChannelState, readChannelState, saveConnection } from "#chat/connection";
+import { pairingDoor } from "#chat/door";
 import { startListening, stopListening } from "#chat/listen";
 import { PAIRING_MS, createCode, waitForOwner } from "#chat/pairing";
 import { openChatProjects, updateChatProject } from "#chat/projects";
@@ -19,11 +20,14 @@ const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`
 async function pick(id, { ui, channels, env }) {
   if (id === undefined) {
     const connected = new Set((await listConnections(env)).map((connection) => connection.id));
-    ui.say([{ title: "¿Por dónde quieres hablar con Nilo?" }, { list: channels.map((channel, index) => `${index + 1}. ${channel.name}${connected.has(channel.id) ? " (conectado)" : ""}`) }]);
+    ui.say([{ title: "¿Por dónde quieres hablar con Nilo?" }, { list: channels.map((channel, index) => `${index + 1}. ${channel.name}${connected.has(channel.id) ? " (conectado)" : ""}${channel.needs ? ` — ${channel.needs}` : ""}`) }]);
     const answer = await ui.ask("Número: ");
     id = channels[Number(answer) - 1]?.id ?? answer.toLowerCase();
   }
-  const channel = channels.find((entry) => entry.id === String(id).toLowerCase());
+  const typed = String(id).toLowerCase();
+  // Basta con el principio de su nombre, si es de uno solo.
+  const alike = channels.filter((entry) => typed && entry.id.startsWith(typed));
+  const channel = channels.find((entry) => entry.id === typed) ?? (alike.length === 1 ? alike[0] : undefined);
   if (!channel) throw failure("CHAT-CHANNEL-UNKNOWN", `no hay ningún canal ${id}; los que hay: ${channels.map((entry) => entry.id).join(", ") || "ninguno"}`);
   return channel;
 }
@@ -39,20 +43,20 @@ async function askField(field, ui) {
 }
 
 /** Lo que hace falta para entrar, probado. Un dato que el canal no acepta se vuelve a pedir. */
-async function credentials(channel, ui) {
+async function credentials(channel, ui, env) {
   for (;;) {
     let data = {};
     let entered = false;
     for (const field of channel.fields) data[field.key] = await askField(field, ui);
     const connection = { data, secret: channel.fields.filter((field) => field.secret).map((field) => field.key) };
     try {
-      if (channel.connect) { data = await channel.connect({ data, ui }); entered = true; }
+      if (channel.connect) { data = await channel.connect({ data, ui, env }); entered = true; }
       ui.say(["Comprobando la conexión…"]);
-      const checked = await channel.check({ data });
+      const checked = await channel.check({ data, env });
       return { checked, data: { ...data, ...checked.data }, secret: [...new Set([...connection.secret, ...(checked.secret ?? [])])] };
     } catch (error) {
       const clean = cleanError(error, { data, secret: [...connection.secret, ...Object.keys(data)] });
-      if (entered) await channel.revoke({ data }).catch(() => {});
+      if (entered) await channel.revoke({ data, env }).catch(() => {});
       if (!error.again) throw clean;
       ui.say([{ status: "fail", text: clean.message }]);
     }
@@ -71,21 +75,31 @@ async function showCode(ui, { link, code, minutes, to }) {
 export async function connectChannel({ channel: id, project = ".", ui = null, env = process.env, channels = CHANNELS, now = Date.now, pairingMs = PAIRING_MS, code = createCode(), start = startListening } = {}) {
   if (!ui) throw failure("CHAT-CONNECT-TERMINAL", "conectar un canal es del propietario: escribe nilo chat:connect en tu terminal");
   const channel = await pick(id, { ui, channels, env });
-  if (await readConnection(channel.id, env)) throw failure("CHAT-CHANNEL-CONNECTED", `${channel.name} ya está conectado; para cambiarlo, antes: nilo chat:disconnect ${channel.id}`);
-  // Un canal que avisa él necesita una puerta pública que Nilo aún no tiene.
-  if (channel.capabilities.inbound === "push") throw failure("CHAT-CHANNEL-PUSH", `${channel.name} necesita una dirección pública a la que avisar, y Nilo todavía no la ofrece`);
+  const connected = await readConnection(channel.id, env);
+  if (connected && !channel.manage) throw failure("CHAT-CHANNEL-CONNECTED", `${channel.name} ya está conectado; para cambiarlo, antes: nilo chat:disconnect ${channel.id}`);
+  if (connected) {
+    const { link = null, code: again = null, ...result } = await channel.manage({ data: connected.data, ui, env });
+    if (again) await showCode(ui, { link, code: again, minutes: Math.round(pairingMs / 60_000), to: connected.identity ?? channel.name });
+    return { channel: channel.id, name: channel.name, status: "managed", account: connected.identity ?? null, ...result };
+  }
   ui.say([{ title: `Conectar ${channel.name}` }, ...(channel.intro ?? [])]);
-  const { checked, data, secret } = await credentials(channel, ui);
+  const { checked, data, secret } = await credentials(channel, ui, env);
   const base = { id: channel.id, identity: checked.identity ?? null, data, secret, ...(checked.capabilities ? { capabilities: checked.capabilities } : {}) };
   let saved = false;
+  let door = null;
   try {
-    const link = checked.link?.(code) ?? null;
+    const secretCode = checked.code ?? code;
+    if (channel.capabilities.inbound === "push") door = await pairingDoor({ adapter: channel, data, env });
+    const link = checked.link?.(secretCode) ?? null;
     ui.say([{ status: "ok", text: `${channel.name} responde${checked.identity ? `: ${checked.identity}` : ""}.` }, ...(checked.notes ?? [])]);
-    if (ui.pairing) await ui.pairing({ name: channel.name, identity: checked.identity ?? null, link, code, expires_at: new Date(now() + pairingMs).toISOString() });
-    else await showCode(ui, { link, code, minutes: Math.round(pairingMs / 60_000), to: checked.identity ?? channel.name });
+    if (ui.pairing) await ui.pairing({ name: channel.name, identity: checked.identity ?? null, link, code: secretCode, expires_at: new Date(now() + pairingMs).toISOString() });
+    else await showCode(ui, { link, code: secretCode, minutes: Math.round(pairingMs / 60_000), to: checked.identity ?? channel.name });
     let cursor = checked.cursor ?? null;
-    const next = async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; };
-    const { owner } = await waitForOwner({ next, code, expiresAt: now() + pairingMs, now, signal: ui.signal });
+    const next = door?.next ?? (async ({ signal }) => { const batch = await channel.receive({ data, cursor, signal }); cursor = batch.cursor ?? cursor; return batch; });
+    const { owner } = await waitForOwner({ next, code: secretCode, expiresAt: now() + pairingMs, now, signal: ui.signal });
+    // Quien escucha abre la misma puerta en cuanto arranca.
+    await door?.close();
+    door = null;
     const prepared = await channel.ready?.({ data, owner, commands: Object.entries(ORDERS).map(([name, text]) => ({ name, text })) }) ?? {};
     if (prepared.notes?.length) ui.say(prepared.notes);
     if (prepared.capabilities) base.capabilities = { ...base.capabilities, ...prepared.capabilities };
@@ -105,9 +119,10 @@ export async function connectChannel({ channel: id, project = ".", ui = null, en
     await start({ env });
     return { channel: channel.id, name: channel.name, status: "connected", account: base.identity, owner: owner.name ?? owner.id, projects, ...(projects.length ? {} : { next: "nilo chat:project --allow" }) };
   } catch (error) {
+    await door?.close();
     if (saved) await removeConnection(channel.id, env);
     // Lo que el canal dio sólo para esto se anula: si no, quedaría una llave que nadie usa.
-    if (channel.connect) await channel.revoke({ data }).catch(() => {});
+    if (channel.connect) await channel.revoke({ data, env }).catch(() => {});
     throw cleanError(error, base);
   }
 }
@@ -121,7 +136,7 @@ export async function disconnectChannel({ channel: id, env = process.env, channe
   if (connected.length === 1) await stop({ env });
   const channel = channels.find((entry) => entry.id === connection.id);
   const result = { channel: connection.id, status: "disconnected", note: "Tus conversaciones siguen guardadas en este equipo." };
-  try { const revoked = await channel?.revoke({ data: connection.data }); return { ...result, ...(revoked?.note ? { note: `${result.note} ${revoked.note}` } : {}) }; } catch (error) {
+  try { const revoked = await channel?.revoke({ data: connection.data, env }); return { ...result, ...(revoked?.note ? { note: `${result.note} ${revoked.note}` } : {}) }; } catch (error) {
     return { ...result, warnings: [`Nilo ya no usa ese canal, pero no pude anular su acceso en ${channel?.name ?? connection.id}: ${cleanError(error, connection).message}. Anúlalo allí.`] };
   }
 }

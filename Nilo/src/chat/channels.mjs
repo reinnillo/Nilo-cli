@@ -1,7 +1,9 @@
 import { nextcloud } from "#chat/channel-nextcloud";
 import { telegram } from "#chat/channel-telegram";
 import { cleanError, listConnections, readChannelState, readConnection, saveChannelState } from "#chat/connection";
+import { webchat } from "#chat/channel-webchat";
 import { Desk } from "#chat/commands";
+import { openDoor } from "#chat/door";
 import { Notices } from "#chat/notices";
 import { Outbox } from "#chat/outbox";
 
@@ -13,21 +15,25 @@ import { Outbox } from "#chat/outbox";
  * Lo que declara:
  *
  * - `id`, `name`, `intro` (qué hacer antes de conectarlo) y `fields`: lo que se le pide al
- *   propietario, `[{ key, label, secret, problem(valor) }]`. `connect({ data, ui })`, si entra de otra forma.
+ *   propietario, `[{ key, label, secret, problem(valor) }]`. `connect({ data, ui, env })`, si entra de otra forma.
+ *   `needs`, lo que hay que poner uno mismo antes: se dice en la lista y no se ofrece al instalar.
+ *   `manage({ data, ui, env })`, lo que hace volver a conectarlo; sin él, se dice que ya lo está.
  * - `capabilities`: `inbound` (`poll`, se le pregunta; `push`, avisa él), `threads`, `buttons` (cuántos),
  *   `edit`, `reactions`, `images`, `max_text`, `every_ms` (entre un envío y otro) y `window_hours`
  *   (las que se puede escribir desde que el propietario habló).
- * - `check({ data })` prueba la conexión: `{ identity, data, secret, capabilities, link(código), notes }`.
- * - `receive({ data, cursor, signal })` espera y devuelve `{ events, cursor }`; con `push`, `receive({ data, request })`.
+ * - `check({ data, env })` prueba la conexión: `{ identity, data, secret, capabilities, link(código), notes }`, y `code`, si el código lo pone él.
+ * - Con `poll`, `receive({ data, cursor, signal })` espera y devuelve `{ events, cursor }`. Con `push`, `door({ data, env, arrive, contact,
+ *   pairing })` devuelve qué hacer con cada petición que llega a `127.0.0.1:data.port` (`#chat/door`): comprueba quién es y
+ *   llama a `arrive(eventos)`, que falla si no pudo guardarlos. `data.address` es la dirección de fuera.
  *   Un evento: `{ key, at, sender: { id, name }, chat, direct, thread, text, images, foreign, unsupported, pressed, reaction }`.
- * - `send({ data, to: { chat, thread }, text, quiet })` → `{ id }`, con el texto en Markdown (`quiet`, sin avisar en el celular), y `revoke({ data })`.
+ * - `send({ data, to: { chat, thread }, text, quiet })` → `{ id }`, con el texto en Markdown (`quiet`, sin avisar en el celular), y `revoke({ data, env })`.
  * - `ready({ data, owner, commands })`, si hay que preparar algo una vez emparejado: `{ data, capabilities, notes }`.
  * - Si sabe: `edit`, `ask` (con botones, y `quiet` como `send`), `draft`, `thread` y `image`. Lo que falte lo suple la capa común.
  *
  * Un fallo pasajero se reintenta (`retryAfterMs`, si el canal dice cuánto); con `permanent` no, con
  * `gone` es que el hilo ya no existe y con `taken`, que otro programa lee ese mismo canal.
  */
-export const CHANNELS = Object.freeze([telegram, nextcloud]);
+export const CHANNELS = Object.freeze([telegram, nextcloud, webchat]);
 
 const INBOUND = Object.freeze(["poll", "push"]);
 
@@ -36,7 +42,7 @@ export function channelProblems(channel) {
   const { capabilities = {} } = channel;
   const need = (condition, text) => (condition ? [] : [text]);
   return [...need(/^[a-z][a-z0-9-]{1,30}$/.test(channel.id ?? ""), "id"), ...need(channel.name, "name"), ...need(Array.isArray(channel.fields), "fields"),
-    ...["check", "receive", "send", "revoke"].flatMap((name) => need(typeof channel[name] === "function", name)),
+    ...["check", capabilities.inbound === "push" ? "door" : "receive", "send", "revoke"].flatMap((name) => need(typeof channel[name] === "function", name)),
     ...need(INBOUND.includes(capabilities.inbound), "capabilities.inbound"), ...need(capabilities.max_text > 500, "capabilities.max_text"),
     ...need(!capabilities.edit || channel.edit, "edit"), ...need(!capabilities.buttons || channel.ask, "ask"), ...need(!capabilities.threads || channel.thread, "thread"), ...need(!capabilities.images || channel.image, "image")];
 }
@@ -60,21 +66,35 @@ export async function serveChannel(adapter, connection, { env = process.env, opt
     const outbox = new Outbox({ adapter, connection, state, save, env });
     return { state, save, outbox, desk: new Desk({ outbox, options, answers: notices.answers, now }) };
   })(); return opened; };
-  const heard = async (request) => {
+  const attend = async ({ events, cursor }) => {
     const { state, save, desk } = await open();
-    let batch;
-    try { batch = await adapter.receive({ data: connection.data, cursor: state.cursor, ...request }); } catch (error) { throw cleanError(error, connection); }
-    await desk.attend(batch.events);
-    if (batch.cursor !== undefined) state.cursor = batch.cursor;
+    await desk.attend(events);
+    if (cursor !== undefined) state.cursor = cursor;
     state.received_at = new Date(now()).toISOString();
     await save();
+  };
+  const ask = async (signal) => {
+    const { state } = await open();
+    let batch;
+    try { batch = await adapter.receive({ data: connection.data, cursor: state.cursor, signal }); } catch (error) { throw cleanError(error, connection); }
+    await attend(batch);
     return true;
   };
-  const push = adapter.capabilities.inbound === "push";
+  let door = null;
+  let turn = Promise.resolve();
+  /** Lo que llega solo se atiende de uno en uno, como lo que se pregunta. */
+  const arrive = (events) => { const mine = turn.catch(() => {}).then(() => attend({ events })); turn = mine; return mine; };
+  /** Deja la puerta abierta mientras se escuche; vuelve cuando alguien con permiso pasa por ella. */
+  const wait = async (signal) => {
+    if (!door) {
+      door = await openDoor({ adapter, data: connection.data, env, arrive });
+      signal.addEventListener("abort", () => { door.close(); door = null; }, { once: true });
+      if (signal.aborted) { await door.close(); door = null; return false; }
+    }
+    return Promise.race([door.heard().then(() => true), new Promise((done) => { signal.addEventListener("abort", () => done(false), { once: true }); })]);
+  };
   return { id: connection.id, name: adapter.name, key: connection.key, facts: await factsOf(connection, env),
-    receive: ({ signal }) => (push ? new Promise((done) => { signal.addEventListener("abort", () => done(false), { once: true }); }) : heard({ signal })),
-    /** Lo que avisa un canal que no espera a que le pregunten. */
-    arrive: (request) => heard({ request }),
+    receive: ({ signal }) => (adapter.capabilities.inbound === "push" ? wait(signal) : ask(signal)),
     deliver: async () => { const { outbox } = await open(); await notices.look(outbox); return outbox.deliver(); } };
 }
 

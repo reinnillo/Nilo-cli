@@ -142,7 +142,8 @@ function table(lines, start) {
     + `<tbody>${rows.map((row) => `<tr>${head.map((_, column) => cell("td", row[column], column)).join("")}</tr>`).join("")}</tbody></table></div>`, next: index };
 }
 
-function blocks(lines) {
+/** `breaks`: cada salto de línea es un salto, como se escribe en un chat; en un documento sólo parten el texto. */
+function blocks(lines, breaks = false) {
   let html = "";
   let index = 0;
   while (index < lines.length) {
@@ -172,7 +173,7 @@ function blocks(lines) {
     if (QUOTE.test(line)) {
       const quoted = [];
       while (index < lines.length && QUOTE.test(lines[index])) { quoted.push(QUOTE.exec(lines[index])[1]); index += 1; }
-      html += `<blockquote>${blocks(quoted)}</blockquote>`;
+      html += `<blockquote>${blocks(quoted, breaks)}</blockquote>`;
       continue;
     }
     if (ITEM.test(line)) {
@@ -183,10 +184,13 @@ function blocks(lines) {
     const paragraph = [line.trim()];
     index += 1;
     while (index < lines.length && lines[index].trim() && !startsBlock(lines[index], lines[index + 1])) { paragraph.push(lines[index].trim()); index += 1; }
-    html += `<p>${inline(paragraph.join(" "))}</p>`;
+    html += `<p>${breaks ? paragraph.map(inline).join("<br>") : inline(paragraph.join(" "))}</p>`;
   }
   return html;
 }
+
+/** El HTML de un mensaje de chat: sin frontmatter, y con sus saltos de línea. */
+export const renderMessage = (text) => blocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), true);
 
 /** El HTML del Markdown, con el frontmatter como ficha. */
 export function renderMarkdown(text) {

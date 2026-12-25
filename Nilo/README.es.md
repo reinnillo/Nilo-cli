@@ -86,8 +86,10 @@ preguntar cómo va todo.
 Nilo también te escribe primero: cuando una pregunta espera tu decisión, y la contestas ahí mismo; cuando termina un
 trabajo sin ti delante; y cuando una cuenta se queda sin cupo o pierde la sesión. `nilo chat:notify` elige cuáles.
 
-- Todo ocurre en tu equipo, con tu cuenta de Claude o Codex. Nilo no abre puertos, y sólo escucha mientras haya un canal
+- Todo ocurre en tu equipo, con tu cuenta de Claude o Codex. Nilo no abre puertos hacia fuera, y sólo escucha mientras haya un canal
   conectado. Con Telegram los mensajes pasan por sus servidores; con Nextcloud se quedan en el tuyo.
+- Si ya tienes una entrada segura a ese equipo (un túnel con su propio acceso, o una red privada), `nilo chat:connect webchat`
+  te da una página de chat propia, sin otra app.
 - Nilo sólo obedece a la cuenta que emparejas con un código de un solo uso.
 - En Linux el agente trabaja encerrado en la carpeta del proyecto, y te enseña la orden exacta antes de que algo salga a
   GitHub. En Windows y macOS, por ahora, puede mirar y contestar, pero no cambiar código.

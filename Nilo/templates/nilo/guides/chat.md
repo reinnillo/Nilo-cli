@@ -1,7 +1,7 @@
 # Guía: hablar con Nilo desde el celular
 
 El propietario le escribe a Nilo desde un chat y un agente (Claude o Codex) trabaja en su proyecto, con su cuenta.
-Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puerto.
+Todo ocurre en su equipo: Nilo sale a buscar los mensajes y no abre ningún puerto hacia fuera.
 
 ## Ponerlo en marcha
 
@@ -86,6 +86,18 @@ Un agente no puede conectar, desconectar ni abrir proyectos: es del propietario.
 - Talk no dice si un mensaje es reenviado: el agente lo recibe como escrito por el propietario.
 - Imágenes de hasta 20 MB. Las notas de voz y otros archivos no se leen.
 
+## Página propia (`webchat`)
+
+- Una página de chat que sirve Nilo y se abre en el navegador del celular: no depende de otra app. Es sólo para quien ya sabe
+  poner una entrada segura a su equipo; si no la tiene, Telegram o Nextcloud. No se ofrece al instalar.
+- Nilo escucha en `http://127.0.0.1:4790`, o el puerto libre siguiente, que dice al conectar; desde fuera no se llega. El
+  propietario pone delante algo que compruebe quién entra (un túnel de Cloudflare con Access, Tailscale) y da su
+  dirección `https`. Nunca le propongas abrir ese puerto a internet.
+- Aun así, cada navegador se autoriza con el código de la terminal y se recuerda 180 días. Volver a escribir
+  `nilo chat:connect webchat` autoriza otro o quita uno; «Salir de este navegador», en la página, quita el suyo.
+- Cada conversación va en la suya, con botones, imágenes de hasta 10 MB y el avance en vivo. Los avisos sólo se ven con la
+  página abierta. Lo hablado se queda en ese equipo, y `nilo chat:disconnect webchat` lo borra de ahí.
+
 ## Si pierde el celular
 
 `nilo chat:disconnect`, en el equipo: Nilo deja de obedecer a ese chat en el acto, aunque no haya red, y anula su
@@ -120,6 +132,7 @@ export const ejemplo = Object.freeze({
 - Un error lleva `retryAfterMs` si el servidor pide esperar, `permanent` si repetirlo no sirve y `gone` si el hilo ya
   no existe. Nunca lleva la clave ni la dirección, si la clave va en ella.
 - Lo que el canal no sabe hacer no se imita: se declara `false` y la capa común lo suple.
-- Un canal que avisa en vez de esperar a que le pregunten declara `inbound: "push"`. El contrato lo admite, pero Nilo
-  todavía no ofrece la dirección pública que necesita y `nilo chat:connect` lo dice.
+- Un canal al que llegan peticiones, en vez de preguntar, declara `inbound: "push"` y, en lugar de `receive`, `door`: qué hacer
+  con cada una de las que llegan a `127.0.0.1:data.port`. Comprueba de quién es y llama a `arrive(eventos)`; si falla, no
+  la da por recibida. La dirección de fuera la pone el propietario, y `needs` lo dice antes de conectar.
 - La prueba es una línea más en `test/chat-channels.test.mjs`, con un servidor falso que imita su API.

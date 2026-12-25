@@ -28,8 +28,8 @@ export async function ownerSettings(root, { env = process.env, channels = CHANNE
     unattended: { registered: Boolean(machine), account: machine?.account ?? null, disabled: switched.disabled, active: autonomy.active, finished: autonomy.state === "completed",
       initiatives: autonomy.initiatives, inspection: inspection.enabled, resume, appointments: appointments.map(({ initiative, due_at }) => ({ initiative, due_at })) },
     chat: { channels: connections.map(({ id, identity, owner }) => ({ id, name: channels.find((channel) => channel.id === id)?.name ?? id, account: identity ?? null, owner: owner?.name ?? null })),
-      // Un canal nuevo aparece aquí solo. El que avisa él necesita una puerta pública que Nilo aún no tiene.
-      available: channels.filter((channel) => channel.capabilities.inbound === "poll" && !connections.some(({ id }) => id === channel.id)).map(({ id, name }) => ({ id, name })), listening, limit: platformLimit(),
+      // Un canal nuevo aparece aquí solo.
+      available: channels.filter((channel) => !connections.some(({ id }) => id === channel.id)).map(({ id, name, needs = null }) => ({ id, name, needs })), listening, limit: platformLimit(),
       open: chat.open === true, secrets: chat.secrets === true, others: others(open), notify },
     accounts: accounts.map((entry) => ({ account: entry.account, connected: entry.credential !== null, session: entry.credential === "session", principal: entry.principal,
       here: using.includes(entry.account), projects: others(entry.projects), warning: entry.warning?.message ?? null })),

@@ -2,9 +2,24 @@
  * Canales de chat falsos (CH4, 1.7.5): el mismo contrato que los de verdad, con lo que sabe hacer cada uno. `phone` es
  * el celular del propietario: lo que escribe o toca, y lo que ve.
  */
+import { readBody } from "#core/http";
+import { answer, freePort } from "#chat/door";
+
 export const OWNER = Object.freeze({ id: "77", name: "Alex", chat: "500" });
 
 export class Phone {
+  /** Lo que escribió llega por la puerta del canal, si es de los que reciben. */
+  async flush() {
+    if (!this.inbox.length) return;
+    const events = JSON.stringify(this.inbox.splice(0));
+    for (let tries = 0; ; tries += 1) {
+      try { const response = await fetch(`http://127.0.0.1:${this.port}/`, { method: "POST", body: events }); if (!response.ok) throw new Error(`la puerta contestó ${response.status}`); return; } catch (error) {
+        if (error.cause?.code !== "ECONNREFUSED" || tries > 200) throw error;
+        await new Promise((done) => { setTimeout(done, 5); });
+      }
+    }
+  }
+
   constructor(channel) { Object.assign(this, { channel, inbox: [], seen: [], drafts: [], threads: [], revoked: 0, broken: null, count: 0 }); }
 
   event(change = {}) {
@@ -67,4 +82,10 @@ export const fullChannel = () => base("completo", { inbound: "poll", threads: tr
 export const bareChannel = () => base("basico", { inbound: "poll", threads: false, buttons: 0, edit: false });
 
 /** Uno que avisa él, con tres botones, sin editar, y que se cierra a las 24 horas de lo último que escribió el propietario. */
-export const pushChannel = () => base("avisador", { inbound: "push", threads: false, buttons: 3, edit: false, window_hours: 24 }, (phone, post) => ({ ask: async (message) => post(message) }));
+export async function pushChannel() {
+  const port = await freePort(0);
+  const made = base("avisador", { inbound: "push", threads: false, buttons: 3, edit: false, window_hours: 24 }, (phone, post) => ({ ask: async (message) => post(message),
+    door: ({ arrive }) => async (request, response) => { await arrive(JSON.parse(await readBody(request, 1_000_000))); answer(response, 200); } }));
+  made.phone.port = port;
+  return { ...made, data: { token: "clave-secreta-123", port } };
+}

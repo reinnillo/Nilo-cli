@@ -85,8 +85,10 @@ ask how things are going.
 Nilo also writes first: when a question is waiting for your decision, and you answer it right there; when work finishes
 while you are away; and when an account runs out of quota or signs out. `nilo chat:notify` chooses which ones.
 
-- Everything runs on your machine, with your own Claude or Codex account. Nilo opens no ports, and only listens while a
+- Everything runs on your machine, with your own Claude or Codex account. Nilo opens no ports to the outside, and only listens while a
   channel is connected. With Telegram, messages go through its servers; with Nextcloud, they stay on yours.
+- If you already have a secure way into that machine (a tunnel with its own sign-in, or a private network), `nilo chat:connect webchat`
+  gives you a chat page of your own, with no other app.
 - Nilo only obeys the account you pair with a one-time code.
 - On Linux the agent works locked inside the project folder, and shows you the exact command before anything goes out to
   GitHub. On Windows and macOS it can look and answer, but not change code, for now.

@@ -178,7 +178,9 @@ test("la página pinta un canal que no conoce, avisa antes de lo que no podrá h
   channel.intro = [{ list: ["Haz <esto>"] }, { text: "Una nota", color: "dim" }];
   const check = channel.check;
   channel.check = async (input) => ({ ...await check(input), link: (code) => `https://chat.example/nilo?start=${code}` });
-  const channels = [channel, pushChannel().channel];
+  const other = (await pushChannel()).channel;
+  other.needs = "necesita algo tuyo";
+  const channels = [channel, other];
   const web = page(s, channels);
   const view = await projectView(s.root);
   const shown = await pageView("settings.js", "SettingsView");
@@ -193,7 +195,9 @@ test("la página pinta un canal que no conoce, avisa antes de lo que no podrá h
   const press = (kind, key, value = "") => shown.view.act(kind, key, value, ctx);
   ctx.repaint();
   assert.match(html, /Conectar basico/);
-  assert.doesNotMatch(html, /avisador/, "uno que necesita una puerta pública no se ofrece");
+  await press("ask", "chat:connect/avisador");
+  assert.match(html, /Esto necesita algo tuyo\./);
+  await press("back", "chat:connect/avisador");
   shown.acting.settings.value.chat.limit = "desde el chat, en Windows Nilo sólo puede consultar";
   await press("ask", "chat:connect/basico");
   assert.match(html, /Por ahora, desde el chat, en Windows Nilo sólo puede consultar\./);
@@ -213,5 +217,5 @@ test("la página pinta un canal que no conoce, avisa antes de lo que no podrá h
   ctx.repaint();
   assert.match(html, /Nilo es <b>@basico<\/b>\. Sólo le hace caso a <b>Alex<\/b>/);
   assert.match(html, /Desconectar/);
-  assert.deepEqual((await ownerSettings(s.root, { env: s.env, channels })).chat.available, []);
+  assert.deepEqual((await ownerSettings(s.root, { env: s.env, channels })).chat.available.map((entry) => entry.id), ["avisador"]);
 });

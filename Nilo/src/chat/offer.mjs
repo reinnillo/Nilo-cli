@@ -17,7 +17,7 @@ export async function offerChat({ ui, project = ".", env = process.env, now = ne
   try {
     if (nobodyToAsk(env) || (await listConnections(env)).length || (await readOffers(env)).chat?.answer === "declined") return null;
     const limit = platformLimit(platform);
-    ui.say([{ title: "Desde tu celular" }, `Puedes hablarle a Nilo por ${NAMES.format(CHANNELS.map((channel) => channel.name))}: le preguntas cómo va, contestas sus dudas y te avisa cuando termina.`,
+    ui.say([{ title: "Desde tu celular" }, `Puedes hablarle a Nilo por ${NAMES.format(CHANNELS.filter((channel) => !channel.needs).map((channel) => channel.name))}: le preguntas cómo va, contestas sus dudas y te avisa cuando termina.`,
       ...(limit ? [{ status: "info", text: `Por ahora, ${limit}.` }] : [])]);
     if (await confirm(ui, "¿Lo conectamos ahora? Son unos minutos. Si dices que no, no te lo vuelvo a preguntar en este equipo", false)) {
       const { channel, name } = await connect({ ui, project, env });

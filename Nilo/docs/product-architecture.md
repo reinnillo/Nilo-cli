@@ -1143,6 +1143,10 @@ sólo mostraba el árbol de units, y ningún paso del flujo la ofrecía.
   `ui`, y `ConnectSession` (`#chat/connect-session`) es uno cuyas preguntas esperan a la página. Ella pinta lo que declara el
   canal, así que uno nuevo aparece solo. Vive en la memoria de quien sirve la página: lo que se contesta va en el cuerpo de la
   petición y no se devuelve, y cancelar, cerrar la página (deja de preguntar cómo va) o que caduque el código no dejan nada.
+- **Canales que reciben (WB1, 1.8.0).** Un canal pregunta (`receive`) o recibe (`door`). La puerta (`#chat/door`) la abre quien
+  escucha, sólo en 127.0.0.1, y sólo atiende a quien va a esa dirección o a la que el propietario declaró; llegar desde fuera,
+  y quién llega, lo pone él delante. Quién es lo comprueba el canal: la página propia (`webchat`) usa los mismos navegadores
+  autorizados que la vista (`#autonomy/browsers`), con su propia lista, y no sirve un mensaje sin ellos.
 
 ## Garantías y no garantías
 

@@ -160,7 +160,7 @@ const FORMS = Object.freeze({
       ...commands.map((command) => ({ next: command }))])]
     : [{ status: "info", text: "Nilo no reparte los agentes entre tus cuentas" }, { next: "nilo account:share --all", text: "Para que lo haga, con todas o con las que nombres:" }]),
   "account:remove": (value) => [{ status: value.removed ? "ok" : "info", text: `${value.account} ${value.removed ? "ya no está en Nilo" : "se quitaría de Nilo"}` }, { pairs: [["carpeta", value.folder]] }, value.note],
-  "chat:connect": (value) => [{ status: "ok", text: `${value.name} está conectado: ya puedes escribirle a Nilo` }, { pairs: [["te escribe", value.account], ["obedece a", value.owner], ["proyectos", value.projects.join(", ")]] },
+  "chat:connect": (value) => value.status === "managed" ? [{ status: "ok", text: value.removed ? `${value.removed} ya no puede entrar` : "Ese código autoriza un navegador más" }, { pairs: [["dirección", value.account], ["autorizados", value.browsers]] }] : [{ status: "ok", text: `${value.name} está conectado: ya puedes escribirle a Nilo` }, { pairs: [["te escribe", value.account], ["obedece a", value.owner], ["proyectos", value.projects.join(", ")]] },
     value.next ? { next: value.next, text: "Falta abrir un proyecto. En su carpeta:" } : null],
   "chat:project": (value) => value.all ? [some(value.opened) ? { status: "ok", text: `Abiertos al chat: ${value.opened.length}` } : { status: "info", text: some(value.would_open) ? "No he abierto ninguno" : "No he abierto ninguno más al chat" },
     some(value.would_open) ? { title: "Abriría" } : null, some(value.would_open) ? { list: value.would_open } : null, some(value.projects) ? { title: "Se alcanzan desde el chat" } : null, some(value.projects) ? { list: value.projects } : null,

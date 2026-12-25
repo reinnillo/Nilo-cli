@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>Nilo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%233a5bd9'/%3E%3Ctext x='14' y='19' font-family='sans-serif' font-weight='700' font-size='14' text-anchor='middle' fill='white'%3EN%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/chat.css">
+<script src="/chat.js" defer></script>
+</head>
+<body>
+<noscript>Esta página necesita JavaScript.</noscript>
+<main id="enter" hidden>
+  <form id="pair" class="card">
+    <div class="brand" aria-hidden="true">N</div>
+    <h1>Habla con Nilo</h1>
+    <p>Nilo sólo obedece al navegador que tú autorizas. Escribe el código que salió en tu equipo.</p>
+    <label for="code">Código</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123 456" required>
+    <button class="primary" type="submit">Empezar</button>
+    <p class="problem" role="alert" hidden></p>
+    <p class="hint">¿No tienes código? En ese equipo, en una terminal: <code>nilo chat:connect webchat</code></p>
+  </form>
+</main>
+<div id="app" hidden>
+  <nav id="list" aria-label="Conversaciones">
+    <header><h1>Nilo</h1><button id="new" class="primary" type="button">Nueva</button></header>
+    <ul></ul>
+    <footer><button id="forget" class="link" type="button">Salir de este navegador</button></footer>
+  </nav>
+  <section id="talk" aria-label="Conversación">
+    <header><button id="back" type="button" aria-label="Ver conversaciones">‹</button><h2></h2></header>
+    <p id="offline" role="status" hidden></p>
+    <div id="log" role="log" aria-live="polite" tabindex="0"></div>
+    <div id="working" hidden><div class="body"></div><button id="stop" type="button">Parar</button></div>
+    <form id="compose">
+      <ul id="pictures" aria-label="Imágenes que vas a mandar"></ul>
+      <p class="problem" role="alert" hidden></p>
+      <div class="row">
+        <label class="attach" title="Añadir una imagen"><input id="picture" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple><span aria-hidden="true">＋</span><span class="sr-only">Añadir una imagen</span></label>
+        <textarea id="text" rows="1" maxlength="20000" placeholder="Escríbele a Nilo" aria-label="Mensaje"></textarea>
+        <button class="primary" type="submit">Enviar</button>
+      </div>
+    </form>
+  </section>
+</div>
+</body>
+</html>
