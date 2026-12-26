@@ -112,7 +112,7 @@ export async function validateProject(project = ".", { scope = "global-health" }
   try {
     const reconciliation = await reconcileWorkTree({ project: root });
     if (!reconciliation.ok) errors.push(...reconciliation.diagnostics.map((entry) => `work-tree: ${entry}`));
-    else if (reconciliation.actions.length) warnings.push(t`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")})`);
+    else if (reconciliation.actions.length) warnings.push(t`work-tree: reparación pendiente (${reconciliation.actions.map((entry) => entry.action).join(", ")}): nilo work:reconcile --apply`);
     else await verifyWorkTree({ project: root });
   } catch (error) { errors.push(`work-tree: ${error.message}`); }
   try {

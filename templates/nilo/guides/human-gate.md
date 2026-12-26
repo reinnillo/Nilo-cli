@@ -12,6 +12,8 @@
 - The Human-Gate is the only thing the owner is asked, and it belongs to the initiative. You declare it when planning
   it (`nilo human-gate:add --initiative ID --from FILE`) with what only they decide: product and authorizations with
   external effect (release, deployment, active testing). What the flow decides is not asked.
+  It takes questions while it has work in progress: plan its first unit before asking, and if it is already closed,
+  reopen it with its work.
 - Each question, in everyday words, without commands, paths, files, ids, or codes (`human-gate:add` rejects technical
   ones): a concrete `question` ending in "?", a `header` of up to 12 characters, 2 to 4 `options` with their
   consequence, the `recommended` one, and `affects` / `needed_before` (which units it holds and up to which phase). Do

@@ -69,7 +69,8 @@ test("el permiso de un agente externo lo cubre la decisión permanente del propi
   assert.deepEqual(unitHolds(await readHumanGate(data.root, INITIATIVE), "UNIT-PAGOS", ["work", "close"]), []);
   // Otro proveedor y otra initiative, tampoco.
   assert.equal((await requireExternalConsent(data.root, INITIATIVE, { provider: "gemini", name: "Gemini" })).decision, "owner-decision");
-  await mkdir(join(data.root, ".Nilo", "work", "queue", "otra"), { recursive: true });
+  await addAuthorizedWorkItem({ project: data.root, id: "UNIT-OTRA", initiativeId: "otra", goal: "Trabajo de otra initiative", risk: "medium",
+    readSet: ["src/otra/**"], writeSet: ["src/otra/**"], acceptance: ["ok"], tests: ["node --version"] });
   assert.equal((await requireExternalConsent(data.root, "otra", CODEX)).decision, "owner-decision");
   assert.deepEqual((await readHumanGate(data.root, "otra")).questions, []);
 
@@ -85,6 +86,6 @@ test("el permiso de un agente externo lo cubre la decisión permanente del propi
 test("el gate del proyecto y una initiative inexistente no valen para usar un agente externo", async (t) => {
   const data = await fixture("scope"); t.after(data.cleanup);
   await assert.rejects(requireExternalConsent(data.root, PROJECT_GATE, CODEX), /^Error: EXTERNAL-CONSENT-SCOPE/);
-  await assert.rejects(requireExternalConsent(data.root, "no-existe", CODEX), /EXTERNAL-INITIATIVE-UNKNOWN/);
+  await assert.rejects(requireExternalConsent(data.root, "no-existe", CODEX), /HUMAN-GATE-INITIATIVE-UNKNOWN/);
   assert.deepEqual((await readHumanGate(data.root, PROJECT_GATE)).questions, []);
 });

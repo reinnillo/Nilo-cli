@@ -213,9 +213,9 @@ function hierarchyOf(row, streams) {
 }
 
 /** Las filas del plan curado. Un árbol inválido es un error, no una jerarquía vacía. */
-async function hierarchyRows(paths, items, trees = null) {
+async function hierarchyRows(paths, items, trees = null, without = []) {
   if (!(await exists(paths.workPlan))) return [];
-  return rows(await loadManifestPlan(paths, items, trees));
+  return rows(await loadManifestPlan(paths, items, trees, without));
 }
 
 /** Las units archivadas (`DONE` o `REMOVED`), en el orden de sus ids: su contenido y dónde están. */
@@ -259,13 +259,13 @@ const edgesOf = (entries) => entries.flatMap(({ item }) => [...(item.depends_on 
  * El trabajo vivo tal como está ahora: cada unit con su estado y su sitio, los nodos del árbol y las dependencias. Se
  * arma de sus ficheros cada vez que se pide y no se guarda (AL4, 1.8.0): una copia se quedaba vieja en cuanto una unit
  * cambiaba, y Nilo pedía reparar lo que no estaba roto. Falla si las dependencias tienen un ciclo o un árbol no es válido.
- * `trees` sustituye a los árboles de disco (el upgrade valida los que va a escribir).
+ * `trees` sustituye a los árboles de disco y `without` son las que salen del plan (el upgrade valida lo que va a escribir).
  */
-export async function liveWorkView(project = ".", snapshot = null, { trees = null, archived = null } = {}) {
+export async function liveWorkView(project = ".", snapshot = null, { trees = null, archived = null, without = [] } = {}) {
   const root = await resolveProject(project); const paths = harnessPaths(root); const queue = snapshot ?? await snapshotQueue(root);
   const entries = withDependencies(queue.entries, await dependencyRefs(root, trees ? { trees: [...trees.values()].filter(Boolean) } : {}));
   detectCycles(entries, new Map((archived ?? await archivedUnits(paths)).map((unit) => [unit.id, unit.status])));
-  const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees)).map((row) => [row.unit.work_item_id, row]));
+  const planRows = new Map((await hierarchyRows(paths, queue.entries.map((x) => x.item), trees, without)).map((row) => [row.unit.work_item_id, row]));
   const streams = await streamTitles(root);
   const units = queue.entries.map((entry) => unitView(entry, hierarchyFor(entry, planRows, streams)));
   const hierarchyMaps = { initiatives: {}, phases: {}, blocks: {} };
@@ -333,10 +333,39 @@ function normalizeTreeStatus(tree, items) {
   return tree;
 }
 
-async function queueDirectories(paths) {
+async function allQueueDirectories(paths) {
   if (!(await exists(paths.queue))) return [];
   return (await readdir(paths.queue, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
 }
+
+/** Una carpeta de `queue/` sin árbol ni units no es una initiative: es el resto de una cerrada, o de una que no llegó a nacer (HG1, 1.8.1). */
+async function isLeftover(paths, id) {
+  if (await exists(join(paths.queue, id, "initiative.json"))) return false;
+  return !(await readdir(join(paths.queue, id, "units")).catch(() => [])).some((file) => file.endsWith(".json"));
+}
+
+/** Las initiatives de `queue/`. */
+async function queueDirectories(paths) {
+  const ids = await allQueueDirectories(paths);
+  const leftovers = await Promise.all(ids.map((id) => isLeftover(paths, id)));
+  return ids.filter((id, index) => !leftovers[index]);
+}
+
+const readGate = async (directory) => ((await exists(join(directory, HUMAN_GATE_FILE))) ? JSON.parse(await readFile(join(directory, HUMAN_GATE_FILE), "utf8")) : null);
+
+/** Lo que quedó a medias en `queue/`, con el gate que tenía (`gate`) y el de su historial con él dentro (`archived`); null si no preguntaba nada. */
+export async function queueLeftovers(root) {
+  const paths = harnessPaths(root); const found = [];
+  for (const id of await allQueueDirectories(paths)) {
+    if (!INITIATIVE_ID.test(id) || !(await isLeftover(paths, id))) continue;
+    const gate = await readGate(join(paths.queue, id));
+    found.push({ initiative_id: id, gate, archived: gate && mergedGate(await readGate(join(paths.work, "history", id)), gate) });
+  }
+  return found;
+}
+
+/** Las preguntas que se van al historial con ello: quien repara dice cuáles, y cuáles no contestó nadie. */
+export const leftoverQuestions = ({ gate }) => (gate?.questions ?? []).map(({ question, answer }) => ({ question, answered: Boolean(answer) }));
 
 /**
  * Las initiatives vivas (N1, 1.0.25): las de `queue/` y las que lista el
@@ -415,7 +444,8 @@ function orphanPlacement(id, directory, hasTree) {
 
 /**
  * Reconciliación nativa del árbol activo. El preview jamás escribe; --apply
- * sólo sincroniza manifest e índice y retira directorios vacíos. No inventa
+ * sólo sincroniza manifest e índice y retira directorios vacíos, con su
+ * Human-Gate al historial. No inventa
  * ubicación: una unit que no está en ningún árbol bloquea con el comando que
  * la ubica, y nunca se intenta escoger entre identidades contradictorias.
  */
@@ -424,7 +454,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   // Reconciliar no adopta lo que cambió por fuera: el índice y los árboles se
   // reescribirían sobre ello y la edición quedaría sin rastro (I1, 10.0.0).
   diagnostics.push(...(await storeDrift(root)).map((entry) => `${entry.problem === "unverified" ? "WORK-STORE-BUSY" : "WORK-STORE-OUT-OF-BAND"}: ${driftRemedy(entry)}`));
-  const directories = await queueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
+  const directories = await allQueueDirectories(paths); const scan = await readableQueueUnits(root); diagnostics.push(...scan.diagnostics);
   for (const id of directories) if (!INITIATIVE_ID.test(id)) diagnostics.push(`WORK-QUEUE-INVALID-INITIATIVE-ID: ${id}`);
   const byInitiative = new Map(directories.map((id) => [id, []]));
   for (const entry of scan.entries) byInitiative.get(entry.initiative_id)?.push(entry.item);
@@ -458,7 +488,8 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   if (diagnostics.length) return { ok: false, applied: false, diagnostics: diagnostics.sort(), actions: [] };
   const actions = [];
   const empty = directories.filter((id) => !trees.get(id) && !(byInitiative.get(id) ?? []).length);
-  for (const id of empty) actions.push({ action: "remove-empty-directory", initiative_id: id });
+  const leftovers = new Map((await queueLeftovers(root)).map((entry) => [entry.initiative_id, leftoverQuestions(entry)]));
+  for (const id of empty) actions.push({ action: "remove-empty-directory", initiative_id: id, ...(leftovers.get(id)?.length ? { archived_questions: leftovers.get(id) } : {}) });
   const curated = directories.filter((id) => trees.get(id));
   for (const id of curated) normalizeTreeStatus(trees.get(id), new Map((byInitiative.get(id) ?? []).map((item) => [item.id, item])));
   const expectedManifest = { $schema: "../schema/work-plan.schema.json", schema_version: "3.0.0", initiatives: curated };
@@ -466,7 +497,7 @@ export async function reconcileWorkTree({ project = ".", apply = false } = {}) {
   try { await assertArchiveIndex(root); }
   catch (error) { actions.push({ action: "rebuild-index", reason: error.message }); }
   if (!apply) return { ok: true, applied: false, diagnostics: [], actions };
-  for (const id of empty) await removeQueueInitiative(root, id, { event: "work-reconcile" });
+  for (const id of empty) await closeQueueInitiative(root, id, { event: "work-reconcile" });
   for (const id of curated) await writeTree(root, join(paths.queue, id, "initiative.json"), trees.get(id), { event: "work-reconcile" });
   await writeManagedJson(paths.workPlan, expectedManifest);
   const index = await generateWorkIndex(root);
@@ -539,15 +570,15 @@ function mergeArchivedTree(existing, incoming) {
  * nuevas se añaden detrás con la numeración siguiente: ninguna se pierde.
  */
 async function archiveHumanGate(source, archiveRoot) {
-  const current = join(source, HUMAN_GATE_FILE);
-  if (!(await exists(current))) return;
-  const gate = JSON.parse(await readFile(current, "utf8"));
-  const destination = join(archiveRoot, HUMAN_GATE_FILE);
-  const archived = (await exists(destination)) ? JSON.parse(await readFile(destination, "utf8")) : null;
-  if (!archived) { await writeJsonAtomic(destination, gate); return; }
+  const gate = await readGate(source);
+  if (gate) await writeJsonAtomic(join(archiveRoot, HUMAN_GATE_FILE), mergedGate(await readGate(archiveRoot), gate));
+}
+
+function mergedGate(archived, gate) {
+  if (!archived) return gate;
   let last = Math.max(0, ...archived.questions.map((question) => Number(String(question.id).slice(2))).filter(Number.isInteger));
   const appended = gate.questions.map((question) => ({ ...question, id: `Q-${String(++last).padStart(3, "0")}` }));
-  await writeJsonAtomic(destination, { ...archived, questions: [...archived.questions, ...appended] });
+  return { ...archived, questions: [...archived.questions, ...appended] };
 }
 
 export async function archiveDoneWork({ project = "." } = {}) {
@@ -657,7 +688,7 @@ async function resolveInitiativeEntry(paths, entry) {
   if (typeof entry !== "string") return entry;
   assertString(entry, "work-plan.initiatives[]", { pattern: INITIATIVE_ID });
   const path = join(paths.work, "queue", entry, "initiative.json");
-  if (!(await exists(path))) throw new Error(t`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path})`);
+  if (!(await exists(path))) throw new Error(t`work-plan referencia una iniciativa sin árbol curado: ${entry} (${path}); nilo work:reconcile dice qué repara y --apply lo hace`);
   return assertObject(JSON.parse(await readFile(path, "utf8")), `initiative-plan.${entry}`);
 }
 
@@ -666,11 +697,11 @@ async function resolveInitiativeEntry(paths, entry) {
  * hay en disco: el upgrade valida los árboles que va a escribir antes de
  * escribirlos. No hay árbol sintético para las units sin initiative curada.
  */
-async function loadManifestPlan(paths, items, trees = null) {
+async function loadManifestPlan(paths, items, trees = null, without = []) {
   const manifest = assertObject(JSON.parse(await readFile(paths.workPlan, "utf8")), "work-plan");
   if (!MANIFEST_VERSIONS.has(manifest.schema_version) || manifest.$schema !== "../schema/work-plan.schema.json") throw new Error(t("work-plan debe ser schema 2.0.0 o schema 3.0.0 en .Nilo/work/work-plan.json"));
   if (!Array.isArray(manifest.initiatives)) throw usageError(t("work-plan.initiatives debe ser una lista"));
-  const initiatives = await Promise.all(manifest.initiatives.map((entry) => (typeof entry === "string" && trees?.has(entry) ? trees.get(entry) : resolveInitiativeEntry(paths, entry))));
+  const initiatives = await Promise.all(manifest.initiatives.filter((entry) => !without.includes(entry)).map((entry) => (typeof entry === "string" && trees?.has(entry) ? trees.get(entry) : resolveInitiativeEntry(paths, entry))));
   return validateWorkPlan({ $schema: manifest.$schema, schema_version: "2.0.0", initiatives }, items);
 }
 

@@ -49,7 +49,7 @@
  "un agente en este equipo podría {0}. Nilo te pregunta antes de lo que no tiene vuelta atrás, pero eso evita un descuido, no a quien quiera saltárselo": "an agent on this computer could {0}. Nilo asks you before anything that cannot be undone, but that prevents a slip, not someone who wants to get around it",
  "una cosa que no es": "one thing that is not",
  "validate --scope acepta global-health o integrity": "validate --scope accepts global-health or integrity",
- "work-tree: reparación pendiente ({0})": "work-tree: repair pending ({0})",
+ "work-tree: reparación pendiente ({0}): nilo work:reconcile --apply": "work-tree: repair pending ({0}): nilo work:reconcile --apply",
  "workspace bajo carpeta sincronizada; vigilar locks, temporales y conflictos durante migraciones": "workspace inside a synced folder; watch for locks, temporary files and conflicts during migrations",
  "{0} ({1}; para quitárselo: {2})": "{0} ({1}; to take it away: {2})",
  "{0} cosas que no son": "{0} things that are not",

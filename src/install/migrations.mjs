@@ -12,7 +12,7 @@ import { VERSION, installedProduct } from "#core/version";
 import { olderNumbering, releaseAtLeast, releaseName, releaseOfProduct } from "#core/release-order";
 import { NOTES_IMPORT_REVIEW_FILE, looseNotesCandidates } from "#knowledge/note-import";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
-import { archiveDoneWork, archiveIndexContent, buildArchiveIndex, generateWorkIndex, liveWorkView, snapshotQueue } from "#work/work-plan";
+import { archiveDoneWork, archiveIndexContent, buildArchiveIndex, generateWorkIndex, leftoverQuestions, liveWorkView, queueLeftovers, snapshotQueue } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
 import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
@@ -411,6 +411,15 @@ async function writeBytesAtomic(path, content) {
 
 function randomSuffix() { return randomUUID(); }
 
+/** El plan sin lo que quedó a medias y, en el historial de cada una, lo que preguntaba. */
+async function leftoverTargets(root, leftovers) {
+  const path = ".Nilo/work/work-plan.json";
+  const plan = await readJson(join(root, path)).catch(() => ({ initiatives: [] })); const gone = new Set(leftovers.map((entry) => entry.initiative_id));
+  const initiatives = plan.initiatives.filter((entry) => !gone.has(entry));
+  return [...(initiatives.length < plan.initiatives.length ? [target(root, path, `${JSON.stringify({ ...plan, initiatives }, null, 2)}\n`)] : []),
+    ...leftovers.filter((entry) => entry.archived).map((entry) => target(root, `.Nilo/work/history/${entry.initiative_id}/${HUMAN_GATE_FILE}`, `${JSON.stringify(entry.archived, null, 2)}\n`, "runtime-state"))];
+}
+
 async function buildManifest(root, targets, retirements = []) {
   const path = join(root, ".Nilo", "manifest.json");
   const manifest = (await exists(path)) ? await readJson(path) : { schema_version: "2.0.0", product: {}, installed_at: new Date().toISOString(), docs_root: ".Nilo/docs", managed: [] };
@@ -503,6 +512,9 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   const unitStates = [];
   const requestDependencies = [];
   const preserved = [];
+  // Lo que quedó a medias en la cola (HG1, 1.8.1) sale del plan, y sus preguntas van al historial: con ello no se podía leer el trabajo.
+  const leftovers = await queueLeftovers(root);
+  if (leftovers.length) targets.push(...await leftoverTargets(root, leftovers));
   {
     const units = await migrateUnits(root);
     targets.push(...units.targets);
@@ -517,7 +529,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     const standard = await treeStandardMigration(root);
     targets.push(...standard.targets);
     treeRenumbering.push(...standard.correspondences);
-    await liveWorkView(root, patched, { trees: standard.trees });
+    await liveWorkView(root, patched, { trees: standard.trees, without: leftovers.map((entry) => entry.initiative_id) });
     // El índice de lo archivado; tras aplicar se rehace con el historial como quede.
     targets.push(target(root, ".Nilo/work/index.json", archiveIndexContent(await buildArchiveIndex(root)), "runtime-state"));
   }
@@ -562,6 +574,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   for (const entry of usageLedger.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 12.0.0 (G1): los ficheros del vigilante del relevo, que ya no existe.
   const retirements = [...(await exists(workSnapshot) ? [{ label: "project", root, relative_path: ".Nilo/work/snapshot.json", path: workSnapshot }] : []),
+    ...leftovers.filter((entry) => entry.gate).map(({ initiative_id: id }) => ({ label: "project", root, relative_path: `.Nilo/work/queue/${id}/${HUMAN_GATE_FILE}`, path: join(root, ".Nilo/work/queue", id, HUMAN_GATE_FILE) })),
     ...await retiredRoleFiles(root), ...await retiredWatchFiles(root), ...stray.retirements,
     ...legacy13.flatMap(({ label, root: owner, retirements: retired }) => retired.map((entry) => ({ label, root: owner, ...entry }))),
     ...legacy15.retirements.map((entry) => ({ label: "project", root: root, ...entry })),
@@ -606,6 +619,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     from: releaseName(installedRelease), to: VERSION, config_schema: { from: config.schema_version, to: CANONICAL_CONFIG.version }, actions, created_at: new Date().toISOString() };
   return { ...planBody,
     ...(sessionRegistry.unverified.length ? { unverified_session_records: sessionRegistry.unverified } : {}),
+    ...(leftovers.length ? { unfinished_closings: leftovers.map((entry) => ({ initiative_id: entry.initiative_id, archived_questions: leftoverQuestions(entry) })) } : {}),
     ...(treeRenumbering.length ? { tree_renumbering: treeRenumbering } : {}),
     ...(unitStates.length ? { unit_states: unitStates } : {}),
     ...(legacy13.some((entry) => entry.archived.length) ? { legacy_13: Object.fromEntries(legacy13.filter((entry) => entry.archived.length)
@@ -624,7 +638,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: t("no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)") } } : {}),
     queue_snapshot: queueSnapshot.entries.map(({ id, file, sha256: digest }) => ({ id, file, sha256: digest })), plan_sha256: sha256(planBody), applied: false, idempotent: actions.every((entry) => entry.action === "noop"), _targets: targets, _retirements: retirements, _preserved: preserved,
-    _directories: [...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
+    _directories: [...leftovers.flatMap(({ initiative_id: id }) => [`.Nilo/work/queue/${id}/units`, `.Nilo/work/queue/${id}`]), ...stray.directories, ...legacy13.flatMap((entry) => entry.label === "project" ? entry.directories : []), ...legacy15.directories, ...legacy16.directories, ...(ecosystem?.directories ?? [])],
     _services: ecosystem?.services ?? [], _journaled: journaled };
 }
 

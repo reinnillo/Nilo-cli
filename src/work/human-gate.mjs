@@ -9,6 +9,7 @@ import { withLock } from "#core/lock";
 import { initiativeDirectory, unitLocation, unitLocations } from "#work/unit-storage";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
+import { readArchivedTree } from "#work/unit-placement";
 import { requiresAudit } from "#work/unit-states";
 import { ROLE_ESCALATION } from "#agents/roles";
 import { describeFragments, technicalFragments } from "#core/plain-language";
@@ -198,6 +199,19 @@ function assertPlainLanguage(input, label) {
 /** Una pregunta escrita por Nilo va en el idioma de quien la contesta, aunque la abra un agente: por eso sus textos llegan sin escribir. */
 const worded = (value) => (typeof value === "function" ? toOwner(value) : value);
 
+/**
+ * Una pregunta es de un trabajo vivo, el que tiene árbol en `queue/`, o del proyecto (HG1, 1.8.1). Hasta 1.8.0 se
+ * aceptaba en uno cerrado o que no existía: escribirla le creaba la carpeta, el siguiente cierre la metía en el plan y
+ * desde ahí no se podía cerrar, validar ni actualizar nada.
+ */
+async function assertLiveInitiative(root, id) {
+  if (id === PROJECT_GATE || await exists(join(initiativeDirectory(root, id), "initiative.json"))) return;
+  const add = `nilo work:add --initiative ${id}`;
+  throw new Error(await readArchivedTree(root, id)
+    ? t`HUMAN-GATE-INITIATIVE-CLOSED: ${id} ya está cerrada y no admite preguntas; si queda algo por hacer en ella, ábrela con su trabajo (${add}) y pregunta después`
+    : t`HUMAN-GATE-INITIATIVE-UNKNOWN: no hay ninguna initiative ${id} en curso; planifica antes su primera unit (${add}) y pregunta después`);
+}
+
 /** Añade preguntas al gate de la initiative y lo escribe. */
 export async function addQuestions(root, initiativeId, questions, { source, openedBy = null, env = process.env } = {}) {
   questions = worded(questions);
@@ -209,6 +223,7 @@ export async function addQuestions(root, initiativeId, questions, { source, open
   // La orden exacta que se autoriza la pone Nilo tal cual, y no es prosa (PX1, 1.8.0): va en el texto, que es lo que se enseña en todas partes.
   if (source === "nilo") questions = questions.map(({ order, ...input }) => (order ? { ...input, question: t`«${order}»: ${input.question}` } : input));
   return withLock(harnessPaths(root).locks, "control", async () => {
+    await assertLiveInitiative(root, initiativeId);
     const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });
     await writeGate(root, gate);
@@ -593,7 +608,7 @@ export const keyedVerdict = (gate, key) => authorizationVerdict((gate?.questions
 async function ensureKeyedAuthorization(root, initiativeId, { key, header, question, scopeError }) {
   if (initiativeId === PROJECT_GATE) throw new Error(scopeError);
   assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
-  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(t`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  await assertLiveInitiative(root, initiativeId);
   const verdict = keyedVerdict(await readHumanGate(root, initiativeId), key);
   if (verdict.state !== "missing") return { verdict, added: null };
   const gate = await addQuestions(root, initiativeId, [{ kind: "authorization", key, retains: false, header, question }],
@@ -611,7 +626,7 @@ export async function ensureExternalConsent(root, initiativeId, { provider } = {
   // Con la decisión permanente (E3, 22.5.0) no se añade ninguna pregunta: sólo se respeta un «no» ya dado.
   if (initiativeId === PROJECT_GATE) throw new Error(t`EXTERNAL-CONSENT-SCOPE: el permiso de un agente externo es de una initiative, no del proyecto (${PROJECT_GATE}); nombra la initiative del trabajo`);
   assertString(initiativeId, "initiative", { pattern: INITIATIVE_ID });
-  if (!(await exists(initiativeDirectory(root, initiativeId)))) throw new Error(t`EXTERNAL-INITIATIVE-UNKNOWN: no hay initiative ${initiativeId} en .Nilo/work/queue`);
+  await assertLiveInitiative(root, initiativeId);
   return { verdict: externalConsentVerdict(await readHumanGate(root, initiativeId), provider), added: null };
 }
 
