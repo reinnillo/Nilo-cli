@@ -1,5 +1,30 @@
 # Notas de release
 
+## 1.8.1
+
+Lo que Nilo guardó en un idioma se lee en cualquiera, una pregunta ya no deja a medias un trabajo cerrado, y tus terminales
+entran de verdad con la cuenta que eliges.
+
+- **Si tras pasar a 1.8.0 tus tareas dejaron de abrirse** con el error `EXECUTION-PROFILE-STALE`, vuelven a leerse solas al
+  actualizar. No hay que tocar ningún fichero. Y si alguna vez una tarea no cuadra, el error dice cuál es.
+- **Lo que ya contestaste a una sugerencia se reconoce** aunque cambies de idioma.
+- **Una pregunta sólo entra en un trabajo en curso.** Hecha en uno ya cerrado, lo reabría a medias, y desde ahí no se podía
+  cerrar, revisar ni actualizar nada. Si te pasó, `nilo upgrade` lo repara y te dice qué preguntas pasan al historial.
+- **Al elegir una cuenta, Nilo comprueba que una terminal nueva entra con ella.** Si no, te pide permiso y la deja lista:
+  añade una línea al final de su perfil. Sirve en bash, zsh, Windows PowerShell y PowerShell 7. `nilo account:use --off` la quita y
+  deja tu perfil como estaba. `nilo doctor` lo vuelve a comprobar.
+
+**In English:** work saved in one language can be read in any other, a question no longer leaves closed work half open (and
+`nilo upgrade` repairs it if it already happened), and when you choose an account Nilo checks that a new terminal really
+signs in with it and, with your permission, gets it ready.
+
+Límites: que una terminal nueva entra con la cuenta se ha probado en Windows y en Linux con cuentas simuladas; en macOS no se
+ha probado en un equipo real. Con el acceso de un año, en esas terminales no funcionan Remote Control ni los conectores de
+claude.ai.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.8.0
 
 Nilo habla inglés y español, trabaja contigo desde el celular casi como si estuvieras delante, y no da por terminada una
