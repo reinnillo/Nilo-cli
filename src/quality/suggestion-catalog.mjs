@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { projectTree } from "#core/project-boundary";
-import { either, t, toOwner } from "#core/texts";
+import { either, sameText, stored, t, toOwner } from "#core/texts";
 
 /**
  * Lo que un proyecto suele necesitar y su dueño quizá no sabe pedir (SG1, 1.8.0).
@@ -23,9 +23,10 @@ export const SIGNAL_IDS = Object.freeze(Object.keys(SIGNALS));
 export const signalsProblem = (signals) => (Array.isArray(signals) && signals.length && signals.every((signal) => SIGNAL_IDS.includes(signal)) && new Set(signals).size === signals.length
   ? null : t`signals es una lista sin repetir de ${SIGNAL_IDS.join(", ")}`);
 
-export const YES = toOwner(() => t("Sí, prepáralo"));
-export const ALREADY = toOwner(() => t("Ya lo tengo"));
-export const AS_TODAY = toOwner(() => t("Seguir como hoy"));
+const ANSWERS = Object.freeze({ accepted: stored("Sí, prepáralo"), already: stored("Ya lo tengo"), declined: stored("Seguir como hoy") });
+export const [YES, ALREADY, AS_TODAY] = toOwner(() => Object.values(ANSWERS).map((answer) => t(answer)));
+/** Qué contestó el propietario, aunque desde entonces haya cambiado de idioma (LG1, 1.8.1). */
+export const answerStatus = (choice) => Object.keys(ANSWERS).find((status) => sameText(choice, ANSWERS[status]));
 const elsewhere = (who) => ({ label: ALREADY, description: t`${who} Nilo no vuelve a preguntártelo.` });
 const asToday = toOwner(() => ({ label: AS_TODAY, description: t("No cambia nada y Nilo no te lo vuelve a sugerir. Puedes pedirlo cuando quieras.") }));
 

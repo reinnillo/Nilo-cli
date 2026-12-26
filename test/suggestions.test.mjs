@@ -8,7 +8,7 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { technicalFragments } from "#core/plain-language";
 import { readGuide } from "#agents/guides";
-import { ALREADY, AS_TODAY, SIGNAL_IDS, SUGGESTIONS, YES, readSignals, suggestedBy, suggestionQuestion } from "#quality/suggestion-catalog";
+import { ALREADY, AS_TODAY, SIGNAL_IDS, SUGGESTIONS, YES, answerStatus, readSignals, suggestedBy, suggestionQuestion } from "#quality/suggestion-catalog";
 import { PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { nextAction } from "#work/next";
 import { applySuggestion, listSuggestions, proposeSuggestion, suggestionDue } from "#work/suggestions";
@@ -108,6 +108,22 @@ test("si la pidió desde el principio se anota y no se le pregunta; cambiar de i
   assert.deepEqual([(await statusOf(root, "copias")).status, await suggestionDue(root)], ["declined", null]);
   for (const wrong of [{}, { already: true, decline: true }]) await assert.rejects(applySuggestion({ project: root, sessionId, id: "copias", ...wrong }), /SUGGESTION-INVALID/);
   await assert.rejects(proposeSuggestion({ project: root, sessionId, id: "kubernetes" }), /SUGGESTION-UNKNOWN: kubernetes no está en el catálogo \(copias, pruebas/);
+});
+
+// LG1 (1.8.1): la respuesta se guardó en el idioma que tenía entonces el propietario.
+test("lo que contestó vale aunque después cambie de idioma", async (t) => {
+  for (const [status, spanish, english] of [["accepted", "Sí, prepáralo", "Yes, set it up"], ["already", "Ya lo tengo", "I already have it"], ["declined", "Seguir como hoy", "Keep it as today"]]) {
+    assert.deepEqual([answerStatus(spanish), answerStatus(english)], [status, status]);
+  }
+  assert.equal(answerStatus("Quizá"), undefined);
+  const { root, sessionId } = await project(t, PUBLISHED);
+  await proposeSuggestion({ project: root, sessionId });
+  await answer(root, { choice: AS_TODAY });
+  const path = join(harnessPaths(root).work, "human-gate.json");
+  const text = await readFile(path, "utf8");
+  assert.ok(text.includes(`"choice": "${AS_TODAY}"`));
+  await writeFile(path, text.replaceAll(AS_TODAY, "Keep it as today"));
+  assert.equal((await statusOf(root, "copias")).status, "declined");
 });
 
 test("ni una sesión desatendida ni un subagente preguntan", async (t) => {

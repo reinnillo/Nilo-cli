@@ -5,7 +5,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { t } from "#core/texts";
 import { readProjectDocker } from "#execution/docker-access";
-import { ALREADY, AS_TODAY, SUGGESTIONS, YES, readSignals, suggestedBy, suggestionById, suggestionKey, suggestionQuestion } from "#quality/suggestion-catalog";
+import { SUGGESTIONS, answerStatus, readSignals, suggestedBy, suggestionById, suggestionKey, suggestionQuestion } from "#quality/suggestion-catalog";
 import { PROJECT_GATE, readHumanGate } from "#work/human-gate";
 import { requirePlanningAuthority } from "#work/planning-authority";
 import { answeredInOwnWords, askProjectOwner } from "#work/project-questions";
@@ -31,7 +31,7 @@ function answered(entry, gate, record) {
   if (!question) return null;
   if (!question.answer) return { status: "asked", question: question.id };
   if (answeredInOwnWords(question)) return { status: "said", question: question.id, said: question.answer.choice?.other ?? null };
-  return { status: { [YES]: "accepted", [ALREADY]: "already", [AS_TODAY]: "declined" }[question.answer.choice], question: question.id,
+  return { status: answerStatus(question.answer.choice), question: question.id,
     ...(question.answer.note ? { note: question.answer.note } : {}) };
 }
 

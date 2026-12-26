@@ -69,7 +69,7 @@ function profileSummary(item, route) {
   const profile = item.execution_profile;
   if (!profile) return { source: route.source, route: route.route, reasons: route.reasons };
   return {
-    source: route.source, route: profile.route, reasons: profile.reasons,
+    source: route.source, route: profile.route, reasons: route.reasons,
     scope: profile.scope,
     acceptance: { deterministic: profile.acceptance.deterministic, commands: profile.acceptance.commands },
     ambiguity: profile.ambiguity, architecture_dependency: profile.architecture_dependency,

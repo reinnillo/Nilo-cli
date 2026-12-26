@@ -360,7 +360,7 @@ export function validateWorkItem(value) {
   // code_unit y la declaración del planner derivan: la ruta no se escribe a mano.
   if (item.execution_profile !== undefined && item.execution_profile !== null) {
     if (!admitsField("execution_profile", item.kind)) throw new Error(t("EXECUTION-PROFILE-KIND-MISMATCH: execution_profile sólo se admite con kind=code"));
-    assertExecutionProfile(item.execution_profile, codeContract.code_unit);
+    assertExecutionProfile(item.execution_profile, codeContract.code_unit, item.id);
   }
   assertStringArray(item.acceptance ?? [], "work-item.acceptance");
   assertStringArray(item.tests ?? [], "work-item.tests");

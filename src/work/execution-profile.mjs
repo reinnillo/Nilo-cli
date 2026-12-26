@@ -28,7 +28,7 @@
 
 import { usageError } from "#core/error-class";
 import { canonicalJson } from "#core/json";
-import { t } from "#core/texts";
+import { p, t } from "#core/texts";
 
 /**
  * 1.1.0: las rutas de prueba no cuentan como módulo. 1.0.0 contaba todas las
@@ -156,21 +156,43 @@ export function semanticOf(profile) {
     ...(profile.independent_of ? { independent_of: profile.independent_of } : {}) };
 }
 
-/** Señales que llevan una unit a control; vacío significa rutina. */
+/**
+ * Lo que dice cada motivo, para quien lo lee. Un perfil guarda sólo el código (LG1, 1.8.1): hasta 1.8.0 guardaba esta
+ * frase, en el idioma de quien planificó, y quien la leía en otro daba por cambiado el perfil.
+ */
+const REASONS = Object.freeze({
+  "scope-wide": ({ scope }) => [t`scope-wide: max_files_changed ${scope.max_files_changed} supera ${ROUTINE_LIMITS.max_files_changed}`],
+  "multi-module": ({ scope }) => [t`multi-module: toca ${scope.modules.length} módulos (${scope.modules.join(", ")})`],
+  "acceptance-without-command": () => [t("acceptance-without-command: no hay comando de aceptación")],
+  "acceptance-not-deterministic": () => [t("acceptance-not-deterministic: el planner no la declara verificable por comando")],
+  "ambiguity-medium": ({ ambiguity }) => [t`ambiguity-${ambiguity}: la especificación no es inequívoca`],
+  "ambiguity-high": ({ ambiguity }) => [t`ambiguity-${ambiguity}: la especificación no es inequívoca`],
+  "architecture-dependency": () => [t("architecture-dependency: depende de una decisión de arquitectura")],
+  "heavy-file": ({ scope }) => scope.heavy_files.map((file) => t`heavy-file: ${file.path} ${file.lines} líneas`),
+  "bounded-scope": () => [t("bounded-scope: escritura acotada a un módulo y pocos archivos")],
+  "deterministic-acceptance": () => [t("deterministic-acceptance: la aceptación se decide ejecutando un comando")],
+  "explicit-spec": () => [t("explicit-spec: ambigüedad baja")],
+  "no-architecture-dependency": () => [t("no-architecture-dependency: no depende de una decisión de arquitectura")],
+});
+const ROUTINE_REASONS = Object.freeze(["bounded-scope", "deterministic-acceptance", "explicit-spec", "no-architecture-dependency"]);
+
+/** Los códigos de unos motivos guardados: el de una frase de antes de 1.8.1 es lo que va delante de los dos puntos. */
+const reasonCodes = (reasons) => [...new Set((Array.isArray(reasons) ? reasons : []).map((reason) => String(reason).split(":", 1)[0]))];
+
+/** Los motivos de un perfil, en el idioma de quien los lee. */
+export const describeReasons = (profile) => reasonCodes(profile.reasons).flatMap((code) => REASONS[code](profile));
+
+/** Códigos de las señales que llevan una unit a control; vacío significa rutina. */
 function controlSignals({ scope, acceptance, ambiguity, architecture_dependency: architecture }) {
-  const signals = [];
-  if (scope.max_files_changed > ROUTINE_LIMITS.max_files_changed) {
-    signals.push(`scope-wide: max_files_changed ${scope.max_files_changed} supera ${ROUTINE_LIMITS.max_files_changed}`);
-  }
-  if (scope.modules.length > ROUTINE_LIMITS.modules) {
-    signals.push(t`multi-module: toca ${scope.modules.length} módulos (${scope.modules.join(", ")})`);
-  }
-  if (!acceptance.commands.length) signals.push(t("acceptance-without-command: no hay comando de aceptación"));
-  if (!acceptance.deterministic) signals.push(t("acceptance-not-deterministic: el planner no la declara verificable por comando"));
-  if (ambiguity !== "low") signals.push(t`ambiguity-${ambiguity}: la especificación no es inequívoca`);
-  if (architecture) signals.push(t("architecture-dependency: depende de una decisión de arquitectura"));
-  for (const file of scope.heavy_files ?? []) signals.push(t`heavy-file: ${file.path} ${file.lines} líneas`);
-  return signals;
+  return [
+    scope.max_files_changed > ROUTINE_LIMITS.max_files_changed && "scope-wide",
+    scope.modules.length > ROUTINE_LIMITS.modules && "multi-module",
+    !acceptance.commands.length && "acceptance-without-command",
+    !acceptance.deterministic && "acceptance-not-deterministic",
+    ambiguity !== "low" && `ambiguity-${ambiguity}`,
+    architecture && "architecture-dependency",
+    scope.heavy_files?.length > 0 && "heavy-file",
+  ].filter(Boolean);
 }
 
 /** Los archivos pesados medidos al planificar, en orden y sólo con ruta y líneas. */
@@ -180,13 +202,6 @@ function normalizeHeavyFiles(files) {
   }
   return files.map(({ path, lines }) => ({ path, lines })).sort((left, right) => left.path.localeCompare(right.path));
 }
-
-const ROUTINE_REASONS = Object.freeze([
-  t("bounded-scope: escritura acotada a un módulo y pocos archivos"),
-  t("deterministic-acceptance: la aceptación se decide ejecutando un comando"),
-  t("explicit-spec: ambigüedad baja"),
-  t("no-architecture-dependency: no depende de una decisión de arquitectura"),
-]);
 
 /**
  * Perfil completo de una unit de código: lo observable sale del `code_unit`,
@@ -235,16 +250,18 @@ export function deriveExecutionProfile(codeUnit, semantic, { version = EXECUTION
  * Un perfil persistido debe ser exactamente lo que el code_unit y la
  * declaración del planner producen. Lo comparan los lectores: si alguien edita
  * a mano la ruta o los archivos permitidos, el perfil deja de coincidir y la
- * unit no se lee, en vez de enrutarse por un dato que nadie derivó.
+ * unit no se lee, en vez de enrutarse por un dato que nadie derivó. Los motivos
+ * se comparan por su código. `id` es la unit del perfil, para que el error diga
+ * cuál es: al leer la cola, casi nunca es la que se pidió.
  */
-export function assertExecutionProfile(profile, codeUnit) {
+export function assertExecutionProfile(profile, codeUnit, id = "work-item") {
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
     throw usageError(t("EXECUTION-PROFILE-INVALID: execution_profile debe ser un objeto"));
   }
   // La regla es la de la versión con la que se declaró el perfil.
   const expected = deriveExecutionProfile(codeUnit, semanticOf(profile), { version: profile.schema_version, heavyFiles: profile.scope?.heavy_files ?? [] });
-  if (canonicalJson(expected) !== canonicalJson(profile)) {
-    throw new Error(t("EXECUTION-PROFILE-STALE: execution_profile no coincide con lo que derivan el code_unit y la declaración del planner; ",
+  if (canonicalJson(expected) !== canonicalJson({ ...profile, reasons: reasonCodes(profile.reasons) })) {
+    throw new Error(t(p`EXECUTION-PROFILE-STALE: el execution_profile de ${id} no coincide con lo que derivan su code_unit y la declaración del planner; `,
       "los valores observables y la ruta no se escriben a mano"));
   }
   return profile;
@@ -263,5 +280,5 @@ export function resolveExecutionRoute(item) {
   if (!item.execution_profile) {
     return { route: "control", source: "legacy-conservative", reasons: [t("legacy-unit-without-profile: ningún planner declaró su perfil")] };
   }
-  return { route: item.execution_profile.route, source: "declared", reasons: item.execution_profile.reasons };
+  return { route: item.execution_profile.route, source: "declared", reasons: describeReasons(item.execution_profile) };
 }

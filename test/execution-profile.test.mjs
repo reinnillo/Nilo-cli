@@ -8,8 +8,9 @@ import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { createDelegation, startAgentSession, declareSubagentCapability } from "#agents/agents";
 import { completeDelegation, confirmDelegationLaunch } from "#agents/delegation-store";
 import { providerRoleProfile } from "#agents/roles";
-import { getWorkItem } from "#work/work-items";
-import { assertExecutionProfile, deriveExecutionProfile, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
+import { getWorkItem, listWorkItems } from "#work/work-items";
+import { speakTo } from "#core/texts";
+import { assertExecutionProfile, deriveExecutionProfile, describeReasons, isTestPath, moduleOf, resolveExecutionRoute } from "#work/execution-profile";
 import { writeDecision } from "#work/reservations";
 import { buildRunTrace, routingAggregates } from "#execution/routing-trace";
 import { addAuthorizedWorkItem, FIXTURE_EXECUTION_PROFILE, updateAuthorizedUnit, updateAuthorizedWorkItem } from "./support/planning.mjs";
@@ -108,6 +109,65 @@ test("un perfil editado a mano deja de coincidir con lo que el arnes deriva", ()
   assert.throws(() => assertExecutionProfile({ ...profile, route: "execution", ambiguity: "high" }, unit), /EXECUTION-PROFILE-STALE/);
   assert.throws(() => assertExecutionProfile({ ...profile, scope: { ...profile.scope, max_files_changed: 1 } }, unit), /EXECUTION-PROFILE-STALE/);
   assert.throws(() => assertExecutionProfile({ ...profile, reasons: ["todo bien"] }, unit), /EXECUTION-PROFILE-STALE/);
+});
+
+// LG1 (1.8.1): el motivo es un dato y su frase sólo se enseña.
+const speaking = (language, run) => {
+  const before = process.env.NILO_AGENT_LANG;
+  process.env.NILO_AGENT_LANG = language; speakTo("agent");
+  try { return run(); } finally {
+    if (before === undefined) delete process.env.NILO_AGENT_LANG; else process.env.NILO_AGENT_LANG = before;
+    speakTo(null);
+  }
+};
+const LANGUAGES = ["es", "en"];
+
+test("un perfil se lee en cualquier idioma, lo haya guardado quien lo haya guardado, con cada motivo posible", () => {
+  const seen = new Set();
+  for (const [scope, semantic, heavyFiles] of [
+    [{}, {}], [{ max_files_changed: 9 }, {}], [{ write_paths: ["src/helpers/**", "src/agents/**"] }, {}], [{}, { deterministic: false }],
+    [{}, { ambiguity: "medium" }], [{}, { ambiguity: "high", architecture_dependency: true }],
+    [{}, {}, [{ path: "src/a.mjs", lines: 900 }, { path: "src/b.mjs", lines: 1300 }]],
+  ]) {
+    const unit = codeUnit("PROFILE-UNIT", scope);
+    const written = (language) => speaking(language, () => deriveExecutionProfile(unit, { ...FIXTURE_EXECUTION_PROFILE, ...semantic }, { heavyFiles }));
+    assert.deepEqual(written("es"), written("en"), "lo guardado no depende del idioma");
+    const profile = written("en");
+    for (const code of profile.reasons) { assert.match(code, /^[a-z-]+$/); seen.add(code); }
+    for (const reader of LANGUAGES) {
+      speaking(reader, () => assertExecutionProfile(profile, unit));
+      // Hasta 1.8.0 se guardaba la frase, en el idioma de quien planificó.
+      for (const writer of LANGUAGES) speaking(reader, () => assertExecutionProfile({ ...profile, reasons: speaking(writer, () => describeReasons(profile)) }, unit));
+    }
+    assert.notDeepEqual(speaking("es", () => describeReasons(profile)), speaking("en", () => describeReasons(profile)));
+  }
+  assert.equal(seen.size, 11, [...seen].join(", "));
+});
+
+test("lo que guardaron 1.7.5 en español y 1.8.0 en inglés se lee tal cual, y un cambio a mano se rechaza y nombra su unit", () => {
+  const unit = codeUnit("PROFILE-UNIT");
+  const routine = derive();
+  const stored = [
+    ["bounded-scope: escritura acotada a un módulo y pocos archivos", "deterministic-acceptance: la aceptación se decide ejecutando un comando", "explicit-spec: ambigüedad baja", "no-architecture-dependency: no depende de una decisión de arquitectura"],
+    ["bounded-scope: writing limited to one module and few files", "deterministic-acceptance: acceptance is decided by running a command", "explicit-spec: low ambiguity", "no-architecture-dependency: does not depend on an architecture decision"],
+  ];
+  for (const reader of LANGUAGES) for (const reasons of stored) {
+    speaking(reader, () => assertExecutionProfile({ ...routine, reasons }, unit));
+    for (const change of [{ route: "control" }, { reasons: reasons.slice(1) }, { reasons: ["ambiguity-high: x", ...reasons] }, { reasons: reasons.join() }]) {
+      assert.throws(() => speaking(reader, () => assertExecutionProfile({ ...routine, reasons, ...change }, unit, "UNIT-7")), /EXECUTION-PROFILE-STALE.* UNIT-7 /);
+    }
+  }
+});
+
+test("una cola con units planificadas en los dos idiomas se lee entera", async (t) => {
+  const data = await fixture(); t.after(data.cleanup);
+  for (const id of ["UNIT-ES", "UNIT-EN"]) await addAuthorizedWorkItem(unitInput(data.root, id));
+  for (const [id, language] of [["UNIT-ES", "es"], ["UNIT-EN", "en"]]) {
+    const { path, item } = await getWorkItem(data.root, id);
+    await writeFile(path, JSON.stringify({ ...item, execution_profile: { ...item.execution_profile, reasons: speaking(language, () => describeReasons(item.execution_profile)) } }), "utf8");
+  }
+  await adoptWorkStore(data.root);
+  assert.deepEqual((await listWorkItems(data.root)).map((item) => item.id).sort(), ["UNIT-EN", "UNIT-ES"]);
 });
 
 // M1 (20.0.0): la ruta dice cuánto control pide la unit, no el modelo; el developer trabaja siempre en Sonnet medium.
@@ -271,7 +331,7 @@ test("dos modulos de producto siguen siendo control aunque traigan su prueba", (
   assert.equal(profile.route, "control");
   assert.deepEqual(profile.scope.modules, ["src/agents", "src/helpers"]);
   assert.deepEqual(profile.scope.test_modules, ["test/helpers"]);
-  assert.match(profile.reasons.join("\n"), /multi-module: toca 2 módulos \(src\/agents, src\/helpers\)/);
+  assert.match(describeReasons(profile).join("\n"), /multi-module: toca 2 módulos \(src\/agents, src\/helpers\)/);
 });
 
 test("una unit solo de pruebas cuenta su modulo en vez de quedarse sin ninguno", () => {
@@ -429,7 +489,7 @@ test("un archivo pesado del write-set es la señal heavy-file y lleva la unit a 
   const grows = (await getWorkItem(data.root, "HEAVY-GROW")).item;
   assert.deepEqual(grows.execution_profile.scope.heavy_files, [{ path: "src/pages/UsoFotos.jsx", lines: 1300 }]);
   assert.equal(grows.execution_profile.route, "control");
-  assert.match(grows.execution_profile.reasons.join("\n"), /heavy-file: src\/pages\/UsoFotos\.jsx 1300 líneas/);
+  assert.match(describeReasons(grows.execution_profile).join("\n"), /heavy-file: src\/pages\/UsoFotos\.jsx 1300 líneas/);
   await addAuthorizedWorkItem(unitInput(data.root, "LIGHT-GROW", { scope: { write_paths: ["src/pages/Corto.jsx"], max_files_changed: 1 } }));
   assert.equal((await getWorkItem(data.root, "LIGHT-GROW")).item.execution_profile.route, "execution");
   // Lo medido al planificar se queda: que el archivo crezca después no deja el perfil obsoleto.
