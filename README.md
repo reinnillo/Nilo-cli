@@ -111,8 +111,9 @@ later. For a single project there is `nilo upgrade --apply`; `init` does not rep
 
 `nilo account:connect` guides you, from the terminal, through connecting your other account with a sign-in that lasts a
 year, and through giving that same year to the one you are already signed in to. Nilo also asks when you install and when
-you update, and you can put it off for a week or a month. Each account is connected once, under any name you like. Then `nilo account:use work` switches between them without signing in again, and
-`nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
+you update, and you can put it off for a week or a month. Each account is connected once, under any name you like. Then `nilo account:use work` switches between them without signing in again. With your
+permission it also gets your terminal ready, opens a new one to check that it really signs in with that account, and tells
+you if it does not; `nilo account:use --off` undoes it. `nilo account:list` shows which one is the main one, which projects use it and when it expires. Nilo never displays your
 credentials.
 
 Nilo can spread agents across your accounts: with `nilo account:share work personal`, or `--all` for every account, each

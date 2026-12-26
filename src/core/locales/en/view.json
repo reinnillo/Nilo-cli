@@ -93,5 +93,6 @@
  "{0} no pudo juzgar {1}": "{0} couldn't judge {1}",
  "{0} pasó la auditoría": "{0} passed the audit",
  "{0} pidió corregir {1}": "{0} asked for fixes in {1}",
- "{0}: los cambios se ven cada {1} segundos y no al momento.": "{0}: changes show up every {1} seconds, not instantly."
+ "{0}: los cambios se ven cada {1} segundos y no al momento.": "{0}: changes show up every {1} seconds, not instantly.",
+ "si se dejan listas tus terminales": "whether your terminals are made ready"
 }

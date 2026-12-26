@@ -7,6 +7,7 @@ import { claudeIdentity, connectAccount, linkCliSession, shareAccounts, useAccou
 import { answerAccountOffer, offerDue } from "#autonomy/account-offer";
 import { CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, accountEnvironment, canonicalAccount, namedAccounts, parseAccount, readRegistry } from "#autonomy/machine";
 import { locale, t } from "#core/texts";
+import { terminalBlocks } from "#autonomy/terminal-blocks";
 
 /**
  * La guía para conectar cuentas (CU6, 1.7.4): una sola, con tres entradas, `nilo
@@ -54,11 +55,10 @@ async function connectOpenSession(ui, { email, taken, env, connect }) {
   const account = await connect({ name, env, ui, identity: email });
   await linkCliSession(account.account, env);
   ui.say([{ status: "ok", text: t`${account.account} ya tiene acceso por un año, hasta el ${account.expires_at}` },
-    t("Tus terminales pueden entrar también con ese acceso, y así su sesión no caduca. A cambio, en ellas dejan de funcionar Remote Control y los conectores de claude.ai.")]);
+    t("Tus terminales pueden entrar también con ese acceso, y así su sesión no caduca: Nilo añade una línea al final de su perfil, que se quita con nilo account:use --off. A cambio, en ellas dejan de funcionar Remote Control y los conectores de claude.ai.")]);
   if (await confirm(ui, t("¿Quieres que entren con él?"), false)) {
-    const { terminal } = await useAccount({ name, provider: "claude", env });
-    ui.say(terminal.loads ? [{ status: "ok", text: t("Hecho: lo usarán las terminales que abras desde ahora") }]
-      : [t`Añade esta línea, una sola vez, a tu perfil (${terminal.where}):`, { next: terminal.line }]);
+    const { terminal } = await useAccount({ name, provider: "claude", terminals: true, env });
+    ui.say(terminalBlocks(terminal, account.account));
   } else ui.say([{ text: t`Se quedan como están. Si cambias de idea: nilo account:use ${name}`, color: "dim" }]);
   return account.account;
 }

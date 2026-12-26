@@ -348,7 +348,6 @@
  "Nilo te escribirá: {0}.": "Nilo will write to you: {0}.",
  "Nilo trabajará sin ti en {0}, y parará al terminar.": "Nilo will work without you on {0}, and will stop when it finishes.",
  "Nilo volverá a trabajar en {0}, por donde se quedó.": "Nilo will work on {0} again, from where it left off.",
- "Nilo y tus terminales nuevas usarán {0}. Afecta a este y a tus otros proyectos de este equipo que usaban la anterior.": "Nilo and your new terminals will use {0}. Affects this and your other projects on this computer that used the previous one.",
  "Ninguna nota abierta": "No open notes",
  "Ninguna nota cerrada en estos días": "No notes closed in these days",
  "Ninguna nota responde a esa búsqueda": "No note matches that search",
@@ -368,7 +367,6 @@
  "Organización": "Organization",
  "Para": "For",
  "Para aceptarlo:": "To accept it:",
- "Para que tus terminales también la usen, añade una vez esta línea a tu perfil ({0}): {1}": "So your terminals use it too, add this line to your profile once ({0}): {1}",
  "Parte": "Part",
  "Partes": "Parts",
  "Pasan a ella {0}: {1}.": "Moving to it, {0}: {1}.",
@@ -796,5 +794,12 @@
  "Última auditoría del bloque": "Last block audit",
  "Última auditoría {0}": "Last audit {0}",
  "Último cambio": "Last change",
- "índice: {0} de {1} líneas": "index: {0} of {1} lines"
+ "índice: {0} de {1} líneas": "index: {0} of {1} lines",
+ "Nilo usará {0}. Afecta a este y a tus otros proyectos de este equipo que usaban la anterior.": "Nilo will use {0}. It affects this project and your other projects on this computer that used the previous one.",
+ "Tus terminales nuevas entrarán con ella: Nilo añade una línea al final de su perfil, que se quita con nilo account:use --off. Con el acceso de un año, en ellas no funcionan Remote Control ni los conectores de claude.ai.": "Your new terminals will sign in with it: Nilo adds a line at the end of their profile, which nilo account:use --off removes. With the one-year access, Remote Control and the claude.ai connectors do not work in them.",
+ "Tus terminales siguen como están: no has marcado dejarlas listas.": "Your terminals stay as they are: you have not ticked getting them ready.",
+ "Comprobado: tus terminales nuevas entran con ella.": "Checked: your new terminals sign in with it.",
+ "Tus terminales nuevas todavía no entran con ella. {0}": "Your new terminals do not sign in with it yet. {0}",
+ "Tus terminales nuevas todavía no entran con ella. Para dejarlas listas: {0}": "Your new terminals do not sign in with it yet. To get them ready: {0}",
+ "y que entren también mis terminales nuevas": "and have my new terminals sign in with it too"
 }

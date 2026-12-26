@@ -55,6 +55,8 @@ process.env.NILO_HOME = join(directory, "home");
 process.env.NILO_FREE_MEMORY_MB ??= "65536";
 // En Windows un turno de chat entraría en el WSL del propietario (CH6, 1.8.0): la prueba que lo mira pone el suyo.
 process.env.NILO_CHAT_WSL = "off";
+// Mirar con qué cuenta entra una terminal abre la del propietario, y prepararla cambia su perfil (AC1, 1.8.1): la prueba que lo mira pone la suya.
+process.env.NILO_TERMINALS = "off";
 
 // Las pruebas comparan los textos tal como están escritos, en español; la que mira otro idioma pone el suyo (EN1, 1.8.0).
 process.env.NILO_LANG = "es";

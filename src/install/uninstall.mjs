@@ -1,7 +1,10 @@
 import { readFile, rm } from "node:fs/promises";
 import { sha256, writeTextAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, underRoot } from "#core/paths";
+import { agentRuns } from "#core/language";
 import { t } from "#core/texts";
+import { installedProjects } from "#autonomy/installed-projects";
+import { releaseTerminals, terminalsReady } from "#autonomy/terminal-profile";
 import { instructionBlockHash, instructionBlockRange } from "#install/install";
 
 function withoutInstructionBlock(content) {
@@ -33,7 +36,18 @@ export async function planUninstall(project = ".") {
   return { root, actions };
 }
 
-export async function uninstallGenerated({ project = ".", apply = false } = {}) {
+/**
+ * Con el último proyecto de la máquina se va también la línea de las terminales (AC1, 1.8.1). El perfil es del
+ * propietario: si desinstala un agente, sólo le dice la orden.
+ */
+async function leaveMachine(env) {
+  if ((await installedProjects({ env })).length) return {};
+  if (agentRuns(env)) return (await terminalsReady({ env })).some((entry) => entry.ready) ? { terminals: { command: "nilo account:use --off" } } : {};
+  const released = await releaseTerminals({ env });
+  return released.removed.length || released.kept.length ? { terminals: released } : {};
+}
+
+export async function uninstallGenerated({ project = ".", apply = false, env = process.env } = {}) {
   const plan = await planUninstall(project);
   if (!apply) return { applied: false, ...plan };
   const removed = [];
@@ -58,5 +72,5 @@ export async function uninstallGenerated({ project = ".", apply = false } = {}) 
     await rm(harnessPaths(plan.root).manifest, { force: true });
     removed.push(manifestAction.path);
   }
-  return { applied: true, root: plan.root, removed, preserved };
+  return { applied: true, root: plan.root, removed, preserved, ...await leaveMachine(env) };
 }

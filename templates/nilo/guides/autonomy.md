@@ -73,6 +73,9 @@ owner types no commands: Nilo proposes it, the owner answers, and afterwards onl
   `nilo account:offer --decline` or `--later DAYS`; if they want to split, `nilo account:share --all`. Do not insist.
 - `nilo account:use NAME` changes the main one and the projects that used the previous one, without signing in again;
   with `--project`, only that one. It does not touch the timer, and whatever is open finishes with its account.
+  It opens a new terminal to see whether it really signs in with it and, if not, asks the owner and adds one line at the
+  end of their profile (`--terminals` skips the question, `--off` removes the line). Their profile is theirs: Nilo
+  refuses it from an agent, so give them the command. `nilo doctor` checks it again.
   `nilo account:list` says which is the main one, who uses each and when it expires. `nilo account:remove NAME`
   forgets one nobody uses.
 - The token lives in `NILO_HOME/accounts/PROVIDER@ACCOUNT.env`, readable only by its owner. One written by hand

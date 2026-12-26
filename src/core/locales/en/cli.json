@@ -202,7 +202,6 @@
  "Para leer una entera:": "To read one in full:",
  "Para que Nilo trabaje solo:": "To have Nilo work on its own:",
  "Para que lo haga, con todas o con las que nombres:": "To have it do so, with all of them or the ones you name:",
- "Para que tus terminales la usen siempre": "So your terminals always use it",
  "Para seguir": "To continue",
  "Para trabajar con ella:": "To work with it:",
  "Para usarlo en este proyecto:": "To use it in this project:",
@@ -527,5 +526,11 @@
  "¿{0}?": "{0}?",
  "Últimos despertares": "Latest wake-ups",
  "última sesión": "last session",
- "último contacto": "last contact"
+ "último contacto": "last contact",
+ "nilo account:use --off va sola: quita de tus terminales la línea que puso Nilo": "nilo account:use --off goes alone: it removes the line Nilo put in your terminals",
+ "Una terminal nueva ({0}) no carga {1}: su perfil no tiene la línea": "A new terminal ({0}) does not load {1}: its profile does not have the line",
+ "Para que Nilo la ponga:": "For Nilo to add it:",
+ "Tus terminales nuevas vuelven a entrar con la sesión de su CLI. Nilo quitó su línea de {0}": "Your new terminals sign in with their CLI's session again. Nilo removed its line from {0}",
+ "Nilo no tenía ninguna línea en el perfil de tus terminales": "Nilo had no line in the profile of your terminals",
+ "En {0} hay una línea que pusiste tú y carga la cuenta: quítala si ya no la quieres": "There is a line in {0} that you added and that loads the account: remove it if you no longer want it"
 }

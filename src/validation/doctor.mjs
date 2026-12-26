@@ -20,7 +20,7 @@ import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
 import { accountFile, machineProject, parseAccount, projectAccounts, readMachine, readRegistry, tokenExpiry } from "#autonomy/machine";
-import { overridingCredentials } from "#autonomy/accounts";
+import { chosenTerminals, overridingCredentials } from "#autonomy/accounts";
 import { reproveAutonomy } from "#autonomy/autonomy";
 import { chatStatus } from "#chat/listen";
 import { readProjectDocker } from "#execution/docker-access";
@@ -185,6 +185,13 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     if (token) checks.push({ id: "autonomy-token", status: token.warn ? "WARN" : "PASS", detail: token.why, ...(token.command ? { command: token.command } : {}) });
     // Otra credencial que manda sobre la cuenta elegida (MC4, 1.7.3).
     if (provider === "claude" && file.credential) for (const detail of await overridingCredentials(root)) checks.push({ id: "account-override", status: "WARN", detail });
+  }
+  // Si una terminal nueva entra de verdad con la cuenta elegida (AC1, 1.8.1): se abre una de cada tipo y se mira.
+  const terminals = await chosenTerminals({ open: true });
+  for (const { terminal, loads, why, command } of terminals?.shells ?? []) {
+    const account = terminals.accounts.join(", ");
+    checks.push({ id: "account-terminal", status: loads ? "PASS" : "WARN", detail: loads ? t`una terminal nueva de ${terminal} entra con ${account}`
+      : `${t`una terminal nueva de ${terminal} no entra con ${account}, la cuenta que elegiste`}${why ? `: ${why}` : ""}`, ...(loads ? {} : { command: command ?? terminals.command }) });
   }
   // Las que reciben agentes porque lo dijo el propietario (CU4, 1.7.4): lo que se vio en su CLI, que es lo que decide el reparto.
   if (await exists(configPath)) for (const { account, roles, ready, waits, why, command } of await agentAccounts(root)) {

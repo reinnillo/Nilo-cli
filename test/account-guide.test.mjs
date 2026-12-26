@@ -57,12 +57,12 @@ test("con una sola cuenta iniciada, la guía conecta la otra y da un año a la i
   assert.match(again.text(), /con acceso por un año como claude:ana\.ruiz/); assert.doesNotMatch(again.text(), /Dar un año/);
 });
 
-test("si lo pide, las terminales entran también con el acceso de un año, y se le da la línea que hay que añadir", async (t) => {
+test("si lo pide, las terminales entran también con el acceso de un año, y si Nilo no sabe preparar la suya se le da la línea", async (t) => {
   const env = await machine(t);
   const me = owner(env, ["2", "mia", "s", "2"], [token("mia")]);
   assert.deepEqual((await me.guide()).connected, ["claude:mia"]);
   assert.equal((await readRegistry(env)).principal.claude, "mia");
-  assert.match(me.text(), /Añade esta línea, una sola vez, a tu perfil/);
+  assert.match(me.text(), /añade esta línea, una sola vez, a tu perfil/);
 });
 
 test("un nombre que ya existe no pisa su token, un fallo deja seguir y dejarlo a medias conserva lo conectado", async (t) => {

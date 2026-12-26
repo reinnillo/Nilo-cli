@@ -136,13 +136,22 @@ function chatSection({ chat, unattended }) {
 }
 
 /** Lo que cambia al usar una cuenta: qué proyectos la toman y qué no se toca. */
-function accountEffect(label, everywhere, preview) {
-  const lines = everywhere ? [t`Nilo y tus terminales nuevas usarán ${label}. Afecta a este y a tus otros proyectos de este equipo que usaban la anterior.`] : [t`Lo que Nilo lance en este proyecto irá con ${label}. Tus otros proyectos siguen igual.`];
+function accountEffect(label, everywhere, preview, terminals) {
+  const lines = everywhere ? [t`Nilo usará ${label}. Afecta a este y a tus otros proyectos de este equipo que usaban la anterior.`] : [t`Lo que Nilo lance en este proyecto irá con ${label}. Tus otros proyectos siguen igual.`];
   const moved = preview?.changed?.length ?? 0;
   if (everywhere && preview) lines.push(moved ? t`Pasan a ella ${plural(moved, t("proyecto"), t("proyectos"))}: ${preview.changed.map((entry) => `<b>${esc(entry.root.split(/[\\/]/).filter(Boolean).at(-1))}</b>`).join(", ")}.` : t("Ningún proyecto tenía elegida la anterior."));
   if (everywhere && preview?.kept?.length) lines.push(t`${plural(preview.kept.length, t("proyecto sigue"), t("proyectos siguen"))} con la suya.`);
+  if (everywhere && terminals) lines.push(t("Tus terminales nuevas entrarán con ella: Nilo añade una línea al final de su perfil, que se quita con nilo account:use --off. Con el acceso de un año, en ellas no funcionan Remote Control ni los conectores de claude.ai."));
+  else if (everywhere && preview?.terminal && !preview.terminal.loads) lines.push(t("Tus terminales siguen como están: no has marcado dejarlas listas."));
   lines.push(t("Lo que ya está trabajando termina con la que tenía."));
   return lines;
+}
+
+/** Con qué cuenta entra una terminal nueva: lo que se vio al abrirla, no lo que se espera. */
+function terminalsAfter({ loads, checked, command }) {
+  if (loads) return t("Comprobado: tus terminales nuevas entran con ella.");
+  const why = (checked ?? []).filter((entry) => entry.loads !== true && entry.why).map((entry) => `${entry.terminal}: ${entry.why}${entry.command ? ` (${entry.command})` : ""}`);
+  return why.length ? t`Tus terminales nuevas todavía no entran con ella. ${why.join(". ")}` : t`Tus terminales nuevas todavía no entran con ella. Para dejarlas listas: ${command}`;
 }
 
 function accountsSection({ accounts, share }) {
@@ -151,12 +160,12 @@ function accountsSection({ accounts, share }) {
     const label = `<b>${esc(accountLabel(entry.account))}</b>`;
     const choose = entry.connected && several(entry.account.split(":")[0]);
     const use = (everywhere) => decision(`account:${everywhere ? "all" : "here"}/${entry.account}`, { label: everywhere ? t("Usar en todo") : t("Usar en este proyecto"), name: "account:use", preview: true, done: t("Cuenta cambiada"),
-      data: () => ({ account: entry.account, everywhere }), effect: (_, preview) => accountEffect(label, everywhere, preview),
-      after: (result) => [...(result.warnings ?? []), everywhere && result.terminal && !result.terminal.loads ? t`Para que tus terminales también la usen, añade una vez esta línea a tu perfil (${result.terminal.where}): ${result.terminal.line}` : null] });
+      data: (draft) => ({ account: entry.account, everywhere, ...(everywhere ? { terminals: (draft.choice ?? []).includes("terminals") } : {}) }), effect: (draft, preview) => accountEffect(label, everywhere, preview, (draft.choice ?? []).includes("terminals")),
+      after: (result) => [...(result.warnings ?? []), everywhere && result.terminal ? terminalsAfter(result.terminal) : null] });
     return `<li class="setting" data-key="setting:${esc(entry.account)}"><div class="row">${label}${entry.session ? t('<span class="muted small">la sesión iniciada en este equipo</span>') : ""}
         ${entry.principal ? t('<span class="chip tone-accent">La de todo</span>') : ""}${entry.here ? t('<span class="chip tone-done">En este proyecto</span>') : ""}</div>
       ${entry.projects.length ? `<p class="muted small">${t`También en ${entry.projects.map(esc).join(", ")}`}</p>` : ""}${entry.warning ? `<p class="small problem">${icon("alert")} ${esc(entry.warning)}</p>` : ""}
-      ${choose && !(entry.here && entry.principal) ? `<div class="decisions">${entry.here ? "" : use(false)}${entry.principal ? "" : use(true)}</div>` : ""}</li>`;
+      ${choose && !(entry.here && entry.principal) ? `<div class="decisions">${entry.here ? "" : use(false)}${entry.principal ? "" : `${use(true)}${checkbox(`account:all/${entry.account}`, "terminals", t("y que entren también mis terminales nuevas"), [])}`}</div>` : ""}</li>`;
   }).join("");
   const key = "account:share";
   const connected = accounts.filter((entry) => entry.connected).map((entry) => entry.account);

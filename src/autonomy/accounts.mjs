@@ -11,8 +11,11 @@ import { observeSession, runCli } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { classifyEnding, parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
+import { cancelled, confirm } from "#core/dialog";
+import { agentRuns } from "#core/language";
 import { either, p, t } from "#core/texts";
 import { readAccountLimits } from "#runtime/account-limits";
+import { checkTerminals, prepareTerminals, releaseTerminals, terminalsReady } from "#autonomy/terminal-profile";
 import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOUNT, TOKEN_LIFETIME_DAYS, UNATTENDED_ENV, accountEnvironment, accountEnvironmentPath, accountFile, accountProjects,
   assertTokenDate, canonicalAccount, environmentWith, findAccount, machinePaths, markedAccount, namedAccounts, parseAccount, principalAccount, readRegistry, sameRoot, sharedAccounts, tokenExpiry, writeMachine } from "#autonomy/machine";
 
@@ -22,7 +25,7 @@ import { ACCOUNT_CREDENTIALS, ACCOUNT_MARKS, CLAUDE_LIMITS_NOTICE, DEFAULT_ACCOU
  *
  * El token lo escribe su dueño en el fichero de la cuenta, en su editor. Nilo lo
  * comprueba con la CLI y no lo enseña, ni lo pone en un argumento, un registro o
- * un mensaje. Nada de esto toca el temporizador ni el perfil de su terminal.
+ * un mensaje. Nada de esto toca el temporizador, y el perfil de su terminal, sólo si él lo dice (AC1, 1.8.1).
  */
 
 const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
@@ -31,6 +34,11 @@ const failure = (code, message) => Object.assign(new Error(`${code}: ${message}`
 function assertOwner(env, action) {
   const run = env[UNATTENDED_ENV] ?? env.NILO_EXTERNAL_RUN;
   if (run) throw failure("ACCOUNT-OWNER-ONLY", t`${action} es del propietario y esto es un trabajo que lanzó Nilo (${run}); lo hace él`);
+}
+
+/** El perfil de una terminal es de quien se sienta en ella: un agente no lo toca, aunque la sesión sea suya (AC1, 1.8.1). */
+function assertOwnTerminal(env, command) {
+  if (agentRuns(env)) throw failure("ACCOUNT-OWNER-ONLY", t`cambiar el perfil de sus terminales es del propietario, no de un agente. Pídele que ejecute en la suya: ${command}`);
 }
 
 /** El registro con un cambio aplicado; sin registro, uno que sólo guarda cuentas. */
@@ -122,14 +130,59 @@ export function shellFiles(registry, env = process.env) {
     { shell: "powershell", path: join(home, "account.ps1"), content: `\uFEFF${ps1}`, line: `. ${quotePowerShell(join(home, "account.ps1"))}`, where: t("en PowerShell se abre con notepad $PROFILE") }];
 }
 
+/** La orden que deja las terminales entrando con una cuenta. */
+const terminalsCommand = ({ provider, name }) => `nilo account:use ${name}${provider === "claude" ? "" : ` --provider ${provider}`} --terminals`;
+
 /**
- * `nilo account:use NOMBRE [--project PATH] [--dry-run]`: cambia la principal y
- * los proyectos que usaban la anterior, o sólo un proyecto. Lo que ya está
- * abierto termina con su cuenta.
+ * Las terminales nuevas, tras cambiar la principal (AC1, 1.8.1): se abre una de cada tipo y, si no entra con la cuenta,
+ * se deja lista con permiso del propietario (`terminals`, o su sí en `ui`). Hasta 1.8.0 se daba por hecho.
  */
-export async function useAccount({ name, provider = null, project, dryRun = false, env = process.env, platform = process.platform } = {}) {
+async function settleTerminals(target, { terminals, ui, env, platform, shells }) {
+  const expected = { [target.provider]: target.name };
+  const options = { env, platform, shells };
+  if (terminals) return prepareTerminals(expected, options);
+  const checked = await checkTerminals(expected, options);
+  // Lo que Windows prohíbe no lo arregla un permiso: se dice cómo.
+  const pending = checked.filter((entry) => entry.loads !== true && !entry.command);
+  if (!ui || agentRuns(env) || !pending.length) return checked;
+  const token = target.provider === "claude" && (await accountFile(target.provider, target.name, env)).credential === "token";
+  ui.say([{ title: t("Tus terminales") }, t`Una terminal nueva (${pending.map((entry) => entry.terminal).join(", ")}) todavía no entra con ${target.key}. Nilo puede añadir una línea al final de su perfil, que se quita con nilo account:use --off.`,
+    ...(token ? [t("Entran con el acceso de un año: a cambio, en ellas dejan de funcionar Remote Control y los conectores de claude.ai.")] : [])]);
+  const agreed = await confirm(ui, t("¿La añado?")).catch((error) => { if (cancelled(error)) return false; throw error; });
+  return agreed ? prepareTerminals(expected, options) : checked;
+}
+
+/** `nilo account:use --off`: las terminales nuevas vuelven a entrar con la sesión de su CLI. La cuenta principal no cambia. */
+export async function leaveTerminals({ env = process.env, platform, shells } = {}) {
+  assertOwner(env, t("cambiar el perfil de tus terminales"));
+  assertOwnTerminal(env, "nilo account:use --off");
+  return { terminals: "off", ...await releaseTerminals({ env, platform, shells }) };
+}
+
+/** La cuenta elegida de cada proveedor, sin las que son la sesión de su CLI: ésas no necesitan nada en la terminal. */
+const chosenAccounts = (registry) => PROVIDER_IDS.map((provider) => ({ provider, name: principalAccount(registry, provider) })).filter(({ name }) => name && name !== DEFAULT_ACCOUNT);
+
+/**
+ * Las cuentas elegidas y si las terminales entran con ellas, o null si no hay ninguna elegida. `open` abre una de cada
+ * tipo para saberlo (`doctor`); sin él sólo se mira si está la línea (`account:list`).
+ */
+export async function chosenTerminals({ open = false, env = process.env, platform, shells } = {}) {
+  const chosen = chosenAccounts(await readRegistry(env));
+  if (!chosen.length) return null;
+  const found = open ? await checkTerminals(Object.fromEntries(chosen.map(({ provider, name }) => [provider, name])), { env, platform, shells }) : await terminalsReady({ env, platform, shells });
+  return found.length ? { accounts: chosen.map(({ provider, name }) => `${provider}:${name}`), shells: found, command: terminalsCommand(chosen[0]) } : null;
+}
+
+/**
+ * `nilo account:use NOMBRE [--project PATH] [--terminals] [--dry-run]`: cambia la principal y
+ * los proyectos que usaban la anterior, o sólo un proyecto. Lo que ya está
+ * abierto termina con su cuenta. `byOwner`: lo pide él desde la página, que pudo abrir un agente.
+ */
+export async function useAccount({ name, provider = null, project, dryRun = false, terminals = false, byOwner = false, ui = null, env = process.env, platform = process.platform, shells } = {}) {
   assertOwner(env, t("cambiar de cuenta"));
+  if (terminals && project !== undefined) throw failure("ACCOUNT-USE-OPTIONS", t("tus terminales entran con la cuenta principal, no con la de un proyecto: usa --terminals sin --project"));
   const target = await findAccount(name, { provider, env });
+  if (terminals && !byOwner) assertOwnTerminal(env, terminalsCommand(target));
   const root = project === undefined ? null : await containingProject(project);
   if (project !== undefined && !root) throw failure("NILO-NOT-INSTALLED", t`${project} no está en ningún proyecto de Nilo`);
   const before = (await readRegistry(env)) ?? { projects: [] };
@@ -153,12 +206,13 @@ export async function useAccount({ name, provider = null, project, dryRun = fals
     for (const file of files) await writeFile(file.path, file.content, "utf8");
   }
   const shell = files.find((file) => file.shell === (platform === "win32" ? "powershell" : "sh"));
-  // Una terminal con la marca ya carga el fichero (o la abrió Nilo): no hay que volver a pedir la línea.
-  const loads = markedAccount(target.provider, env) !== null;
+  const seen = root ? [] : dryRun ? await terminalsReady({ env, platform, shells }) : await settleTerminals(target, { terminals, ui, env, platform, shells });
+  const loads = seen.length > 0 && seen.every((entry) => (dryRun ? entry.ready : entry.loads) === true);
   const kept = root ? [] : mine.filter((entry) => !moves(entry) && entry.account !== target.key).map(({ root: path, account }) => ({ root: path, account }));
   const overriding = target.provider === "claude" ? await overridingCredentials(root, env) : [];
   return { account: target.key, ...(root ? { project: root } : { principal: true, previous }), applied: !dryRun, changed, ...(kept.length ? { kept } : {}),
-    ...(shell ? { terminal: { loads, line: shell.line, where: shell.where, files: files.map((file) => file.path) } } : {}),
+    ...(shell ? { terminal: { loads, ...(dryRun ? {} : { checked: seen }), line: shell.line, where: shell.where, files: files.map((file) => file.path), command: terminalsCommand(target),
+      this_terminal: (markedAccount(target.provider, env) ?? DEFAULT_ACCOUNT) === target.name } } : {}),
     note: root ? t("Lo que Nilo lance en ese proyecto irá con ella. Tus terminales siguen con la principal.") : t("Lo que ya está abierto termina con la cuenta con que se abrió. Cierra y vuelve a abrir tus terminales y sesiones para trabajar con la nueva")
       + (platform === "win32" ? t("; un programa abierto desde el menú de Windows no lee el perfil de la terminal: ábrelo desde ella.") : t("; en un servidor, reinicia también el de VS Code.")),
     ...(overriding.length ? { warnings: overriding } : {}) };

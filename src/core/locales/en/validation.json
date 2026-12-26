@@ -66,5 +66,7 @@
  "{0}: {1} sesiones preparadas": "{0}: {1} prepared sessions",
  "{0}; pero {1}": "{0}; but {1}",
  "{0}; y {1} repo(s) git bajo la raíz: {2}": "{0}; and {1} git repo(s) under the root: {2}",
- "{0}→{1}: {2} preparados{3}, {4} despachos comunicados": "{0}→{1}: {2} prepared{3}, {4} dispatches reported"
+ "{0}→{1}: {2} preparados{3}, {4} despachos comunicados": "{0}→{1}: {2} prepared{3}, {4} dispatches reported",
+ "una terminal nueva de {0} entra con {1}": "a new {0} terminal signs in with {1}",
+ "una terminal nueva de {0} no entra con {1}, la cuenta que elegiste": "a new {0} terminal does not sign in with {1}, the account you chose"
 }

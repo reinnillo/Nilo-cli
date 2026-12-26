@@ -490,10 +490,11 @@ export async function runCli(args) {
     printJson(await answerAutonomyOffer({ project: options.project, answer: options.decline ? "declined" : options.later ? "later" : null })); return;
   }
   if (command === "account:list") {
-    const { listAccounts } = await import("#autonomy/accounts");
+    const { chosenTerminals, listAccounts } = await import("#autonomy/accounts");
     const { refreshAccountLimits } = await import("#agents/account-quota");
     await refreshAccountLimits();
-    printJson(await listAccounts()); return;
+    const terminals = await chosenTerminals();
+    printJson({ ...await listAccounts(), ...(terminals ? { terminals } : {}) }); return;
   }
   if (command === "account:connect" && options.positional === undefined && options.tokenCreated === undefined && options.provider === undefined && dialog()) {
     const { guideAccounts } = await import("#autonomy/account-guide");
@@ -511,8 +512,9 @@ export async function runCli(args) {
     return;
   }
   if (command === "account:use") {
-    const { useAccount } = await import("#autonomy/accounts");
-    printJson(await useAccount({ name: options.positional, provider: options.provider, project: options.givenProject, dryRun: options.dryRun === true })); return;
+    const { leaveTerminals, useAccount } = await import("#autonomy/accounts");
+    if (options.off) { if (options.positional !== undefined || options.terminals) throw usageError(t("nilo account:use --off va sola: quita de tus terminales la línea que puso Nilo")); printJson(await leaveTerminals()); return; }
+    printJson(await useAccount({ name: options.positional, provider: options.provider, project: options.givenProject, dryRun: options.dryRun === true, terminals: options.terminals === true, ui: dialog() })); return;
   }
   if (command === "account:share") {
     const { shareAndCheckAccounts } = await import("#agents/agent-accounts");

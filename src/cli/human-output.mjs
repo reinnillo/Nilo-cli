@@ -1,5 +1,6 @@
 import { render } from "#core/terminal";
 import { either, locale, t } from "#core/texts";
+import { terminalBlocks } from "#autonomy/terminal-blocks";
 import { LIMIT_SOURCES } from "#runtime/account-limits";
 
 /**
@@ -141,7 +142,7 @@ const FORMS = Object.freeze({
     ...(value.shipment ? [{ title: value.sent ? t("Lo que ha salido") : t("El envío") }, { text: JSON.stringify(value.shipment, null, 2) }] : []),
     ...(value.last_sent ? [{ title: t`El último que salió, ${when(value.last_sent.at)}` }, { text: JSON.stringify(value.last_sent.shipment, null, 2) }] : []),
     ["unanswered", "later"].includes(value.status) && value.shipment ? { next: "nilo improve --yes", text: t("Para aceptarlo (o --decline para que no se pregunte más):") } : null],
-  "account:list": ({ accounts }) => {
+  "account:list": ({ accounts, terminals }) => {
     const shown = accounts.filter((account) => account.credential !== "session" || account.principal || account.this_terminal || account.projects.length);
     const unread = shown.filter((account) => !account.limits && !account.limits_problem).map((account) => account.account);
     return [{ title: t("Tus cuentas en esta máquina") },
@@ -151,16 +152,18 @@ const FORMS = Object.freeze({
       { table: { columns: [t("cuenta"), t("5 horas"), t("semana"), t("leído")], rows: shown.filter((account) => account.limits).map((account) => [account.account, spent(account.limits, 300), spent(account.limits, 10_080), `${when(account.limits.at)}${LIMIT_SOURCES[account.limits.source] ? `, ${LIMIT_SOURCES[account.limits.source]}` : ""}`]) } },
       unread.length ? { status: "info", text: t`Aún sin lectura de su cupo: ${unread.join(", ")}` } : null,
       ...shown.filter((account) => account.limits_problem).map((account) => ({ status: "info", text: `${account.account}: ${account.limits ? t("no se pudo volver a leer su cupo") : t("no se sabe su cupo")} (${when(account.limits_problem.at)}): ${account.limits_problem.why}` })),
+      ...(terminals && terminals.shells.some((entry) => entry.ready === false) ? [{ status: "warn", text: t`Una terminal nueva (${terminals.shells.filter((entry) => entry.ready === false).map((entry) => entry.terminal).join(", ")}) no carga ${terminals.accounts.join(", ")}: su perfil no tiene la línea` }, { next: terminals.command, text: t("Para que Nilo la ponga:") }] : []),
       accounts.some((account) => account.credential === "token" || account.credential === "folder") ? { next: t("nilo account:use NOMBRE"), text: t("Para cambiar de cuenta:") } : { next: "nilo account:connect", text: t("Si tienes otra cuenta, conéctala con el nombre corto que quieras:") }];
   },
   "account:connect": (value) => [{ status: value.checked === false ? "warn" : "ok", text: { connected: t`${value.account} está conectada`, renewed: t`${value.account} está renovada`, dated: t`Fecha de ${value.account} anotada` }[value.status] },
     { pairs: [[t("caduca"), value.expires_at], [t("carpeta"), value.folder]] }, value.note ?? null, value.next ? { next: value.next, text: t("Para trabajar con ella:") } : null],
-  "account:use": (value) => [{ status: value.applied ? "ok" : "info", text: `${value.applied ? t("Ahora") : t("Con esto,")} ${value.account} ${value.project ? t`${either(value.applied, "es", "sería")} la cuenta de ${value.project}` : t`${either(value.applied, "es", "sería")} tu cuenta principal`}` },
+  "account:use": (value) => value.terminals === "off" ? [value.removed.length ? { status: "ok", text: t`Tus terminales nuevas vuelven a entrar con la sesión de su CLI. Nilo quitó su línea de ${value.removed.join(", ")}` } : { status: "info", text: t("Nilo no tenía ninguna línea en el perfil de tus terminales") },
+    ...(value.kept.length ? [{ status: "warn", text: t`En ${value.kept.join(", ")} hay una línea que pusiste tú y carga la cuenta: quítala si ya no la quieres` }] : []), ...(value.problems ?? []).map((text) => ({ status: "warn", text }))]
+    : [{ status: value.applied ? "ok" : "info", text: `${value.applied ? t("Ahora") : t("Con esto,")} ${value.account} ${value.project ? t`${either(value.applied, "es", "sería")} la cuenta de ${value.project}` : t`${either(value.applied, "es", "sería")} tu cuenta principal`}` },
     value.changed.length && !value.project ? { title: value.applied ? plural(value.changed.length, t("proyecto cambiado"), t("proyectos cambiados")) : plural(value.changed.length, t("proyecto por cambiar"), t("proyectos por cambiar")) } : null,
     value.changed.length && !value.project ? { list: value.changed.map((entry) => entry.root) } : null,
     value.kept ? { title: t("Siguen con otra cuenta") } : null, value.kept ? { list: value.kept.map((entry) => `${entry.root} (${entry.account})`) } : null,
-    value.terminal && !value.terminal.loads ? { title: t("Para que tus terminales la usen siempre") } : null,
-    ...(value.terminal && !value.terminal.loads ? [t`Añade esta línea, una sola vez, a tu perfil (${value.terminal.where}):`, { next: value.terminal.line }] : []),
+    ...(value.terminal && value.applied ? terminalBlocks(value.terminal, value.account) : []),
     value.applied ? value.note : { next: `nilo account:use ${value.account}${value.project ? ` --project ${JSON.stringify(value.project)}` : ""}`, text: t("Nada ha cambiado todavía. Para hacerlo:") }],
   "account:share": (value) => (value.accounts.length ? [{ status: "ok", text: t`Nilo reparte los agentes entre ${plural(value.accounts.length, t("cuenta"))}` }, { list: value.accounts },
     t("Cada agente va a la que tiene más margen en ese momento, y cada encargo guarda por qué."),

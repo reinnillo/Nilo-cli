@@ -92,10 +92,11 @@ Uso:
     La respuesta a lo que Nilo propone sobre tus cuentas al instalar, al actualizar o al abrir una sesion (conectar otra
     o repartir los agentes entre las que tienes): que vuelva a preguntar dentro de esos dias, o que no pregunte mas.
     nilo account:connect y nilo account:share sirven siempre.
-  nilo account:use NOMBRE [--provider claude|codex] [--project PATH] [--dry-run]
+  nilo account:use NOMBRE [--provider claude|codex] [--project PATH] [--terminals] [--dry-run] | --off
     Cambia la cuenta principal y los proyectos que usaban la anterior, sin volver a iniciar sesion; con --project, solo
-    ese. Vale un nombre corto si no es ambiguo. Escribe el fichero que la carga al abrir una terminal (sin secretos) y
-    dice la linea que hay que poner una vez en tu perfil. Lo que ya esta abierto termina con su cuenta.
+    ese. Vale un nombre corto si no es ambiguo. Abre una terminal nueva para ver si entra con ella; si no, te pregunta y
+    pone una linea al final de su perfil (sin secretos). --terminals lo hace sin preguntar. Lo que ya esta abierto
+    termina con su cuenta. --off quita esa linea y no cambia de cuenta. Tus perfiles solo los cambias tu, no un agente.
   nilo account:list
     Tus cuentas en esta maquina: cual es la principal, que proyectos la usan, cual usa esta terminal, cuando caduca y
     cuanto cupo lleva gastado. A las de Claude se lo pregunta, sin gastar, si su lectura tiene mas de diez minutos.

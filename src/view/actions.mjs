@@ -90,9 +90,10 @@ export const ACTIONS = Object.freeze({
   "chat:disconnect": ({ env, chat }, { channel }) => disconnectChannel({ ...chat.disconnect, channel: required(channel, t("qué desconectar")), env }),
   "chat:project": ({ root, env }, { open }) => configureChatProject({ project: root, open: choice(open, t("si se abre o se cierra")), env }),
   "chat:notify": ({ env }, { only, brief }) => configureNotices({ only: names(only, t("elegir los avisos")), brief: choice(brief, t("si van resumidos")), env }),
-  "account:use": ({ root, env }, { account, everywhere, preview }) => {
+  "account:use": ({ root, env }, { account, everywhere, terminals = false, preview }) => {
     const { provider, name } = parseAccount(required(account, t("la cuenta")));
-    return useAccount({ name, provider, project: choice(everywhere, t("dónde se usa")) ? undefined : root, dryRun: preview === true, env });
+    const all = choice(everywhere, t("dónde se usa"));
+    return useAccount({ name, provider, project: all ? undefined : root, terminals: all && choice(terminals, t("si se dejan listas tus terminales")), byOwner: true, dryRun: preview === true, env });
   },
   "account:share": ({ root, env }, { accounts, preview }) => shareAndCheckAccounts({ names: names(accounts, t("elegir las cuentas")), off: accounts.length === 0, project: root, dryRun: preview === true, env }),
   /** Contestar una pregunta del Human-Gate: una opción, varias o texto propio, como `human-gate:answer` y `nilo top`. */

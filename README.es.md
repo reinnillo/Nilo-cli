@@ -115,7 +115,8 @@ trabajando se deja para después. Para un solo proyecto está `nilo upgrade --ap
 `nilo account:connect` te guía, desde la terminal, para conectar tu otra cuenta con un inicio de sesión que dura un año, y
 para dar ese mismo año a la que ya tienes iniciada. Nilo también te lo pregunta al instalar y al actualizar, y puedes
 dejarlo para dentro de una semana o de un mes. Cada cuenta se conecta una sola vez, con el nombre que quieras. Después, `nilo account:use trabajo` cambia de una a otra sin volver a
-iniciar sesión, y `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
+iniciar sesión. Con tu permiso, también deja lista tu terminal, abre una nueva para comprobar que entra de verdad con esa
+cuenta y te avisa si no lo consigue; `nilo account:use --off` lo deshace. Además, `nilo account:list` dice cuál es la principal, qué proyectos la usan y cuándo caduca. Nilo nunca
 enseña tus credenciales.
 
 Nilo puede repartir los agentes entre tus cuentas: con `nilo account:share trabajo personal`, o `--all` para todas, cada
