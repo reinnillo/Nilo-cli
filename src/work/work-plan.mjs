@@ -356,10 +356,10 @@ const readGate = async (directory) => ((await exists(join(directory, HUMAN_GATE_
 /** Lo que quedó a medias en `queue/`, con el gate que tenía (`gate`) y el de su historial con él dentro (`archived`); null si no preguntaba nada. */
 export async function queueLeftovers(root) {
   const paths = harnessPaths(root); const found = [];
-  for (const id of await allQueueDirectories(paths)) {
-    if (!INITIATIVE_ID.test(id) || !(await isLeftover(paths, id))) continue;
-    const gate = await readGate(join(paths.queue, id));
-    found.push({ initiative_id: id, gate, archived: gate && mergedGate(await readGate(join(paths.work, "history", id)), gate) });
+  for (const initiativeId of await allQueueDirectories(paths)) {
+    if (!INITIATIVE_ID.test(initiativeId) || !(await isLeftover(paths, initiativeId))) continue;
+    const gate = await readGate(join(paths.queue, initiativeId));
+    found.push({ initiative_id: initiativeId, gate, archived: gate && mergedGate(await readGate(join(paths.work, "history", initiativeId)), gate) });
   }
   return found;
 }
