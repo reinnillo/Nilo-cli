@@ -298,11 +298,12 @@ test("#70: una reducción de alcance decidida a mitad de ciclo llega al contrato
   // El caso de #70 agotó su presupuesto en la segunda ronda.
   await startCodeRun({ project: root, workItemId: UNIT, maxRounds: 2 });
   const developer = await reclamar(root, "developer");
-  // Ronda 1: el developer tocó el router, fuera del write-set.
+  // Ronda 1: el developer tocó el router, fuera del write-set, y dice por qué (AM1, 1.8.2: sin motivo se rechaza).
   await writeFile(join(root, "App.jsx"), "export const router = 1;\n", "utf8");
   await recordDeveloperRound({ project: root, id: UNIT, agentId: developer.owner, claimId: developer.claim_id,
     delegationId: await delegar(root, developer.owner, "developer"),
     response: { summary: "Implementado el helper y el router en App.jsx", files_changed: ["App.jsx"], assumptions: [],
+      extensions: [{ path: "App.jsx", reason: "el contrato pide el router" }],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
   assert.equal((await auditarCon(root, [FAIL_CHECK], 1)).state, "DEVELOPING");
   // Ronda 2: revierte App.jsx y entrega dentro del write-set, pero el contrato sigue pidiendo el router.
