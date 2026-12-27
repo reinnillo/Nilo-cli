@@ -538,5 +538,6 @@
  "página": "page",
  "notas": "notes",
  "caracteres": "characters",
- "{0}: {1} notas no caben y sólo se nombran": "{0}: {1} notes do not fit and are only named"
+ "{0}: {1} notas no caben y sólo se nombran": "{0}: {1} notes do not fit and are only named",
+ "Los agentes abrieron {0}: {1} ya las tenían delante": "Agents opened {0}: {1} were already in front of them"
 }

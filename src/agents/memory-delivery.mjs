@@ -7,6 +7,7 @@ import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { MEMORY_RECALL, compactMemorySnapshot, memorySnapshot, recallMemory } from "#knowledge/memory";
 import { recallNotes } from "#knowledge/notes";
+import { manualFor, signalIndex } from "#agents/memory-touch";
 
 /** Lo que dice la sesión cuando no hay recuerdo por un motivo que no es la falta de relación. */
 const unavailable = (reason) => t`Memoria relacionada: no se buscó (${reason}). Búscalo con \`nilo memory:search "consulta"\` si lo necesitas.`;
@@ -19,10 +20,10 @@ const notesUnavailable = (reason) => t`Notas relacionadas: no se buscaron (${rea
  * registra como recibido: los ficheros de memoria por su nombre y las notas por
  * su ruta, `.Nilo/notes/<fichero>`.
  */
-async function recallRelated(root, { text, cited = null, paths = [], exclude = {}, inView = new Set(), label, budget = MEMORY_RECALL.bytes, namesOnly = false }) {
+async function recallRelated(root, { text, cited = null, paths = [], exclude = {}, inView = new Set(), covered = new Set(), label, budget = MEMORY_RECALL.bytes, namesOnly = false }) {
   const notes = namesOnly ? { status: "empty", entries: [], context: "" } : await recallNotes(root, { text, cited, exclude });
   const used = notes.context ? Buffer.byteLength(notes.context, "utf8") + 2 : 0;
-  const memory = await recallMemory(root, { text, cited, paths, exclude, inView, label, budget: budget - used, namesOnly });
+  const memory = await recallMemory(root, { text, cited, paths, exclude, inView, covered, label, budget: budget - used, namesOnly });
   const context = [notes.status === "unavailable" ? notesUnavailable(notes.reason) : notes.context,
     memory.status === "unavailable" ? unavailable(memory.reason) : memory.context].filter(Boolean).join("\n\n");
   const delivered = { ...Object.fromEntries(memory.entries.map((entry) => [entry.file, entry.sha256])),
@@ -48,10 +49,22 @@ const fullLinesInView = (record) => new Set(record?.kinds
  * (ME3, 1.8.2): pasado `MEMORY_RECALL.session`, llegan los nombres.
  */
 export async function recallForPrompt(root, sessionId, prompt) {
+  // Las páginas del manual que llama el mensaje, y las que van siempre, con el primero (ME5, 1.8.2); lo suelto, en el sitio que dejan.
+  const manual = sessionId ? await manualFor(root, { sessionId, agentId: null, main: true }, [{ t: "m", x: prompt }]).catch(manualUnavailable) : { text: "", names: new Set() };
+  const recall = await recallForMessage(root, sessionId, prompt, manual);
+  return [manual.text, recall].filter(Boolean).join("\n\n");
+}
+
+/** Lo que cabe en la respuesta de un hook de mensaje: los dos programas la recortan hacia los 10.000 caracteres. */
+const PROMPT_CHARS = 9_000;
+/** Un manual que no se pudo mirar no quita el recuerdo del mensaje. */
+const manualUnavailable = (error) => ({ names: new Set(), text: ["LOCK-BUSY", "MEMORY-TRANSACTION-PENDING"].includes(error.code) ? "" : t`Manual del proyecto: no se pudo mirar (${error.message}). Ábrelo con \`nilo memory:page NOMBRE\` si lo necesitas.` });
+
+async function recallForMessage(root, sessionId, prompt, manual) {
   const record = sessionId ? await readMemoryContextRecord(root, sessionId).catch(() => null) : null;
   const used = record?.recalled_chars ?? 0;
   if (used >= MEMORY_RECALL.session + MEMORY_RECALL.names) return "";
-  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: t("tu mensaje"), namesOnly: used >= MEMORY_RECALL.session });
+  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), covered: manual.names, budget: Math.min(MEMORY_RECALL.bytes, PROMPT_CHARS - manual.text.length), label: t("tu mensaje"), namesOnly: used >= MEMORY_RECALL.session });
   if (sessionId && Object.keys(recall.delivered).length) {
     await withLock(harnessPaths(root).locks, "control", async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };
@@ -67,9 +80,9 @@ export async function recallForPrompt(root, sessionId, prompt) {
  * que cita esas rutas. Cada rol es un contexto nuevo: no se excluye nada, y de
  * lo que ya trae la vista que recibe (`inView`) no se repite la línea.
  */
-export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set() } = {}) {
+export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set(), covered = new Set() } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
-  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, paths: writePaths, inView, label: t("tu encargo") });
+  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, paths: writePaths, inView, covered, label: t("tu encargo") });
   return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
@@ -84,12 +97,14 @@ export async function recallForLaunch(root, { objective = "", titles = [], write
 export async function launchMemory(root, { compact = false, objective = "", titles = [], writePaths = [] } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
   const snapshot = compact ? await compactMemorySnapshot(root, { cited }) : await memorySnapshot(root);
-  const recall = await recallForLaunch(root, { objective, titles, writePaths, inView: new Set(snapshot.lines.map((line) => line.file)) });
-  const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name)) : [];
+  const index = await signalIndex(root);
+  const manual = index ? await (await import("#agents/memory-manual")).manualForLaunch(root, index, { text: [objective, ...titles].join("\n"), writePaths }) : { text: "", pages: [], names: new Set() };
+  const recall = await recallForLaunch(root, { objective, titles, writePaths, inView: new Set(snapshot.lines.map((line) => line.file)), covered: manual.names });
+  const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name) && !manual.names.has(name)) : [];
   const view = omitted.length ? t`${snapshot.context}\nOmitidas de la vista: ${omitted.join(", ")}.\n` : snapshot.context;
-  return { context: [view, recall.context].filter(Boolean).join("\n\n"),
+  return { context: [view, manual.text, recall.context].filter(Boolean).join("\n\n"),
     delivery: { source: "launch-prompt", ...(compact ? { mode: "compact" } : {}), index_hash: view ? sha256(view) : null,
-      ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),
+      ...(manual.pages.length ? { pages: manual.pages } : {}), ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),
       ...(omitted.length ? { omitted } : {}) } };
 }
 

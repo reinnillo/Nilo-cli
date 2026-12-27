@@ -1002,6 +1002,16 @@ Nilo gestiona la memoria común:
   página son las notas de un tema, se calcula al pedirla (`#knowledge/memory-pages`) y no
   pasa de 7.000 caracteres. La página de una nota no es su tema: una regla con página
   sigue llegando a todas las sesiones.
+- **El manual llega solo** (1.8.2). `claude-page-hook.mjs` corre en cada herramienta
+  (PreToolUse en Claude, PostToolUse en Codex; en los dos entra con el resultado) y no
+  arranca la CLI: `#agents/memory-touch` compara la orden o la ruta con el índice de
+  señales (`.Nilo/runtime/memory-use/signals.json`, que se rehace si cambia `MEMORY.md` o
+  al día) y sólo carga `#agents/memory-manual` si salta una nueva. El mensaje y el encargo
+  pasan por lo mismo. Las dos páginas que van siempre llegan con el primer mensaje o la
+  primera herramienta: no van en `MEMORY.md`, que sigue siendo igual en cualquier equipo.
+  Tope por respuesta y por sesión en `MANUAL`; una señal que salta en más de una de cada
+  diez sesiones no cuenta. El diario de cada sesión (`#knowledge/memory-use`) guarda lo que
+  se hizo, lo entregado y las notas que hubo que abrir: lo apunta el hook, no el agente.
 - **Un tope que no crece** (1.8.2). `MEMORY.md` no pasa de 8.000 caracteres, con cien
   notas o con cinco mil: lleva el núcleo (lo fijado, lo del propietario y las reglas sin
   tema) y el mapa de temas. Una regla con tema llega cuando el mensaje, el encargo o la

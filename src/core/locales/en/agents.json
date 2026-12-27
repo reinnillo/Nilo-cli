@@ -592,5 +592,9 @@
  "| Rol | Lo ejecuta | Origen |": "| Role | Run by | Source |",
  "| Rol | Proveedor | Modelo | Esfuerzo |": "| Role | Provider | Model | Effort |",
  "| Rol | Proveedor | Riesgo | Modelo | Esfuerzo |": "| Role | Provider | Risk | Model | Effort |",
- "«{0}»": "\"{0}\""
+ "«{0}»": "\"{0}\"",
+ "páginas del manual que llegan solas al ejecutar una orden o tocar un fichero": "manual pages that arrive on their own when a command runs or a file is touched",
+ "Manual del proyecto: no se pudo mirar ({0}). Ábrelo con `nilo memory:page NOMBRE` si lo necesitas.": "Project manual: it could not be checked ({0}). Open it with `nilo memory:page NAME` if you need it.",
+ "El manual del proyecto también habla de esto en {0}: `nilo memory:page NOMBRE`.": "The project manual also covers this in {0}: `nilo memory:page NAME`.",
+ "Nilo no pudo mirar qué dice la memoria de lo que estás haciendo: {0}. Tu orden no se vio afectada; búscalo con `nilo memory:search \"consulta\"` si lo necesitas.": "Nilo could not check what memory says about what you are doing: {0}. Your command was not affected; look it up with `nilo memory:search \"query\"` if you need it."
 }

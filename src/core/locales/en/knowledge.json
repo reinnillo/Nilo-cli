@@ -178,7 +178,6 @@
  "Llevarla al trabajo": "Add it to the work",
  "Lo afectado responde y lo cerrado ya no llega": "What was affected responds and what was closed no longer gets through",
  "Lo demás": "Everything else",
- "Lo demás, y las reglas de cada tema, llega con el mensaje o el encargo que lo toca; se busca con `nilo memory:search \"consulta\" [--topic TEMA]` y se lee entero con `nilo memory:show NOMBRE`.": "The rest, and the rules of each topic, arrive with the message or assignment that touches them; search with `nilo memory:search \"query\" [--topic TOPIC]` and read in full with `nilo memory:show NAME`.",
  "Lo durable que se aprendió va a la memoria con nilo memory:add, citando sus fuentes.": "Durable lessons go to memory with nilo memory:add, citing their sources.",
  "Lo genera Nilo de los hallazgos de la exploración {0} ({1}), cada uno con su prueba contra lo que corre. No se edita a mano: lo regenera nilo explore:report.": "Nilo generates it from the findings of exploration {0} ({1}), each with its evidence against what is running. Don't edit it by hand: nilo explore:report regenerates it.",
  "Lo limpiado": "Cleaned up",
@@ -664,5 +663,6 @@
  "{0}={1} no es válido para {2}: {3}": "{0}={1} is not valid for {2}: {3}",
  "¿Autorizas consultar los datos reales para «{0}» usando la forma de consultar que configuraste para este proyecto?": "Do you authorize querying the real data for \"{0}\" using the query method you configured for this project?",
  "¿Autorizas mirar las páginas de los sitios que declaraste y guardar una captura y sus problemas, con la herramienta de sólo lectura que configuraste para este proyecto?": "Do you authorize looking at the pages of the sites you declared and saving a screenshot and their problems, with the read-only tool you configured for this project?",
- "¿Quieres que antes de seguir conozca bien tu proyecto? Miro qué hay, qué corre y qué conviene arreglar, sin cambiar nada, y te dejo un informe. Tarda y gasta cupo.": "Do you want me to get to know your project well before we go on? I look at what's there, what runs and what should be fixed, without changing anything, and leave you a report. It takes time and uses quota."
+ "¿Quieres que antes de seguir conozca bien tu proyecto? Miro qué hay, qué corre y qué conviene arreglar, sin cambiar nada, y te dejo un informe. Tarda y gasta cupo.": "Do you want me to get to know your project well before we go on? I look at what's there, what runs and what should be fixed, without changing anything, and leave you a report. It takes time and uses quota.",
+ "Lo demás, y las reglas de cada tema, llega con el mensaje o el encargo que lo toca; `nilo memory:page TEMA` da las fichas de un tema, `nilo memory:search \"consulta\"` busca y `nilo memory:show NOMBRE` da una entrada entera.": "The rest, and each topic's rules, arrive with the message or assignment that touches it; `nilo memory:page TOPIC` gives a topic's cards, `nilo memory:search \"query\"` searches and `nilo memory:show NAME` gives a whole entry."
 }

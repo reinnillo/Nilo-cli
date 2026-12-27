@@ -272,6 +272,7 @@ const FORMS = Object.freeze({
   "memory:cards": (value) => !value.cards ? [] : [{ title: t`${value.cards.valid} de ${plural(value.entries, t("nota"))} con su ficha comprobada` },
     { table: { columns: [t("página"), t("notas"), t("caracteres")], rows: value.pages.map((page) => [page.page, page.entries, page.chars]) } },
     ...value.pages.filter((page) => page.over).map((page) => ({ status: "warn", text: t`${page.page}: ${page.not_shown} notas no caben y sólo se nombran` })),
+    value.use?.notes_opened ? t`Los agentes abrieron ${plural(value.use.notes_opened, t("nota"))}: ${value.use.already_given} ya las tenían delante` : null,
     value.split ? { status: "warn", text: value.split } : null, value.hint ? { status: "info", text: value.hint } : null],
   "memory:page": (value) => [value.text ?? null],
   "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, t("entrada en la memoria"), t("entradas en la memoria")) } : { status: "info", text: t("La memoria del proyecto está vacía") },

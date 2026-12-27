@@ -45,7 +45,7 @@ const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
 const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_FILTER}`;
 /** Lo que toda sesión de Nilo tiene negado: trabajar sobre otra máquina (X1, 22.0.0) y abrir claves de producción (PX1, 1.8.0). */
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -85,6 +85,10 @@ const HOOKS = Object.freeze([
   // La nota que Claude guarda con sus herramientas en la memoria del proyecto (ME1, 1.8.2): el gate la comprobó antes; aquí
   // Nilo la hace suya y rehace el índice.
   { event: "PostToolUse", handler: "memory", matcher: "Edit|Write", providers: CLAUDE },
+  // El manual llega solo al ejecutar una orden o tocar un fichero (ME5, 1.8.2). Lo que dan estos dos eventos entra con el
+  // resultado de la herramienta; en Codex va tras ella porque hasta 0.159 su PreToolUse sólo sabía denegar.
+  { event: "PreToolUse", handler: "page", matcher: `${SHELL_MATCHER}|Edit|Write|NotebookEdit|Read`, providers: CLAUDE },
+  { event: "PostToolUse", handler: "page", matcher: "apply_patch|Bash", providers: CODEX },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
@@ -151,6 +155,7 @@ const HOOK_GUARANTEES = Object.freeze({
   limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
   claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
   memory: { handlers: ["memory"], description: t("la nota que el agente guarda con sus herramientas pasa a la memoria del proyecto") },
+  manual: { handlers: ["page"], description: t("páginas del manual que llegan solas al ejecutar una orden o tocar un fichero") },
   credentials: { handlers: ["credentials"], description: t("credenciales completadas desde el claim de quien llama") },
   write: { handlers: ["write", "codexTool"], description: t("write gate de reservas (sólo deniega; permitir lo decide el host)") },
   git: { handlers: ["git", "codexTool"], description: t("identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta") },
@@ -194,6 +199,8 @@ export const HANDLERS = Object.freeze({
     match: CONCERNS, matchAgent: `\\bgit\\b|${CONCERNS}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   memory: { file: "claude-memory-hook.mjs", template: "claude-cli-hook.mjs", command: "memory:hook", match: "(^|[\\\\/])\\.Nilo[\\\\/]memory[\\\\/][^\\\\/]+\\.md$", timeout: 30 },
+  // Corre en cada herramienta: decide en su propio proceso, sin arrancar la CLI.
+  page: { file: "claude-page-hook.mjs", template: "claude-page-hook.mjs", timeout: 10 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },

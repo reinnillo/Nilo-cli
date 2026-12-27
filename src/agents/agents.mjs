@@ -53,6 +53,7 @@ import { sessionLimitNotice } from "#agents/session-limit";
 import { accountProposal } from "#autonomy/account-offer";
 import { memorySnapshot } from "#knowledge/memory";
 import { launchMemory } from "#agents/memory-delivery";
+import { resetManual } from "#agents/memory-touch";
 import { findCodeRun, requireCycleUnit, startCodeRun } from "#execution/code-run";
 import { opensCycle } from "#work/code-run-step";
 import { HOST_LAUNCH, effectiveLaunch, launchSettings } from "#agents/launch-settings";
@@ -315,7 +316,10 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   // Que tiene cuentas sin aprovechar, o que puede conectar otra (CU5, 1.7.4): una vez, y a él.
   const accounts = await accountProposal({ env, exhausted: limit !== null });
   let memory;
-  try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot, { native }); }
+  try {
+    memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot, { native });
+    if (input.source !== "resume") await resetManual(root, session.session_id);
+  }
   catch (error) { return memoryDeliveryFailure(error); }
   const purpose = await purposeOf(root, session);
   if (moved && !elsewhere && !env[EXTERNAL_ENV]) await settleRelocation(root);

@@ -4,7 +4,7 @@ import { protectionOrder, protectionOrderProblem } from "#governance/host-protec
 import { writeDecision } from "#work/reservations";
 import { CLAIM_COMMAND, assertWorkSession } from "#agents/session-purpose";
 import { hookAgentId } from "#agents/roles";
-import { isShellTool } from "#agents/shell-tools";
+import { shellCommand, toolWrites } from "#agents/tool-input";
 import { delicateDecision } from "#execution/delicate-gate";
 
 /**
@@ -17,38 +17,6 @@ import { delicateDecision } from "#execution/delicate-gate";
  * `guardGitIdentity`). Los hooks de cada host son adaptadores de entrada y
  * salida: no hay otra lógica.
  */
-
-const PATCH_HEADER = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$/gm;
-
-/** Las rutas que escribe un parche de `apply_patch` (Codex): cada archivo que añade, cambia, borra o al que mueve. */
-export function patchPaths(text) {
-  return [...new Set([...String(text ?? "").matchAll(PATCH_HEADER)].map((match) => (match[1] ?? match[2]).trim()).filter(Boolean))];
-}
-
-/** El texto de un parche en la entrada de una herramienta, en el campo que lo traiga. */
-function patchText(input) {
-  return [input?.command, input?.input, input?.patch].find((value) => typeof value === "string" && value.includes("*** Begin Patch")) ?? null;
-}
-
-/**
- * Las rutas que escribe una herramienta: Edit, Write y NotebookEdit (Claude) por
- * su `file_path`/`notebook_path`; `apply_patch` (Codex) por las cabeceras de su
- * parche. Lo demás no escribe por esta vía.
- */
-export function toolWrites(toolName, input) {
-  const patch = patchText(input);
-  if (patch) return patchPaths(patch);
-  if (["Edit", "Write", "NotebookEdit", "MultiEdit"].includes(toolName)) return [input?.file_path ?? input?.notebook_path].filter((value) => typeof value === "string" && value);
-  return [];
-}
-
-/** El comando de shell de una herramienta (Bash o PowerShell, o la shell de Codex), como texto o como lista de argumentos. */
-export function shellCommand(toolName, input) {
-  if (!isShellTool(toolName)) return null;
-  const command = input?.command ?? input?.cmd;
-  if (Array.isArray(command)) return command.map(String).join(" ");
-  return typeof command === "string" && !command.includes("*** Begin Patch") ? command : null;
-}
 
 /**
  * La decisión del host para una herramienta (`nilo tool:gate`): `{ decision: "deny", reason }`

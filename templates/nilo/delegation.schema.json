@@ -26,6 +26,7 @@
       "properties": {
         "source": { "const": "launch-prompt" },
         "index_hash": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "pages": { "description": "Manual pages the brief carried (ME5, 1.8.2).", "type": "array", "items": { "type": "string" } },
         "recalled": { "description": "Memory entries the brief's recall delivered (MEM3, 1.4.0).", "type": "array", "items": { "type": "string" } },
         "recalled_notes": { "description": "Open notes the brief's recall delivered (NT3, 1.4.0).", "type": "array", "items": { "type": "string" } },
         "mode": { "description": "compact: the brief carried the compact memory (LP1, 1.5.0); without it, the whole view.", "const": "compact" },

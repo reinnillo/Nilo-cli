@@ -285,7 +285,7 @@ function memoryView(all) { return toAgent(() => {
   const { core, total } = viewCandidates(entries);
   const lines = [{ key: "cabecera", line: t("# Memoria del proyecto") }, { key: "cabecera:1", line: "" },
     { key: "cabecera:2", line: t`${plural(entries.length, t("entrada"), t("entradas"))} en ${plural(topics.size, t("tema"), t("temas"))}, cada una en su fichero \`NOMBRE.md\` de \`${MEMORY_DIRECTORY}/\`. Aquí está lo que toda sesión debe recordar y el mapa de temas.` },
-    { key: "cabecera:3", line: t("Lo demás, y las reglas de cada tema, llega con el mensaje o el encargo que lo toca; se busca con `nilo memory:search \"consulta\" [--topic TEMA]` y se lee entero con `nilo memory:show NOMBRE`.") }];
+    { key: "cabecera:3", line: t("Lo demás, y las reglas de cada tema, llega con el mensaje o el encargo que lo toca; `nilo memory:page TEMA` da las fichas de un tema, `nilo memory:search \"consulta\"` busca y `nilo memory:show NOMBRE` da una entrada entera.") }];
   const size = lineCost(lines);
   const topicReserve = lineCost([{ line: "" }, { line: t("## Temas") }, { line: "" }, ...topicLines.slice(0, TOPICS_SHOWN)]);
   const fits = (items, reserve = { lines: 0, chars: 0 }) => {
@@ -646,11 +646,11 @@ function touchedTopic(text, paths) {
  * sólo si su nombre o su descripción dicen un término raro de él (dos si el
  * texto tiene más de tres). `exclude` (fichero → sha256) es lo ya recordado, y
  * `inView` los ficheros cuya línea ya trae la vista entregada: de esas sale el
- * nombre, sin repetir la línea. Hasta `MEMORY_RECALL.entries` entradas y
+ * nombre, sin repetir la línea; `covered`, las notas cuya ficha llegó en una página del manual (ME5, 1.8.2). Hasta `MEMORY_RECALL.entries` entradas y
  * `bytes`, cada una con su línea y, si cabe, un extracto del cuerpo. No construye el índice: si falta, o la memoria
  * está ocupada más de `lockMs`, no hay recuerdo y se dice por qué.
  */
-export async function recallMemory(root, { text = "", cited = null, paths = [], exclude = {}, inView = new Set(), label = t("esto"), budget = MEMORY_RECALL.bytes, namesOnly = false } = {}) {
+export async function recallMemory(root, { text = "", cited = null, paths = [], exclude = {}, inView = new Set(), covered = new Set(), label = t("esto"), budget = MEMORY_RECALL.bytes, namesOnly = false } = {}) {
   const names = await readdir(memoryPaths(root).directory).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
   if (!names.some(isEntryFile)) return { status: "empty", entries: [], context: "" };
   try {
@@ -663,7 +663,7 @@ export async function recallMemory(root, { text = "", cited = null, paths = [], 
       const byFile = new Map(records.map((record) => [record.file, record]));
       const chosen = [];
       const take = (record) => {
-        if (chosen.some((item) => item.file === record.file) || exclude[record.file] === record.sha256) return;
+        if (chosen.some((item) => item.file === record.file) || exclude[record.file] === record.sha256 || (covered.has(record.name) && record.card_state === "valid")) return;
         chosen.push(record);
       };
       // Las reglas de los temas que se tocan van antes que nada, con su línea entera y sin contar para el tope de entradas (ME3, 1.8.2).

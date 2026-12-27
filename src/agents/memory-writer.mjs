@@ -19,6 +19,8 @@ import { essentialMemory, memoryEntries, memoryPaths, memoryTopic, parseMemoryEn
 import { maintenanceDir, pendingMemoryReview, readOptional } from "#knowledge/memory-maintenance-status";
 import { manualStatus } from "#knowledge/memory-pages";
 import { applyMemoryTransaction } from "#knowledge/memory-transaction";
+import { useJournals, useSummary } from "#knowledge/memory-use";
+import { signalIndex } from "#agents/memory-touch";
 
 /**
  * Quien escribe las fichas de la memoria (ME7, 1.8.2): un modelo lee cada nota y propone su ficha, sus señales, su clase
@@ -114,13 +116,15 @@ function proposalOf(answer) {
   return { card, signals, ...(MEMORY_CLASSES.includes(answer.class) ? { class: answer.class } : {}) };
 }
 
-/** `nilo memory:cards`: cómo está el manual, sin gastar nada. */
+/** `nilo memory:cards`: cómo está el manual y si llega a tiempo, sin gastar nada. */
 export async function memoryCards({ project = "." } = {}) {
   const root = await resolveProject(project);
   const status = manualStatus(await memoryEntries(root));
   const state = await readOptional(statePath(root));
   const waiting = status.cards.pending + status.cards.missing;
-  return { ...status, ...(state?.runs?.length ? { runs: state.runs } : {}),
+  const index = await signalIndex(root);
+  const journals = useJournals(root);
+  return { ...status, ...(index ? { always: index.fixed, ...(index.common.length ? { common_signals: index.common } : {}) } : {}), ...(journals.length ? { use: useSummary(journals) } : {}), ...(state?.runs?.length ? { runs: state.runs } : {}),
     ...(waiting ? { hint: t`a ${waiting} notas les falta su ficha: nilo memory:cards:write la escribe con un modelo y la compara con otro (gasta tu cuenta; unas ${Math.ceil(waiting / PER_CALL) * 2} preguntas)` } : {}),
     ...(status.pages.some((page) => page.over) ? { split: t("una página no cabe entera: une las notas que dicen lo mismo o reparte las suyas con --topic") } : {}) };
 }

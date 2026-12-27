@@ -28,6 +28,11 @@
   unit or block) it leaves the manual when that closes. A card is used once another model has compared it with the entry
   (`nilo memory:cards:write`), and stops being used if the entry changes. Entries are grouped in pages by topic:
   `nilo memory:page TOPIC` gives one, and `nilo memory:cards` says how they all are.
+- **The manual comes to you:** once entries have checked cards, two pages arrive with your first message (how to work here
+  and how the usual things are done) and the others the first time a command you run or a file you touch carries one of
+  their signals, next to that tool's result; an assignment brings the ones it calls. Read them before the next step:
+  they say what to do and before what an entry must be opened. Each arrives once per conversation and again after
+  compacting; past the session's cap only its name comes. `nilo memory:page TOPIC` opens any of them.
 - **Writing the cards of the entries that have none:** `nilo memory:cards:write` spends the owner's account, so the first
   time ask them. One model writes them and another checks them; no entry changes what it says. It returns the
   `rejected` ones with their reason, and `memory:cards:undo --id ID` undoes a pass. If a page does not fit whole, merge
