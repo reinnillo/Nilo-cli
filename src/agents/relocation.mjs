@@ -61,7 +61,7 @@ export function relocationNotice(moved, { opened = false } = {}) {
     : t`Este proyecto estaba en ${moved.from}: Nilo rehízo sus conexiones con Claude y Codex y sigue con la misma memoria.`];
   if (!opened) parts.push(t("Esta sesión empezó con las de antes: pide al propietario que la cierre y la abra de nuevo, y no guardes memoria hasta entonces salvo con nilo memory:add."));
   if (moved.notes) parts.push(t`${moved.notes} notas de la memoria citan rutas de antes y quedan por comprobar (nilo memory:list).`);
-  if (moved.original) parts.push(t("La carpeta de antes sigue ahí con su propio Nilo: desde ahora son dos memorias y no se juntan solas."));
+  if (moved.original) parts.push(t("La carpeta de antes sigue ahí con su memoria: desde ahora son dos memorias y no se juntan solas."));
   parts.push(moved.machine ? t("De este equipo, y no viajan: iniciar sesión en Claude y en Codex, sus llaves, las cuentas (nilo account:list) y aprobar los hooks en /hooks de Codex.")
     : t("Codex pide aprobar otra vez los hooks, en /hooks."));
   return parts.join(" ");

@@ -158,7 +158,7 @@
  "Generado desde `.Nilo/roles/catalog.json`; es autoridad, no resumen.": "Generated from `.Nilo/roles/catalog.json`; it is authority, not a summary.",
  "Implementa únicamente el candidato, de interfaz o de servidor, y produce evidencia de las validaciones requeridas.": "Implements only the candidate, interface or server, and produces evidence of the required validations.",
  "JSON inválido": "invalid JSON",
- "La carpeta de antes sigue ahí con su propio Nilo: desde ahora son dos memorias y no se juntan solas.": "The old folder is still there with its own Nilo: from now on they are two memories and they don't merge on their own.",
+ "La carpeta de antes sigue ahí con su memoria: desde ahora son dos memorias y no se juntan solas.": "The old folder is still there with its memory: from now on they are two memories and they don't merge on their own.",
  "La delegación ya fue completada o no fue lanzada": "The delegation was already completed or was never launched",
  "La sesión ya existe: {0}": "The session already exists: {0}",
  "La sesión {0} de {1} agotó el cupo de su cuenta{2}. Nilo no sabe cuál es, porque esa terminal no dice con qué cuenta se abrió, y no ha pausado ninguna.": "Session {0} of {1} ran out of its account's quota{2}. Nilo doesn't know which one it is, because that terminal doesn't say which account it was opened with, and it has paused none.",
