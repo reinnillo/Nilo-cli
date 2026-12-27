@@ -4,6 +4,7 @@ import { deliveredPaths } from "#quality/candidate-plan";
 import { checkEnforced, listArchitectureContracts, misplacedPaths, placementAdvisory, protectedWriter, provisionalContracts } from "#quality/architecture";
 import { getWorkItem } from "#work/work-items";
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
+import { outputPlace } from "#work/command-outputs";
 
 /**
  * La arquitectura elegida, absoluta al entregar (A4, 22.8.0): el `check` del
@@ -42,7 +43,7 @@ function checkFailure(contract, result) {
   return { check: t`arquitectura de la app ${contract.app} (ARCHITECTURE-CHECK-FAILED)`, cause: result.cause ?? "architecture",
     expected: t`${contract.check.command} (en ${contract.check.cwd}) termina en verde: ninguna violación nueva de ${contract.architecture}`,
     observed: `exit ${result.exit_code}: ${tail(result.stderr || result.stdout) || t("sin salida")}`,
-    evidence: t`comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})`,
+    evidence: t`comprobación del contrato de arquitectura ejecutada por Nilo en el árbol del bloque (${contract.check.tool})` + outputPlace(result),
     constraint: t`el contrato de arquitectura de ${contract.app}, que eligió el propietario: ${contract.rules.join("; ")}`,
     recommendation: t("corrige la violación dentro de tu reserva siguiendo el contrato (dónde va cada cosa y qué puede importar qué; nilo architecture:show ",
       p`--app ${contract.app}); no edites la configuración de la herramienta ni su registro, que están protegidos. Si la tarea no cabe en el contrato, escálala`) };

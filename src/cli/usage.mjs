@@ -1024,7 +1024,7 @@ Uso:
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
   nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
     Corre acceptance.test_command por el carril de la unit (el host), con el claim del developer y en su ronda
-    abierta: exit code, cola de la salida y deriva de dependencias. No registra la ronda: deja la ejecución en ella,
+    abierta: exit code, cola de la salida, dónde leerla entera si falla (output_file) y deriva de dependencias. No registra la ronda: deja la ejecución en ella,
     y si code:run:develop entrega sin cambios desde entonces, entra como direct_test verificado por Nilo.
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
     Entrega la ronda del developer. PATH es su respuesta en JSON: que cambio, la evidencia de cada comprobacion y sus riesgos.
@@ -1059,7 +1059,7 @@ Uso:
     En qué está cada unit de código sin cerrar del bloque (awaiting, working), las que ya se cerraron (judged), las
     entregas que se pueden juzgar ya y quién las juzga (judgeable: acceptance, auditor), lo que espera cada una
     (waits_for), los runs que juzgan ahora (runs) y si toca juzgar (ready: audit) o diagnosticar la suite que falló
-    (ready: debug, con suite_failures).
+    (ready: debug, con suite_failures y, en cada uno, dónde leer su salida entera: output_file).
   nilo code:block:accept --block INITIATIVE/B-000 --session-id ID [--wait] [--project PATH]
     Corre desacoplado (desde 1.3.0): comprueba al momento lo que puede impedirlo, devuelve un run_id y sigue
     aunque el host corte el comando o termine el turno; el veredicto se lee con code:block:status. Con una

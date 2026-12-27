@@ -69,6 +69,7 @@ export const RUNTIME_AREAS = Object.freeze({
   "visual-evidence": area("evidence", t("capturas de cada aceptación"), "days", { unit: true }),
   "finding-evidence": area("evidence", t("copias de lo que prueba un hallazgo"), "always", { unit: true }),
   execution: area("evidence", t("salida de cada comprobación"), "days"),
+  outputs: area("evidence", t("la salida entera de las pruebas que fallaron"), "days", { unit: true }),
   failures: area("evidence", t("lo que reprobó un bloque"), "own"),
   live: area("evidence", t("pruebas del sistema publicado"), "own"),
   deploy: area("evidence", t("salida de cada publicación"), "own"),

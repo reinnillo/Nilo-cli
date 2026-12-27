@@ -62,7 +62,9 @@ function roundSummary(round, deliveredPathsOf) {
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,
       ...(audit.classification ? { class: audit.classification.class } : {}),
-      ...(audit.failures?.length ? { failures: audit.failures.map((failure) => ({ check: failure.check, observed: failure.observed })) } : {}) } } : {}),
+      ...(audit.failures?.length ? { failures: audit.failures.map((failure) => ({ check: failure.check, observed: failure.observed })) } : {}),
+      // Dónde leer entera la salida de lo que falló (AM3, 1.8.2).
+      ...(audit.commands?.some((command) => command.output_file) ? { output_files: audit.commands.map((command) => command.output_file).filter(Boolean) } : {}) } } : {}),
   };
 }
 

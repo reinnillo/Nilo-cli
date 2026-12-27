@@ -1126,5 +1126,7 @@
  "Juzgar la entrega con su bloque": "Judge the delivery with its block",
  "ya entregó la ronda {0}/{1} y se juzga con {2}": "it already delivered round {0}/{1} and is judged with {2}",
  "Falta la unit: el bloque ya admite {0}, y ninguna lo tiene todavía. Añádelo a la que lo va a cambiar con nilo work:update --id UNIT --from PATH --reason TEXT (su write_set y sus scope.write_paths)": "The unit is missing: the block now allows {0}, and no unit holds it yet. Add it to the one that will change it with nilo work:update --id UNIT --from PATH --reason TEXT (its write_set and its scope.write_paths)",
- "CODE-DELIVERY-PATH-REFUSED: la entrega de {0} dice que cambió lo que no puede llevarse, y no se registró nada:\n{1}\nDeja esas rutas como estaban o, si el cambio no es tuyo, quítalas de la entrega": "CODE-DELIVERY-PATH-REFUSED: the delivery of {0} says it changed what it cannot take, and nothing was recorded:\n{1}\nLeave those paths as they were or, if the change is not yours, remove them from the delivery"
+ "CODE-DELIVERY-PATH-REFUSED: la entrega de {0} dice que cambió lo que no puede llevarse, y no se registró nada:\n{1}\nDeja esas rutas como estaban o, si el cambio no es tuyo, quítalas de la entrega": "CODE-DELIVERY-PATH-REFUSED: the delivery of {0} says it changed what it cannot take, and nothing was recorded:\n{1}\nLeave those paths as they were or, if the change is not yours, remove them from the delivery",
+ "; la salida entera está en {0}": "; the whole output is in {0}",
+ "la salida entera de las pruebas que fallaron": "the whole output of the tests that failed"
 }

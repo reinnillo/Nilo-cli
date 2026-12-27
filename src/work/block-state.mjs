@@ -188,7 +188,7 @@ export async function blockAuditState(root, ref) {
     awaiting, working: of("working"), judged, judgeable: pending, ready,
     ...(instability.length ? { instability } : {}),
     ...(runs.length ? { runs: runs.map((run) => ({ run_id: run.run_id, kind: run.kind, units: run.units ?? [], started_at: run.started_at, heartbeat_at: run.heartbeat_at })) } : {}),
-    ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code }) => ({ id, category, command, exit_code })) } : {}),
+    ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code, output_file: file }) => ({ id, category, command, exit_code, ...(file ? { output_file: file } : {}) })) } : {}),
     ...(drift.length ? { dependency_drift: drift } : {}) };
 }
 

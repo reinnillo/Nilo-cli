@@ -1,17 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acceptBlock } from "#execution/block-audit";
-import { developerBrief, judgeDelivery, readCodeRun } from "#execution/code-run";
+import { developerBrief, judgeDelivery, readCodeRun, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { roleBrief } from "#agents/briefs";
+import { clearClosedOutputs } from "#work/command-outputs";
 import { mountBlockTree } from "#execution/block-tree";
 import { blockOf } from "#work/blocks";
 import { readBlockRecord } from "#work/block-record";
 import { listClaims } from "#work/claims";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
-import { UNIT, FAIL_CHECK, entregar, proyecto } from "./support/code-cycle.mjs";
+import { ACTORS, UNIT, FAIL_CHECK, delegar, entregar, proyecto, reclamar } from "./support/code-cycle.mjs";
 import { planningSession } from "./support/planning.mjs";
 import { gitIn } from "./support/code-cycle.mjs";
 
@@ -142,4 +144,51 @@ test("BA1: si la base no guarda el contenido de lo que cambió, el fallo cuenta 
     assert.equal(judgement.acceptanceComparison.status, "UNAVAILABLE");
     assert.match(judgement.acceptanceComparison.reason, /no guarda el contenido de src\/base\.mjs/);
   } finally { await tree.release(); }
+});
+
+// AM3 (1.8.2): con cientos de pruebas, la que falla queda antes de los 64 KB del final, y hasta 1.8.1 ya no existía en ningún sitio.
+const LARGO = `✖ calcula el precio con IVA\nAPI_TOKEN=clave-de-verdad-123\n${"ok una prueba que pasa\n".repeat(6_000)}1 falló\n`;
+const salidas = async (root) => (await readdir(join(root, ".Nilo", "runtime", "outputs"), { recursive: true }).catch(() => [])).filter((name) => String(name).endsWith(".txt"));
+
+test("AM3: la salida de una aceptación que falla se lee entera donde dice el registro, sin claves, y llega a quien la arregla", async (t) => {
+  const data = await caso(t);
+  const runCommand = async ({ tree }) => (existsSync(join(tree, data.path)) ? { exit_code: 1, stdout: LARGO, stderr: "" } : { exit_code: 0, stdout: "" });
+  await acceptBlock({ ...data, project: data.root, runCommand });
+  const [candidate, repeated, base] = (await readCodeRun(data.root, UNIT)).rounds[0].audit.commands;
+  assert.doesNotMatch(candidate.stdout, /precio con IVA/, "el registro sigue llevando sólo el final");
+  assert.equal(candidate.output_truncated, true);
+  const text = await readFile(join(data.root, candidate.output_file), "utf8");
+  assert.match(text, /✖ calcula el precio con IVA/);
+  assert.doesNotMatch(text, /clave-de-verdad/);
+  assert.notEqual(repeated.output_file, candidate.output_file);
+  assert.deepEqual([base.exit_code, base.output_file, base.output_truncated], [0, undefined, undefined], "un comando que pasa no deja fichero");
+  assert.equal((await salidas(data.root)).length, 2);
+  for (const brief of [(await developerBrief({ project: data.root, id: UNIT })).prompt, JSON.stringify(await roleBrief({ project: data.root, role: "debugger", id: UNIT }))]) {
+    assert.ok(brief.includes(candidate.output_file), "su encargo dice dónde leerla");
+  }
+  // Al cerrar y archivar la unit no queda ninguna.
+  await clearClosedOutputs(data.root);
+  assert.equal((await salidas(data.root)).length, 2, "abierta, se conservan");
+  const archived = join(data.root, ".Nilo", "runtime", "outputs", "otra--U-900");
+  await mkdir(archived, { recursive: true });
+  await writeFile(join(archived, "acceptance.txt"), "de una unit cerrada");
+  await clearClosedOutputs(data.root);
+  assert.equal(existsSync(archived), false);
+  assert.equal((await salidas(data.root)).length, 2);
+});
+
+test("AM3: la prueba previa deja un solo fichero por ronda, y pasar lo quita", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-try-output-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "previa");
+  const { claim_id: claimId } = await reclamar(root, "developer");
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const actor = { agentId: ACTORS.developer, claimId, delegationId: await delegar(root, ACTORS.developer, "developer") };
+  const probar = (exit_code) => tryAcceptance({ project: root, id: UNIT, ...actor, runCommand: async () => ({ exit_code, stdout: LARGO, stderr: "" }) });
+  const [first, second] = [await probar(1), await probar(1)];
+  assert.match(await readFile(join(root, first.output_file), "utf8"), /precio con IVA/);
+  assert.equal(second.output_file, first.output_file);
+  assert.equal((await readCodeRun(root, UNIT)).acceptance_try.output_file, first.output_file);
+  assert.equal((await probar(0)).output_file, undefined);
+  assert.deepEqual(await salidas(root), []);
 });

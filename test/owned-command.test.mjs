@@ -196,3 +196,22 @@ test("RC1: en Windows sólo es suyo lo que arrancó su pid mientras lo tenía, y
   assert.deepEqual(pids(), [11, 12], "ni lo anterior, ni lo de quien recibió después el número, ni la consola");
   assert.deepEqual(pids({ tree: "C:\\T\\nilo-block-abc123\\tree" }), [11, 16, 12]);
 });
+
+test("AM3: la salida entera se conserva si se pide, en orden, y pasado su tope quedan principio y final por líneas", async (t) => {
+  const data = await bench(t);
+  const path = join(data.directory, "habla.mjs");
+  await writeFile(path, `console.log("✖ la que falla: precio con IVA");
+for (let index = 0; index < 20000; index += 1) console.log("línea " + index);
+console.error("fin");\n`);
+  const run = (whole) => runOwned({ command: process.execPath, args: [path], cwd: data.directory, timeoutMs: 60_000, whole });
+  const [entire, cut, plain] = await Promise.all([run(8 * 1024 * 1024), run(10_000), run(0)]);
+  assert.doesNotMatch(entire.output, /la que falla/, "el final solo no la lleva: es el caso del reporte");
+  assert.match(entire.whole, /^✖ la que falla: precio con IVA\r?\nlínea 0\r?\n/);
+  assert.equal(entire.whole.split("\n").filter((line) => line.startsWith("línea ")).length, 20_000);
+  const lines = cut.whole.trimEnd().split("\n");
+  assert.ok(cut.whole.length < 90_000, "el tope manda");
+  assert.match(lines[0], /la que falla/);
+  assert.equal(lines.filter((line) => /^\[Nilo no guardó \d+ caracteres de en medio\]$/.test(line)).length, 1);
+  for (const line of lines) assert.match(line.trimEnd(), /^(✖ la que falla: precio con IVA|línea \d+|fin|\[Nilo no guardó .*\])$/, "ninguna línea a medias");
+  assert.equal(plain.whole, undefined);
+});

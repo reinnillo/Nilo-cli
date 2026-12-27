@@ -9,6 +9,7 @@ import { parseBlockRef } from "#work/blocks";
 import { readUnitCodeRun } from "#work/candidate";
 import { candidateWritePaths, leftOutside, unitReservation } from "#work/reservations";
 import { blockClaimUnits, claimBlock, releaseBlockClaim } from "#work/claims";
+import { outputPlace } from "#work/command-outputs";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { scmFor } from "#core/scm";
 import { settleDelegation } from "#agents/delegation-store";
@@ -576,8 +577,8 @@ function suiteSummary(suite) {
 }
 
 /** La suite, con la salida de lo que falló. */
-const failedOutput = (suite) => suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr }) => ({ id, category, command, exit_code: exitCode,
-  ...(exitCode !== 0 ? { stdout, stderr } : {}) }));
+const failedOutput = (suite) => suite.map(({ id, category, command, exit_code: exitCode, stdout, stderr, output_truncated: truncated, output_file: file }) => ({ id, category, command, exit_code: exitCode,
+  ...(exitCode !== 0 ? { stdout, stderr, ...(truncated ? { output_truncated: truncated } : {}), ...(file ? { output_file: file } : {}) } : {}) }));
 
 /**
  * El bloque ya está cerrado entero y, junto, algo falla: no queda ninguna unit a
@@ -587,7 +588,7 @@ const failedOutput = (suite) => suite.map(({ id, category, command, exit_code: e
 async function jointFailure({ root, state, judge, suite, failed }) {
   const at = new Date().toISOString();
   const opened = await openFollowUps(root, state.block, failed.map((entry) => ({ kind: "joint-failure", category: entry.category, validation: entry.id,
-    units: state.judged, detail: t`la validación ${entry.id} (${entry.command}) falla con las units del bloque juntas, ya cerradas por separado` })));
+    units: state.judged, detail: t`la validación ${entry.id} (${entry.command}) falla con las units del bloque juntas, ya cerradas por separado` + outputPlace(entry) })));
   const record = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: judge.agentId, model: judge.model, verdict: "FAIL", culprits: [], joint: true,
     judged_by: "acceptance", session_id: judge.sessionId, units: [], findings: [], suite: failedOutput(suite), follow_ups: opened.map((entry) => entry.id) });
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "FAIL", culprits: [], joint: true, units: [], findings: [],

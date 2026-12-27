@@ -19,6 +19,7 @@ import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { releaseBlockClaim, releaseClaim, resumeClaim } from "#work/claims";
+import { outputPlace, saveCommandOutput } from "#work/command-outputs";
 import { isClaimLive } from "#work/claim-liveness";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
@@ -106,7 +107,7 @@ const EMPTY_RECOMMENDATION = /^\s*(arregla|arreglar|corrige|corregir|revisa|revi
  * valor es `<esquema> <credencial>`, y la regla clave-valor tomaría el esquema
  * por valor. Tiene regla propia, más abajo.
  */
-const SECRET_KEYS = "api[_-]?key|apikey|token|secret|password|passwd";
+const SECRET_KEYS = "api[_-]?key|apikey|token|secret(?:[_-](?:access[_-])?key)?|password|passwd";
 
 /** En JSON el valor sí está delimitado por comillas, así que `authorization` sí entra. */
 const JSON_SECRET_KEYS = `${SECRET_KEYS}|authorization`;
@@ -146,10 +147,11 @@ export function redactSecrets(text) {
   // regla de cabecera ya no puede volver a tocar (tras la clave viene `"`, no
   // `:`), así que la función sigue siendo idempotente.
   return text
-    .replace(new RegExp(`("(?:${JSON_SECRET_KEYS})"\\s*:\\s*")[^"]*(")`, "gi"), "$1[REDACTADO]$2")
+    .replace(new RegExp(`("(?:[\\w-]*[_-])?(?:${JSON_SECRET_KEYS})"\\s*:\\s*")[^"]*(")`, "gi"), "$1[REDACTADO]$2")
     .replace(DIGEST_AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
     .replace(AUTHORIZATION_VALUE, "$1$2[REDACTADO]")
-    .replace(new RegExp(`\\b(${SECRET_KEYS})(\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;]+)`, "gi"), "$1$2[REDACTADO]");
+    // También con prefijo (AM3, 1.8.2): una prueba imprime su entorno como `API_TOKEN=`, y el guion bajo no separa palabras.
+    .replace(new RegExp(`(?<![A-Za-z0-9])(${SECRET_KEYS})(\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;]+)`, "gi"), "$1$2[REDACTADO]");
 }
 
 // Mismo recorte que `spawnCaptured`: la evidencia útil de un fallo está al final.
@@ -454,7 +456,7 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
   await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: item.assigned_role, claimId, delegationId, assignedRole: item.assigned_role });
   const document = await loadRun(root, id);
   assertState(document, "DEVELOPING", "tryAcceptance");
-  const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId });
+  const command = await runAcceptanceCommand({ root, workItemId: id, unit: document.unit, runCommand, claimId, owner: agentId, outputSlot: `try-${document.round}` });
   const exitCode = acceptanceExitCode(command);
   const evidenceReason = command.visual_evidence?.reason;
   const stderr = [command.stderr, evidenceReason].filter(Boolean).join("\n");
@@ -463,18 +465,21 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
     // Si la ronda avanzó mientras corría, la ejecución ya no es de la ronda abierta.
     if (current.state !== "DEVELOPING" || current.round !== document.round) return current;
     current.acceptance_try = { round: document.round, agent_id: agentId, command: redactSecrets(String(command.command ?? "")), exit_code: exitCode,
-      stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(stderr)), ran_at: new Date().toISOString(),
+      stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(stderr)), ...outputOf(command), ran_at: new Date().toISOString(),
       ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
       candidate_sha256: signature };
     return current;
   });
   return { schema_version: "2.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: exitCode,
     ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
-    output_tail: tailOf(stderr) || tailOf(command.stdout) || null, duration_ms: command.duration_ms ?? null,
+    output_tail: tailOf(stderr) || tailOf(command.stdout) || null, ...outputOf(command), duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
     note: t("no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, ",
       "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base") };
 }
+
+/** Dónde está entera la salida de un comando y si lo que se guarda de ella está recortado (AM3, 1.8.2). */
+const outputOf = (command) => ({ ...(command.output_truncated ? { output_truncated: true } : {}), ...(command.output_file ? { output_file: command.output_file } : {}) });
 
 /** La huella de lo que la reserva de la unit tiene ahora: la identidad que tendría la entrega. */
 async function deliverySignature(root, document) {
@@ -489,7 +494,7 @@ async function deliverySignature(root, document) {
 function verifiedTry(document, candidate) {
   const attempt = document.acceptance_try;
   if (!attempt || attempt.round !== document.round || attempt.candidate_sha256 !== sha256(candidate)) return null;
-  return { command: attempt.command, exit_code: attempt.exit_code, stdout: attempt.stdout, stderr: attempt.stderr,
+  return { command: attempt.command, exit_code: attempt.exit_code, stdout: attempt.stdout, stderr: attempt.stderr, ...outputOf(attempt),
     ...(attempt.visual_evidence ? { process_exit_code: attempt.process_exit_code, visual_evidence: attempt.visual_evidence } : {}),
     result_status: attempt.exit_code === 0 ? "PASS" : "FAIL", source: "code:run:try", verified_by_harness: true, ran_at: attempt.ran_at };
 }
@@ -760,7 +765,7 @@ function unstableLines(commands) {
   const runs = commands.filter((command) => command.against !== "base");
   return [
     t`- El mismo candidato dio resultados distintos: ${runs.map((command) => `exit ${command.exit_code}`).join(", ")}. Haz que la prueba dé siempre lo mismo (orden, tiempo, datos compartidos), sin repetirla hasta que pase ni quitarla.`,
-    ...runs.filter((command) => command.exit_code !== 0).map((command) => t`- Salida de la que falló: ${tailOf(command.stderr) || tailOf(command.stdout) || t("(vacía)")}`),
+    ...runs.filter((command) => command.exit_code !== 0).map((command) => t`- Salida de la que falló: ${tailOf(command.stderr) || tailOf(command.stdout) || t("(vacía)")}` + outputPlace(command)),
     t("- Si lo inestable no es tuyo (un servicio, una prueba de otra tarea), no lo toques: dilo en tu entrega."),
   ];
 }
@@ -1239,7 +1244,7 @@ function commandFailure(command, unit) {
     cause: command.cause,
     expected: t`exit code 0 al ejecutar ${unit.acceptance.test_command}`,
     observed: t`exit code ${command.exit_code} al ejecutar ${unit.acceptance.test_command}: ${evidence}`,
-    evidence: t`últimas líneas de la salida: ${evidence}`,
+    evidence: t`últimas líneas de la salida: ${evidence}` + outputPlace(command),
     constraint: t`acceptance.test_command declarado por la unit ${unit.id}: ${unit.acceptance.test_command}`,
     recommendation: t`reproduce ${unit.acceptance.test_command} en local y corrige lo que señala esa salida antes de volver a entregar`,
   };
@@ -1319,7 +1324,7 @@ function isInfrastructureOrBindingFailure(failures, commands) {
  * sustituye la ejecución en las pruebas. `tree` es dónde corre (por defecto la
  * raíz): el árbol aislado de un bloque (S1, 20.1.0).
  */
-async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate", category = null }) {
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate", category = null, outputSlot = null }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
@@ -1334,7 +1339,7 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
     } else {
       // Sin el claim de la unit, el rechazo de la política se propaga tal cual.
       const run = await runUnitLocalOperation({ project: root, workItemId, command, cwd, label, claimId, owner, tree });
-      result = run.result;
+      result = { ...run.result, whole: run.whole };
       authorizationMode = run.authorization.mode;
       executionRunId = run.run_id;
     }
@@ -1348,6 +1353,10 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   await recordStage(root, { id: `command:${executionRunId ?? randomUUID()}`, kind: "test", source: "code-command", unit: workItemId,
     started_at: startedAt, ended_at: finishedAt, outcome: result?.exit_code === 0 ? "COMPLETED" : "FAILED", label });
   const exitCode = Number.isInteger(result?.exit_code) ? result.exit_code : -1;
+  const [stdout, stderr] = [result?.stdout ?? "", result?.stderr ?? ""];
+  // Lo que falla se puede leer entero (AM3, 1.8.2): el registro lleva el final y dice dónde está lo demás.
+  const whole = result?.whole ?? [stdout, stderr].filter(Boolean).join("\n");
+  const outputFile = await saveCommandOutput(root, { unitId: workItemId, label, slot: outputSlot, text: exitCode === 0 ? null : redactSecrets(whole) });
   return {
     command,
     ...(cwd !== "." ? { cwd } : {}),
@@ -1358,8 +1367,10 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
     ...(result?.timed_out ? { timed_out: true } : {}),
     // Lo que el comando dejó en marcha y Nilo cerró al terminar (RC1, 1.8.0).
     ...(result?.closed?.length ? { closed: result.closed } : {}),
-    stdout: clip(redactSecrets(result?.stdout ?? "")),
-    stderr: clip(redactSecrets(result?.stderr ?? "")),
+    stdout: clip(redactSecrets(stdout)),
+    stderr: clip(redactSecrets(stderr)),
+    ...(whole.length > clip(stdout).length + clip(stderr).length + 1 ? { output_truncated: true } : {}),
+    ...(outputFile ? { output_file: outputFile } : {}),
     ...runtimeTiming(startedAt, finishedAt),
     enforcement: result?.enforcement ?? null,
     ...(authorizationMode ? { authorization_mode: authorizationMode } : {}),
@@ -1441,7 +1452,7 @@ function refactorBaseFailure(command, unit) {
   return { check: t("la reorganización conserva el comportamiento (REFACTOR-BASE-RED)"), cause: "refactor-base",
     expected: t`${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
     observed: t`en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
-    evidence: t("aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque"),
+    evidence: t("aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque") + outputPlace(command),
     constraint: t("una unit intent refactor prueba que conserva el comportamiento pasando su aceptación en la base y en el candidato"),
     recommendation: t("la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; ",
       "si la prueba es nueva, va en una unit change, no en la reorganización") };
@@ -1465,6 +1476,7 @@ export async function runAuditSuite({ root, unitId, validations, runCommand, cla
 function suiteFailure(result, recommendation) {
   return { check: t`validación ${result.id} (${result.category}) del proyecto`, cause: result.cause, expected: t`${result.command} termina con exit 0`,
     observed: `exit ${result.exit_code}: ${(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`,
+    evidence: t`validación ejecutada por Nilo: ${result.command}` + outputPlace(result),
     recommendation };
 }
 
@@ -1636,7 +1648,7 @@ function acceptanceChecks(unit, command, { preexisting = false } = {}) {
     expected: t`${ran} termina con exit 0`,
     observed: t`${ran} terminó con exit ${command.exit_code}${output ? `: ${output}` : t(" y sin salida")}`
       + (preexisting ? t("; PREEXISTENTE: el mismo comando falla también sobre la base") : ""),
-    evidence: preexisting ? t("audit.commands: candidato, repetición y base; audit.acceptance_comparison") : t`aceptación ejecutada por Nilo en el host: ${ran}`,
+    evidence: preexisting ? t("audit.commands: candidato, repetición y base; audit.acceptance_comparison") : t`aceptación ejecutada por Nilo en el host: ${ran}` + outputPlace(command),
     ...(passed ? {} : { constraint: t`acceptance.test_command del contrato: ${unit.acceptance.test_command}`,
       recommendation: t`corrige lo que hace fallar ${unit.acceptance.test_command} y vuelve a entregar` }) }));
 }

@@ -6,7 +6,7 @@ import { usageError } from "#core/error-class";
 import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { harnessPaths, resolveProject, safeRelativePath, underRoot, confinedPath } from "#core/paths";
 import { runHeavy } from "#core/machine-load";
-import { runOwned } from "#core/owned-command";
+import { OUTPUT_WHOLE, runOwned } from "#core/owned-command";
 import { t } from "#core/texts";
 import { bindingDrift, bindingFor, bindingMatches, gitBinding, workingTreeEntries } from "#execution/candidate-binding";
 
@@ -190,23 +190,25 @@ export async function commandTimeoutMinutes(root) {
  * Corre la operación en el host, sin shell, en su cwd y con el entorno mínimo.
  * La red queda declarada pero no se verifica: el registro lo dice. El comando
  * tiene dueño (`runOwned`, RC1, 1.8.0): se corta a su límite y no deja nada suyo
- * en marcha; `closed` dice qué hubo que cerrar.
+ * en marcha; `closed` dice qué hubo que cerrar. Con `whole` trae también la salida
+ * entera (AM3, 1.8.2), que no va a ningún registro: quien la pide la guarda aparte.
  */
-async function spawnCaptured(operation, { root, tree = null }) {
+async function spawnCaptured(operation, { root, tree = null, whole = false }) {
   const enforcement = { network_enforced: false, network_policy: operation.network_policy, status: "UNVERIFIED",
     warning: "network enforcement was not verified: the unit runs in the host lane" };
   const minutes = await commandTimeoutMinutes(root);
   const { executable, args } = localInvocation(operation);
   const cwd = underRoot(tree ?? root, operation.cwd);
-  const options = { command: executable, args, cwd, env: sanitizedEnvironment(root, operation.environment_allowlist), timeoutMs: minutes * 60_000, root, tree };
+  const options = { command: executable, args, cwd, env: sanitizedEnvironment(root, operation.environment_allowlist), timeoutMs: minutes * 60_000, root, tree, ...(whole ? { whole: OUTPUT_WHOLE } : {}) };
   // Una suite o una compilación pide turno a la máquina (RC2, 1.8.0); un linter no.
   const argv = [operation.requested_executable, ...operation.args];
   const result = await lightCommand(argv, cwd) ? await runOwned(options) : await runHeavy({ ...options, program: argv.join(" ").slice(0, 80), minimum: await minimumFreeMemory(root) });
   const times = { ...(result.waited_ms >= 1_000 ? { waited_ms: result.waited_ms } : {}), started_at: result.started_at, finished_at: result.finished_at, enforcement };
   if (!result.started) return { exit_code: -1, started: false, stdout: result.stdout, stderr: result.error, ...times };
   const cut = t`COMMAND-TIMEOUT: Nilo cortó el comando a los ${minutes} min sin que terminara (config.execution.command_timeout_minutes)`;
+  const ended = (text) => (result.timedOut ? `${text}${text && !text.endsWith("\n") ? "\n" : ""}${cut}\n` : text);
   return { exit_code: result.timedOut ? -1 : result.code ?? -1, ...(result.timedOut ? { timed_out: true } : {}), stdout: result.stdout,
-    stderr: result.timedOut ? `${result.stderr}${result.stderr && !result.stderr.endsWith("\n") ? "\n" : ""}${cut}\n` : result.stderr,
+    stderr: ended(result.stderr), ...(whole ? { whole: ended(result.whole) } : {}),
     ...(result.closed.length ? { closed: result.closed } : {}), ...(result.problems ? { problems: result.problems } : {}), ...times };
 }
 
@@ -237,12 +239,12 @@ export async function runUnitLocalOperation({ project = ".", workItemId, command
   await verifyExecutable(operation, root);
   // La operación se autoriza contra el proyecto y corre en `tree` si se le da: el
   // árbol aislado de un bloque, con el mismo `cwd` relativo (S1, 20.1.0).
-  const result = await spawnCaptured(operation, { root, tree });
+  const { whole, ...result } = await spawnCaptured(operation, { root, tree, whole: true });
   // La operación y el candidato se conservan enteros: son lo que permite reconocer
   // qué se ejecutó y sobre qué árbol.
   const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,
     operation, operation_sha256: sha256(operation), candidate: candidateBinding, authorization, ...(tree ? { tree } : {}),
     result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
   await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
-  return run;
+  return { ...run, whole };
 }

@@ -25,6 +25,8 @@ import { t } from "#core/texts";
 
 const windows = process.platform === "win32";
 const OUTPUT_TAIL = 65_536;
+/** Lo más que se guarda de una salida entera (AM3, 1.8.2), en caracteres. */
+export const OUTPUT_WHOLE = 8 * 1024 * 1024;
 /** Lo que se espera a que algo cierre por las buenas antes de cerrarlo a la fuerza. */
 const NOTICE_MS = 2_000;
 /** Lo que se espera a la última salida de un comando que ya terminó. */
@@ -158,6 +160,36 @@ export async function ownTree({ root, tree, release }) {
   return async () => { try { await remove(); } finally { unwatch(); } };
 }
 
+/**
+ * La salida entera mientras llega (AM3, 1.8.2), hasta `max` caracteres: pasado el tope quedan su principio y su
+ * final, y una línea dice cuánto falta. El corte va por líneas enteras: media línea podría ser media clave, que ya
+ * nadie sabría reconocer.
+ */
+function wholeOutput(max) {
+  const half = Math.floor(max / 2);
+  let head = ""; let omitted = 0; let size = 0;
+  const tail = [];
+  return {
+    add(chunk) {
+      const first = head.length < half ? chunk.slice(0, half - head.length) : "";
+      head += first;
+      const rest = chunk.slice(first.length);
+      if (!rest) return;
+      // Trozos grandes: quitar el primero no puede costar recorrer miles de los pequeños.
+      if (tail.length && tail.at(-1).length < OUTPUT_TAIL) tail[tail.length - 1] += rest; else tail.push(rest);
+      size += rest.length;
+      while (size - tail[0].length >= half) { size -= tail[0].length; omitted += tail[0].length; tail.shift(); }
+    },
+    text() {
+      const end = tail.join("");
+      if (!omitted) return head + end;
+      const start = head.slice(0, head.lastIndexOf("\n") + 1);
+      const last = end.slice(end.indexOf("\n") + 1 || end.length);
+      return `${start}${t`[Nilo no guardó ${omitted + head.length + end.length - start.length - last.length} caracteres de en medio]`}\n${last}`;
+    },
+  };
+}
+
 async function tailOf(path) {
   const text = await readFile(path, "utf8");
   return text.slice(-OUTPUT_TAIL);
@@ -175,11 +207,15 @@ async function tailOf(path) {
  * que esos servicios pueden seguir usando cuando Nilo ya no está.
  *
  * `signal`: al abortarla se cierra todo, también con `keep`, y devuelve `aborted`.
+ *
+ * `whole`: cuántos caracteres conservar de la salida entera (`OUTPUT_WHOLE`), que se devuelve en `whole`. Lo demás
+ * trae sólo el final.
  */
-export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null, mark = newMark(), signal = null }) {
+export async function runOwned({ command, args = [], shell = false, cwd, env = process.env, timeoutMs, root = null, tree = null, keep = false, logFile = null, mark = newMark(), signal = null, whole = 0 }) {
   await sweepAbandoned();
   const problems = [];
   const captured = { stdout: "", stderr: "", output: "" };
+  const entire = whole ? wholeOutput(whole) : null;
   let log = null;
   if (logFile) { await mkdir(dirname(logFile), { recursive: true }); log = await open(logFile, "w"); }
   const startedAt = Date.now();
@@ -189,6 +225,7 @@ export async function runOwned({ command, args = [], shell = false, cwd, env = p
   const capture = (stream) => (chunk) => {
     captured[stream] = `${captured[stream]}${chunk}`.slice(-OUTPUT_TAIL);
     captured.output = `${captured.output}${chunk}`.slice(-OUTPUT_TAIL);
+    entire?.add(chunk);
   };
   child.stdout?.setEncoding("utf8").on("data", capture("stdout"));
   child.stderr?.setEncoding("utf8").on("data", capture("stderr"));
@@ -234,5 +271,5 @@ export async function runOwned({ command, args = [], shell = false, cwd, env = p
     await Promise.race([drained, delay(DRAIN_MS).then(() => { child.stdout.destroy(); child.stderr.destroy(); })]);
   }
   return { code: result.code, started: Boolean(child.pid), ...(result.error ? { error: result.error.message } : {}), ...(result.signal ? { signal: result.signal } : {}), timedOut, ...(aborted ? { aborted } : {}),
-    ...captured, closed: [...closed.values()], ...(problems.length ? { problems } : {}), started_at: new Date(startedAt).toISOString(), finished_at: new Date().toISOString() };
+    ...captured, ...(entire ? { whole: entire.text() } : {}), closed: [...closed.values()], ...(problems.length ? { problems } : {}), started_at: new Date(startedAt).toISOString(), finished_at: new Date().toISOString() };
 }

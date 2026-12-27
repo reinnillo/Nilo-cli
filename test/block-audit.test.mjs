@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
@@ -636,7 +637,9 @@ test("si la suite falla con el bloque entero, queda BLOCKED sin gastar ronda y e
   }
   const estado = await blockAuditState(root, BLOCK);
   assert.equal(estado.ready, "debug");
-  assert.deepEqual(estado.suite_failures, [{ id: "suite", category: "unit", command: SUITE, exit_code: 1 }]);
+  const [{ output_file: salida, ...falla }] = estado.suite_failures;
+  assert.deepEqual(falla, { id: "suite", category: "unit", command: SUITE, exit_code: 1 });
+  assert.ok(existsSync(join(root, salida)), "code:block:show dice dónde está entera la salida (AM3, 1.8.2)");
   assert.deepEqual(await claimsDelBloque(root), [], "el auditor soltó el bloque");
   // La sesión que delegó la auditoría termina y otra sigue (SS1, 1.8.0): mientras vivía, la initiative era suya.
   for (const { holder } of Object.values(await liveLeases(root))) await releaseLease(root, { holder });

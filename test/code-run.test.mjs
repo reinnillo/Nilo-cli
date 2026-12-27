@@ -783,6 +783,15 @@ test("la redaccion no deja pasar el token detras de Authorization: Bearer", asyn
   }
 
   // Las dos formas clave-valor que la suite ya cubria siguen redactadas.
+  for (const nombre of ["API_TOKEN", "DB_PASSWORD", "AWS_SECRET_ACCESS_KEY", "JWT_SECRET_KEY", "x-api-key"]) {
+    for (const entrada of [`${nombre}=SECRETO123 fin`, `{"${nombre}": "SECRETO123"} fin`]) {
+      const salida = redactSecrets(entrada);
+      assert.doesNotMatch(salida, /SECRETO123/, entrada);
+      assert.match(salida, / fin$/);
+      assert.equal(redactSecrets(salida), salida);
+    }
+  }
+  assert.equal(redactSecrets("max_tokens: 500, tokenizer=bpe"), "max_tokens: 500, tokenizer=bpe", "lo que sólo se parece se queda");
   assert.equal(redactSecrets("conectado con api_key=SECRETO123 y token: SECRETO456"),
     "conectado con api_key=[REDACTADO] y token: [REDACTADO]");
 

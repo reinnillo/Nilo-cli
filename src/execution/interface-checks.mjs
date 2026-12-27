@@ -10,6 +10,7 @@ import { checkedInterfaces, fieldLines, interfaceSides } from "#work/interface-s
 import { readInitiativeTree } from "#work/unit-placement";
 import { satisfiesDependency } from "#work/unit-states";
 import { getWorkItem } from "#work/work-items";
+import { outputPlace } from "#work/command-outputs";
 
 /**
  * La prueba que junta los dos lados reales de una interfaz (CT2, 1.8.0).
@@ -63,7 +64,7 @@ function checkFailure(entry, result) {
   return { check: t`prueba de la interfaz ${entry.id}: ${sides}`, cause: "interface-check",
     expected: t`${entry.check} termina con exit 0: lo que envía un lado es lo que acepta el otro`,
     observed: `exit ${result.exit_code}: ${tail(result) || t("sin salida")}`,
-    evidence: t("la prueba corrió con el código real de los dos lados, en el árbol del bloque"),
+    evidence: t("la prueba corrió con el código real de los dos lados, en el árbol del bloque") + outputPlace(result),
     constraint: `request: ${fieldLines(entry.request).join("; ") || t("sin campos")} · response: ${fieldLines(entry.response).join("; ") || t("sin campos")}`,
     recommendation: t`ajusta tu lado a esos campos; si ya los cumple y quien falla es ${entry.provides}, dilo en tu entrega con la salida que lo demuestra y pide un diagnóstico` };
 }

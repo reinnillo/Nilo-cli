@@ -623,5 +623,6 @@
  "(vacía)": "(empty)",
  "- Salida de la que falló: {0}": "- Output of the one that failed: {0}",
  "- Si lo inestable no es tuyo (un servicio, una prueba de otra tarea), no lo toques: dilo en tu entrega.": "- If what is unstable is not yours (a service, another task's test), do not touch it: say so in your delivery.",
- "- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`.": "- `extensions`: changes outside `write_paths`, from the terminal too: `[{ path, reason }]`."
+ "- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`.": "- `extensions`: changes outside `write_paths`, from the terminal too: `[{ path, reason }]`.",
+ "validación ejecutada por Nilo: {0}": "validation run by Nilo: {0}"
 }

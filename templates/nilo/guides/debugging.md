@@ -7,6 +7,8 @@
   --culprit UNIT|preexisting`. With an unclosed unit, the next judgment gives it the FAIL with your diagnosis. With
   `preexisting` (the suite already failed without the block), the failure becomes follow-up work of the orchestrator
   session.
+- The record of a failed command keeps only the end of its output. `output_file` names the whole of it, without
+  secrets, under `.Nilo/runtime/outputs/`: read there which test failed before you call it unstable or run it again.
 - While that follow-up is still open, another block that fails the same validations needs no debugger: `next` gives the
   session `nilo code:block:diagnose --block BLOCK --cite CITED-BLOCK --session-id ID` with both outputs. If it is the
   same failure, cite it; if not, delegate the debugger as usual.

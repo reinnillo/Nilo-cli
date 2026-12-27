@@ -2,6 +2,7 @@ import { p, t } from "#core/texts";
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { resolveOperationCwd } from "#execution/operation-cwd";
 import { containerTouched } from "#execution/container-check";
+import { outputPlace } from "#work/command-outputs";
 import { CONTAINER_CATEGORY, CONTRACT_CATEGORY } from "#quality/quality-validations";
 
 /**
@@ -93,5 +94,5 @@ export function missingValidationFollowUp({ category, units }) {
 export function preexistingFailureFollowUp(result, units, diagnosis) {
   return { kind: "preexisting-failure", category: result.category, validation: result.id, units,
     ...(result.evidence ? { evidence: result.evidence } : {}),
-    detail: t`la validación ${result.id} (${result.command}) ya fallaba: ${diagnosis.cause}` };
+    detail: t`la validación ${result.id} (${result.command}) ya fallaba: ${diagnosis.cause}` + outputPlace(result) };
 }
