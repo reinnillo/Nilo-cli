@@ -5,7 +5,7 @@ import { withLock } from "#core/lock";
 import { harnessPaths, resolveProject } from "#core/paths";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { getWorkItem, validateWorkItem } from "#work/work-items";
-import { endRunByPlanning, findCodeRun } from "#execution/code-run";
+import { endRunByPlanning, findCodeRun, withRunLock } from "#execution/code-run";
 import { UNIT_REMOVE_EVENT } from "#execution/run-events";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { candidateWritePaths, dropReservation, liveUnitClaims, reservedChanges, unitReservation } from "#work/reservations";
@@ -115,7 +115,8 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
   const authority = await requirePlanningAuthority(root, { agentId, claimId, delegationId, planningContext, sessionId, unitId: id });
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  // El turno del run va antes que `control` (TU1, 1.8.2).
+  return withRunLock(root, id, () => withLock(harnessPaths(root).locks, "control", async () => {
     const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
     // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
@@ -152,5 +153,5 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     return { status: "removed", work_item_id: id, removal, item: removed, archived: archive.archived, queue_removed: archive.queue_removed,
       ...(changes.length ? { working_tree_changes: changes, next: t(p`${changes.length} ruta(s) de su reserva siguen cambiadas sin commitear; `,
         "Nilo no las revierte: decide quien las ve (descartarlas o una unit que las asuma)") } : {}) };
-  });
+  }));
 }

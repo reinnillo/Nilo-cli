@@ -399,10 +399,18 @@ async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item,
  * Lee, muta y persiste bajo lock. El log se escribe después del documento para
  * que nunca anuncie un estado que no llegó a guardarse.
  */
-async function mutateRun(project, id, mutator) {
+/**
+ * El turno del run de una unit (TU1, 1.8.2). El run es un fichero por unit, y por unit se espera: hasta 1.8.1 el turno era uno
+ * para todo el proyecto, y una entrega lenta hacía fallar a las de las demás. Lo demás que se escribe dentro tiene su propio
+ * candado o sólo añade líneas. Se toma siempre antes que `control`: al revés, dos órdenes podrían esperarse la una a la otra.
+ */
+export const withRunLock = (root, id, operation) => withLock(harnessPaths(root).locks, `code-run-${unitKey(id)}`, operation);
+
+/** `held`: quien llama ya tiene el turno del run. */
+async function mutateRun(project, id, mutator, { held = false } = {}) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "code-run", async () => {
+  const mutate = async () => {
     const path = runPath(paths, id);
     if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
     const document = await readJson(path);
@@ -412,7 +420,8 @@ async function mutateRun(project, id, mutator) {
     await persistTimedRun(root, path, document, previousCount);
     await appendLogEvents(paths, document.unit_id, events);
     return outcome ?? document;
-  });
+  };
+  return held ? mutate() : withRunLock(root, id, mutate);
 }
 
 // El run de código es evidencia detallada; la unit es la máquina de estados
@@ -503,7 +512,7 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
   }
   const validated = await requireCycleUnit(root, workItemId);
   const rounds = normalizeMaxRounds(maxRounds);
-  return withLock(paths.locks, "code-run", async () => {
+  return withRunLock(root, validated.id, async () => {
     const path = runPath(paths, validated.id);
     let archived = null;
     let inherited = null;
@@ -2177,7 +2186,7 @@ function assertScopeAuthorization(authorization) {
  * éste (#65). `runId` es el run que vio quien enmienda: si otro lo cambió
  * entretanto, no se cierra uno que no se evaluó.
  */
-/** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. Corre con el candado `control` de quien planifica. */
+/** Quien planifica (la sesión del orchestrator) termina un run abierto (FAILED) con `event`: el contrato cambió (`contractSha256`, el nuevo) o la unit se retiró. Corre con el turno del run y el candado `control` de quien planifica. */
 export async function endRunByPlanning({ project = ".", id, runId, actor, reason, event, contractSha256 = null } = {}) {
   if (!PLANNING_END_EVENTS.has(event)) throw new Error(t`CODE-RUN-EVENT-INVALID: la planificación no termina un run con ${event}`);
   const document = await mutateRun(project, id, async ({ document, log }) => {
@@ -2190,7 +2199,7 @@ export async function endRunByPlanning({ project = ".", id, runId, actor, reason
     document.updated_at = at;
     log({ event, agent: "orchestrator", agentId: actor, result: "FAILED" });
     return document;
-  });
+  }, { held: true });
   await synchronizeUnitToRun(await resolveProject(project), document, { controlHeld: true });
   return document;
 }
@@ -2219,6 +2228,7 @@ async function rejudgedDelivery(root, document) {
  * esa misma entrega (la ronda que la entregó, sin escalación) y el bloque la
  * juzga otra vez; la auditoría que la reprobó queda en `superseded_audits`.
  * Hasta 20.0.0 cualquier cambio de contrato cerraba el run y costaba un ciclo.
+ * Corre con el turno del run y el candado `control` de quien planifica.
  */
 export async function widenRunContract({ project = ".", id, runId, actor, reason, unit, contractSha256 = null } = {}) {
   const validated = validateCodeUnit(unit);
@@ -2248,7 +2258,7 @@ export async function widenRunContract({ project = ".", id, runId, actor, reason
     document.updated_at = at;
     log({ event: CONTRACT_WIDEN_EVENT, agent: "orchestrator", agentId: actor, result: document.state });
     return document;
-  });
+  }, { held: true });
   await synchronizeUnitToRun(await resolveProject(project), document);
   return document;
 }

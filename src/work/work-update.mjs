@@ -13,7 +13,7 @@ import { plannedWeight } from "#quality/structure";
 import { riskBelowScope } from "#work/unit-definition";
 import { DERIVED_IN_CODE, TREE_FIELDS, UNIT_FIELDS, admitsField, fieldClass, writableContract } from "#work/unit-fields";
 import { unitFile } from "#work/unit-ref";
-import { endRunByPlanning, readCodeRun, widenRunContract } from "#execution/code-run";
+import { endRunByPlanning, readCodeRun, widenRunContract, withRunLock } from "#execution/code-run";
 import { CONTRACT_AMEND_EVENT } from "#execution/run-events";
 import { reviewCodeUnit, scopeWidens } from "#execution/code-unit";
 import { deriveExecutionProfile } from "#work/execution-profile";
@@ -328,7 +328,8 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
     throw invalid(t("--from debe ser un objeto JSON con los campos que cambian, p. ej. {\"risk\":\"high\"}"));
   }
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  // El turno del run va antes que `control` (TU1, 1.8.2).
+  return withRunLock(root, id, () => withLock(paths.locks, "control", async () => {
     const { item, path, initiative_id: initiativeId } = await getWorkItem(root, id);
     // Lo que se cambia se juzga sobre lo que escribieron los comandos, no sobre una edición a mano.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
@@ -404,7 +405,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
       ...(advisory.length ? { advisory } : {}),
       ...(move?.moved ? { placement: move.after } : {}),
       next: contract && run && !widened ? `nilo next --session-id ${sessionId}` : null };
-  });
+  }));
 }
 
 /**
