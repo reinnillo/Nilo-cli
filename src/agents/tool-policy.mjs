@@ -2,6 +2,7 @@ import { t } from "#core/texts";
 import { guardGitIdentity } from "#install/git-identity";
 import { protectionOrder, protectionOrderProblem } from "#governance/host-protection";
 import { writeDecision } from "#work/reservations";
+import { resumeIdleAgent } from "#work/claims";
 import { CLAIM_COMMAND, assertWorkSession } from "#agents/session-purpose";
 import { hookAgentId } from "#agents/roles";
 import { shellCommand, toolWrites } from "#agents/tool-input";
@@ -28,7 +29,10 @@ import { delicateDecision } from "#execution/delicate-gate";
 export async function toolDecision(root, input, { env = process.env, host = "claude" } = {}) {
   const agentId = hookAgentId(input, env);
   const notices = [];
-  for (const path of toolWrites(input?.tool_name, input?.tool_input)) {
+  const written = toolWrites(input?.tool_name, input?.tool_input);
+  // Un agente que paró y sigue escribe en la unit que tenía (DG2, 1.8.2).
+  if (written.length) await resumeIdleAgent(root, agentId);
+  for (const path of written) {
     const verdict = await writeDecision(root, path, { agentId, sessionId: input?.session_id ?? null, record: true });
     if (verdict.decision === "deny") return { decision: "deny", reason: `Nilo: ${verdict.reason}` };
     if (verdict.extension) notices.push(`Nilo: ${verdict.reason}`);

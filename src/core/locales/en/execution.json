@@ -77,9 +77,7 @@
  ". Una deuda con unit responsable no reprueba este candidato. Si además hay un defecto del candidato, regístralo con nilo finding:add --classification DIRECT-CANDIDATE y repite la auditoría; si no lo hay, el criterio va en PASS y la deuda se queda donde está.": ". Debt with a responsible unit doesn't fail this candidate. If there is also a defect in the candidate, record it with nilo finding:add --classification DIRECT-CANDIDATE and repeat the audit; if there isn't, the criterion is PASS and the debt stays where it is.",
  "; PREEXISTENTE: el mismo comando falla también sobre la base": "; PREEXISTING: the same command also fails on the base",
  "; hereda la base {0} del run anterior, que no quedó aprobado": "; inherits base {0} from the previous run, which wasn't approved",
- "; recupera la ronda con nilo code:run:recover --id {0} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT": "; recover the round with nilo code:run:recover --id {0} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT",
  "; run anterior archivado en archive/{0}": "; previous run archived in archive/{0}",
- "; si el claim anterior fue liberado, usa nilo code:run:recover --id {0} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT": "; if the previous claim was released, use nilo code:run:recover --id {0} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT",
  "ACCEPTANCE-BASE-UNAVAILABLE: la base {0} no guarda el contenido de {1}; la aceptación no se puede comparar sobre ella": "ACCEPTANCE-BASE-UNAVAILABLE: base {0} doesn't keep the content of {1}; the acceptance can't be compared on it",
  "AUTHORIZED-COMMAND-PATH: la autorización necesita la ruta de su objeto de config": "AUTHORIZED-COMMAND-PATH: the authorization needs the path of its config object",
  "BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque {0} no se puede juzgar; instala con {1} y vuelve a auditar": "BLOCK-AWAITS-INSTALL: what's installed isn't what the lockfile pins and block {0} can't be judged; install with {1} and audit again",
@@ -613,5 +611,10 @@
  "no hay ninguna delegación {0}: la sesión la crea con {1}": "there is no delegation {0}: the session creates it with {1}",
  "la delegación {0} está preparada y no consta que su agente arrancara: la sesión lo anota con nilo delegation:started --session-id {1} --delegation-id {2} --runtime-agent-id ID": "delegation {0} is prepared and its agent is not known to have started: the session records it with nilo delegation:started --session-id {1} --delegation-id {2} --runtime-agent-id ID",
  "la delegación {0} terminó {1}: la sesión crea otra con {2}": "delegation {0} ended {1}: the session creates another with {2}",
- "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}": "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}"
+ "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}": "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}",
+ "CODE-RUN-ACTOR-CLAIM-INACTIVE: soltaste {0} al parar y no se te puede devolver: {1}": "CODE-RUN-ACTOR-CLAIM-INACTIVE: you released {0} when you stopped and it cannot be returned to you: {1}",
+ "CODE-RUN-ACTOR-CLAIM-INACTIVE: no tienes {0}; tómala con nilo claim {1} --owner {2} --role {3} y repite esta orden con su claim_id": "CODE-RUN-ACTOR-CLAIM-INACTIVE: you do not hold {0}; take it with nilo claim {1} --owner {2} --role {3} and repeat this command with its claim_id",
+ "CODE-RUN-ACTOR-CLAIM-MISMATCH: {0} la tiene ahora {1} ({2}): esta orden es suya; termina tu turno y dilo": "CODE-RUN-ACTOR-CLAIM-MISMATCH: {0} is now held by {1} ({2}): this command is theirs; end your turn and say so",
+ "CODE-RUN-ACTOR-CLAIM-MISMATCH: tomaste {0} como {1} y esta orden es de {2}": "CODE-RUN-ACTOR-CLAIM-MISMATCH: you took {0} as {1} and this command belongs to {2}",
+ "CODE-RUN-ACTOR-CLAIM-MISMATCH: ese claim_id no es el que tienes de {0}: usa el que te devolvió tu último nilo claim": "CODE-RUN-ACTOR-CLAIM-MISMATCH: that claim_id is not the one you hold for {0}: use the one your last nilo claim returned"
 }

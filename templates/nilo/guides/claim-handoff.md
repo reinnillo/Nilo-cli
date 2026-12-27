@@ -16,6 +16,9 @@ A unit's claim is unique: the next role cannot claim while the previous one keep
   or block run), what it did not deliver is released and the unit returns to its previous state.
   If it wrote its delivery file and did not record it, before leaving Nilo reminds it once with the exact command:
   complete it if needed and deliver it.
+  Stopping to wait for a long test or a message also releases it. If the same agent continues and nobody took the unit,
+  Nilo returns the claim, with the same `claim_id` and the routes it had added, on its next write or `nilo` command: do
+  not claim again. If it cannot, the error says who holds the unit or the exact `nilo claim` command.
   Without a live holder, the expiry is announced in `next` and the claim is recovered. The delegation keeps
   `DISPATCHED` for the following rounds: `agent_ended_at` indicates it was left stopped and can be relaunched.
 - A unit's reservation (its write-set and what it wrote outside it) stays alive while it has a write claim or an

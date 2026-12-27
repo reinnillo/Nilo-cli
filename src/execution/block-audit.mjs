@@ -232,7 +232,7 @@ export async function prepareAudit({ project = ".", block: ref, agentId, claimId
   for (const unit of units) {
     const { item } = await getWorkItem(root, unit);
     // El auditor del bloque, con su claim de bloque y la delegación del bloque, en cada unit.
-    await requireRoundActor(paths, { unitId: unit, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role, claimRole: "auditor" });
+    await requireRoundActor(paths, { unitId: unit, agentId, role: "auditor", claimId, delegationId, assignedRole: item.assigned_role, claimRole: "auditor", block: state.block });
     runs.set(unit, { item, run: await readUnitCodeRun(root, unit) });
   }
   // Los checks de todas las units se validan antes de ejecutar ninguna aceptación:
@@ -653,7 +653,7 @@ export async function diagnoseBlock({ project = ".", block: ref, agentId, claimI
   const paths = harnessPaths(root);
   for (const unit of state.awaiting) {
     const { item } = await getWorkItem(root, unit);
-    await requireRoundActor(paths, { unitId: unit, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role, claimRole: "debugger" });
+    await requireRoundActor(paths, { unitId: unit, agentId, role: "debugger", claimId, delegationId, assignedRole: item.assigned_role, claimRole: "debugger", block: state.block });
   }
   const at = new Date().toISOString();
   const recordPath = await appendBlockEntry(root, state.block, { kind: "diagnosis", at, agent_id: agentId, model, culprit, diagnosis: value });

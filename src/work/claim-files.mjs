@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { exists } from "#core/paths";
@@ -25,4 +25,26 @@ export async function handOffDoneClaim(paths, id) {
   await writeJsonAtomic(releasedPath, { ...claim, released_at: new Date().toISOString(), released_via: "done" });
   await rm(claimPath, { force: true });
   return releasedPath;
+}
+
+/**
+ * Los claims que un agente soltó al parar, por si sigue (DG2, 1.8.2): el anfitrión anuncia el fin de un turno igual que el fin
+ * del agente, también cuando sólo espera una prueba larga o un mensaje. Uno por unit, con las rutas que había sumado; tomar
+ * la unit, sea quien sea, lo borra: si está, nadie la tomó después.
+ */
+const pausedDirectory = (paths) => join(paths.recovery, "paused");
+const pausedPath = (paths, id) => join(pausedDirectory(paths), `${unitKey(id)}.json`);
+
+export async function keepPaused(paths, claim, extensions) {
+  await mkdir(pausedDirectory(paths), { recursive: true });
+  await writeJsonAtomic(pausedPath(paths, claim.work_item_id), { claim, extensions, paused_at: new Date().toISOString() });
+}
+
+export const forgetPaused = (paths, id) => rm(pausedPath(paths, id), { force: true });
+
+export async function readPaused(paths) {
+  const directory = pausedDirectory(paths);
+  if (!(await exists(directory))) return [];
+  return (await Promise.all((await readdir(directory)).filter((name) => name.endsWith(".json"))
+    .map((name) => readJson(join(directory, name)).catch((error) => { if (error.code === "ENOENT") return null; throw error; })))).filter(Boolean);
 }

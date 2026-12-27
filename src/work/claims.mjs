@@ -17,7 +17,8 @@ import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#gove
 import { CLOSED_RUN_STATES, unitStatusForRunState } from "#execution/code-run-status";
 import { codeRunStep } from "#work/code-run-step";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
-import { claimWrites, retainingReservation, settleReservation } from "#work/reservations";
+import { claimWrites, readExtensions, restoreExtensions, retainingReservation, settleReservation } from "#work/reservations";
+import { forgetPaused, keepPaused, readPaused } from "#work/claim-files";
 import { blockOf, readBlock } from "#work/blocks";
 import { placeCommand } from "#work/unit-placement";
 import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } from "#work/block-state";
@@ -141,13 +142,14 @@ function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttl
   };
 }
 
-async function writeClaim(root, paths, claim, item) {
+async function writeClaim(root, paths, claim, item, event = "claim") {
   await mkdir(paths.claims, { recursive: true });
   await writeJsonAtomic(unitFile(paths.claims, claim.work_item_id), claim);
   // El retest de seguridad sigue en su estado con el claim vivo, como la
   // auditoría y el cierre: en IN_PROGRESS y con el run COMPLETED, la
   // reconciliación y `next` lo leían como un ciclo de código sin retest.
-  if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" }, null, { event: "claim", actor: claim.owner });
+  if (CLAIM_STARTS.includes(item.status)) await updateWorkItem(root, claim.work_item_id, { status: "IN_PROGRESS" }, null, { event, actor: claim.owner });
+  await forgetPaused(paths, claim.work_item_id);
   await recordClaimTiming(root, claim);
 }
 
@@ -164,10 +166,62 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     const { active, released } = await settleExpired(paths);
     const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest });
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
+    // El mismo agente que la soltó al parar y la vuelve a pedir conserva las rutas que había sumado (DG2, 1.8.2).
+    const paused = (await readPaused(paths)).find((entry) => entry.claim.work_item_id === id && entry.claim.owner === owner && entry.claim.role === role);
     await writeClaim(root, paths, claim, admitted.item);
+    if (paused && !await takenExtension(root, admitted.item, paused)) await restoreExtensions(root, id, paused.extensions);
     await confirmFromClaim(root, { owner, role, units: [id] });
     return withReleased(claim, released);
   });
+}
+
+/** La reserva viva de otra unit que ya tiene alguna de las rutas que un agente había sumado antes de su pausa, o null. */
+const takenExtension = (root, item, paused) => (paused.extensions.length ? retainingReservation(root, item, paused.extensions.map((entry) => entry.path)) : null);
+
+/**
+ * Devuelve su claim al agente que hizo una pausa y vuelve a actuar (DG2, 1.8.2): el mismo claim, con las rutas que había
+ * sumado, si nadie tomó la unit después y su reserva no choca con otra. Sólo lo que soltó el fin de su turno, y sólo a él: por
+ * el id que le da el anfitrión (`agentId`) o por la credencial de su claim (`claimId` y `owner`). `unit` o `block` dicen de cuál
+ * se trata; sin ellos, sólo si tiene uno. Devuelve las units recuperadas y, si no se pudo, `refused` con el motivo.
+ */
+export async function resumeClaim({ project = ".", agentId = null, claimId = null, owner = null, unit = null, block = null } = {}) {
+  const root = await resolveProject(project);
+  const paths = harnessPaths(root);
+  const mine = ({ claim }) => (claimId ? claim.claim_id === claimId && claim.owner === owner : Boolean(agentId) && claim.agent_id === agentId);
+  const named = (entries) => new Set(entries.filter(({ claim }) => (!unit || claim.work_item_id === unit) && (!block || claim.block === block)).map(({ claim }) => claim.claim_id));
+  // Sin candado, lo normal: nadie está en pausa.
+  if (named((await readPaused(paths)).filter(mine)).size !== 1) return { resumed: [], refused: null };
+  return withLock(paths.locks, "control", async () => {
+    const entries = (await readPaused(paths)).filter(mine);
+    const [id] = named(entries);
+    const own = entries.filter(({ claim }) => claim.claim_id === id);
+    const { active } = await settleExpired(paths);
+    const admitted = [];
+    try {
+      for (const { claim, extensions } of own) {
+        const admission = await admitClaim(root, paths, active, { id: claim.work_item_id, owner: claim.owner, role: claim.role, blockDiagnosis: claim.role === "debugger" && Boolean(claim.block) });
+        const taken = await takenExtension(root, admission.item, { extensions });
+        if (taken) throw new Error(t`RESERVATION-CONFLICT: ${taken.unit_id} tiene ahora una ruta que ${claim.work_item_id} había sumado; espera a que se cierre`);
+        admitted.push(admission);
+      }
+    } catch (error) { return { resumed: [], refused: error }; }
+    const at = Date.now();
+    for (const [index, { claim, extensions }] of own.entries()) {
+      const { released_at: _at, released_via: _via, ...held } = claim;
+      await writeClaim(root, paths, { ...held, resumed_at: new Date(at).toISOString(), expires_at: new Date(at + Date.parse(claim.expires_at) - Date.parse(claim.acquired_at)).toISOString() }, admitted[index].item, "claim-resume");
+      await restoreExtensions(root, claim.work_item_id, extensions);
+    }
+    const [{ claim }] = own;
+    const units = own.map((entry) => entry.claim.work_item_id);
+    await confirmFromClaim(root, { owner: claim.owner, role: claim.role, units, block: claim.block ?? null, runtimeAgentId: claim.agent_id ?? null });
+    return { resumed: units, refused: null };
+  });
+}
+
+/** Antes de decidir sobre lo que hace un agente: si no tiene ninguna unit y dejó una en pausa, la recupera. */
+export async function resumeIdleAgent(root, agentId) {
+  if (!agentId || !(await readPaused(harnessPaths(root))).some(({ claim }) => claim.agent_id === agentId)) return;
+  if (!(await readLiveClaims(root)).some((claim) => claim.agent_id === agentId)) await resumeClaim({ project: root, agentId });
 }
 
 /**
@@ -404,6 +458,8 @@ export async function releaseBlockClaim({ project = ".", block: ref, claimId, ow
  * Vías que sueltan un claim por su titular al terminar su fase (H1), al pedir el
  * debugger o al registrar su sesión (N2, 9.0.0), o al cerrar la unit.
  */
+/** El fin de un turno del agente: puede ser su final o una pausa (DG2, 1.8.2). */
+const PAUSE = "subagent-stop";
 const HANDOFF_RELEASES = new Set(["code:run:develop", "code:run:debug:open", "code:run:debug", "done"]);
 
 /**
@@ -436,6 +492,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
       if (via) await writeJsonAtomic(releasedPath, released);
       await recordClaimTiming(paths.root, claim, released.released_at, "RELEASED");
       if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" }, null, { event: "release", actor: claim.owner });
+      if (item && via === PAUSE) await keepPaused(paths, released, await readExtensions(paths.root, item.id));
       if (item) await settleReservation(paths.root, item);
       return { ...released, released: true, released_path: releasedPath };
     });
@@ -456,7 +513,7 @@ export async function releaseClaim({ project = ".", id, claimId, owner, via = nu
  */
 export async function releaseAgentClaims({ project = ".", agentId } = {}) {
   if (!agentId) return { agent_id: null, released: [] };
-  return { agent_id: agentId, released: await releaseHolderClaims({ project, agentIds: [agentId], via: "subagent-stop" }) };
+  return { agent_id: agentId, released: await releaseHolderClaims({ project, agentIds: [agentId], via: PAUSE }) };
 }
 
 /**

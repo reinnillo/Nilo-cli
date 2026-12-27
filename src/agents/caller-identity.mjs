@@ -1,4 +1,5 @@
 import { readLiveClaims } from "#work/claim-liveness";
+import { resumeClaim, resumeIdleAgent } from "#work/claims";
 import { join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { listDelegations } from "#agents/delegation-store";
@@ -140,6 +141,8 @@ async function knownValues(root, { agentId, sessionId }, name, words) {
  * comando) y la CLI en el run de un rol de cualquier proveedor (K2, 22.8.0).
  */
 async function agentCredentials(root, agentId, { id = null, block = null } = {}) {
+  // Si paró y sigue, su claim vuelve con él (DG2, 1.8.2): el de lo que nombra la orden o, sin nombrarlo, el único que dejó.
+  if (id || block) await resumeClaim({ project: root, agentId, unit: id, block }); else await resumeIdleAgent(root, agentId);
   const claim = claimFor(await boundClaims(root, agentId), { id, block });
   if (!claim) return null;
   const delegation = delegationFor(await listDelegations(root, { includeArchived: false }), claim);

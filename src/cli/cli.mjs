@@ -345,6 +345,7 @@ export async function runCli(args) {
     let raw = "";
     if (options.stdin) for await (const chunk of process.stdin) raw += chunk;
     const input = JSON.parse(raw || "{}");
+    await (await import("#work/claims")).resumeIdleAgent(root, options.agentId ?? null);
     printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, sessionId: options.sessionId ?? null, record: true,
       tool: input.tool_name ? { name: input.tool_name, input: input.tool_input ?? {} } : null }) });
     return;

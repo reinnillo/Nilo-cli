@@ -1117,5 +1117,6 @@
  "índice del código de versiones anteriores": "code index from earlier versions",
  "notas de Claude traídas a la memoria": "Claude notes brought into memory",
  "lo que cada sesión usó de la memoria": "what each session used from memory",
- "lo que la memoria aprendió y cómo deshacerlo": "what memory learned and how to undo it"
+ "lo que la memoria aprendió y cómo deshacerlo": "what memory learned and how to undo it",
+ "RESERVATION-CONFLICT: {0} tiene ahora una ruta que {1} había sumado; espera a que se cierre": "RESERVATION-CONFLICT: {0} now holds a path that {1} had added; wait until it closes"
 }

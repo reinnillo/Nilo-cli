@@ -19,7 +19,7 @@ import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
-import { releaseBlockClaim, releaseClaim } from "#work/claims";
+import { releaseBlockClaim, releaseClaim, resumeClaim } from "#work/claims";
 import { isClaimLive } from "#work/claim-liveness";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { contentFingerprint, finishBlockers, recordRunHistory, recordVerifiedRoundHistory } from "#work/history";
@@ -317,6 +317,13 @@ async function persistTimedRun(root, path, document, previousCount = 0) {
   await recordStages(root, stages);
 }
 
+/** Quien actúa ya no tiene la unit: por qué no se le devolvió o, si está libre, la orden que la toma (DG2, 1.8.2). */
+async function missingClaim(root, { unitId, agentId, claimRole, refused, block }) {
+  if (refused) return new Error(t`CODE-RUN-ACTOR-CLAIM-INACTIVE: soltaste ${unitId} al parar y no se te puede devolver: ${refused.message}`);
+  const target = block ?? (claimRole === "auditor" ? (await blockOf(root, unitId))?.ref : null);
+  return new Error(t`CODE-RUN-ACTOR-CLAIM-INACTIVE: no tienes ${unitId}; tómala con nilo claim ${target ? `--block ${target}` : `--id ${unitId}`} --owner ${agentId} --role ${claimRole} y repite esta orden con su claim_id`);
+}
+
 /** Por qué una delegación no sirve para trabajar, y la orden que lo resuelve (DG1, 1.8.2). */
 function inactiveDelegation(delegation, delegationId, unitId, role, agentId) {
   const session = delegation?.session_id ?? "SESSION";
@@ -339,25 +346,26 @@ function inactiveDelegation(delegation, delegationId, unitId, role, agentId) {
  * que registra (#61): el subagente reclama con su identidad, y un claim que
  * tomó otro agente no ata la ronda a quien la entrega.
  */
-export async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole }) {
+export async function requireRoundActor(paths, { unitId, agentId, role, claimId, delegationId, assignedRole, claimRole = assignedRole, block = null }) {
   if (!usefulText(agentId, 1) || !usefulText(claimId, 1) || !usefulText(delegationId, 1)) {
     throw new Error(t("CODE-RUN-ACTOR-BINDING-REQUIRED: faltan agent_id, claim_id o delegation_id"));
   }
   if (!usefulText(assignedRole, 1)) {
     throw new Error(t("CODE-RUN-ACTOR-BINDING-REQUIRED: falta assignedRole"));
   }
-  const claim = await readJson(unitFile(paths.claims, unitId)).catch(() => null);
+  const read = () => readJson(unitFile(paths.claims, unitId)).catch(() => null);
+  let claim = await read();
+  let refused = null;
   if (!await isClaimLive(paths.root, claim)) {
-    const recovery = isCodeRole(role)
-      ? t`; recupera la ronda con nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
-      : "";
-    throw new Error(`CODE-RUN-ACTOR-CLAIM-INACTIVE${recovery}`);
+    // El fin de un turno suelta el claim aunque el agente vaya a seguir: si es él, lo recupera (DG2, 1.8.2).
+    ({ refused } = await resumeClaim({ project: paths.root, claimId, owner: agentId, unit: unitId }));
+    claim = await read();
+    if (!await isClaimLive(paths.root, claim)) throw await missingClaim(paths.root, { unitId, agentId, claimRole, refused, block });
   }
   if (claim.claim_id !== claimId || claim.work_item_id !== unitId || claim.role !== claimRole || claim.owner !== agentId) {
-    const recovery = isCodeRole(role)
-      ? t`; si el claim anterior fue liberado, usa nilo code:run:recover --id ${unitId} --agent-id ID --claim-id UUID --delegation-id UUID --reason TEXT`
-      : "";
-    throw new Error(`CODE-RUN-ACTOR-CLAIM-MISMATCH${recovery}`);
+    throw new Error(claim.owner !== agentId ? t`CODE-RUN-ACTOR-CLAIM-MISMATCH: ${unitId} la tiene ahora ${claim.owner} (${claim.role}): esta orden es suya; termina tu turno y dilo`
+      : claim.role !== claimRole ? t`CODE-RUN-ACTOR-CLAIM-MISMATCH: tomaste ${unitId} como ${claim.role} y esta orden es de ${claimRole}`
+        : t`CODE-RUN-ACTOR-CLAIM-MISMATCH: ese claim_id no es el que tienes de ${unitId}: usa el que te devolvió tu último nilo claim`);
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
   if (delegation?.status !== "DISPATCHED") throw inactiveDelegation(delegation, delegationId, unitId, role, agentId);

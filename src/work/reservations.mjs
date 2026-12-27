@@ -264,6 +264,21 @@ export async function explainExtensions(root, unitId, candidatePaths, provided =
   });
 }
 
+/** Devuelve a la unit las extensiones que tenía cuando su agente hizo una pausa (DG2, 1.8.2). */
+export async function restoreExtensions(root, unitId, extensions) {
+  if (!extensions.length) return;
+  const paths = harnessPaths(root);
+  await withLock(paths.locks, "reservations", async () => {
+    const file = reservationFile(root, unitId);
+    const document = await readJson(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; }) ?? { schema_version: "1.0.0", unit_id: unitId, extensions: [] };
+    const known = new Set(document.extensions.map((entry) => entry.path));
+    document.extensions.push(...extensions.filter((entry) => !known.has(entry.path)));
+    await mkdir(paths.reservations, { recursive: true });
+    await writeJsonAtomic(file, document);
+    forgetScopedText(file);
+  });
+}
+
 /** Suelta la reserva de una unit: sus extensiones dejan de ser suyas. Lo usan el cierre y el abandono sin entrega (L3). */
 export async function dropReservation(root, unitId) {
   const paths = harnessPaths(root);

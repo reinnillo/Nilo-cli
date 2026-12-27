@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { recordDeveloperRound, startCodeRun } from "#execution/code-run";
-import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, recoverClaims, releaseAgentClaims, releaseClaim } from "#work/claims";
+import { recordDeveloperRound, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, recoverClaims, releaseAgentClaims, releaseClaim, resumeClaim } from "#work/claims";
+import { credentialsHook } from "#agents/caller-identity";
+import { listDelegations } from "#agents/delegation-store";
+import { toolDecision } from "#agents/tool-policy";
 import { getWorkItem } from "#work/work-items";
 import { blockOf } from "#work/blocks";
 import { liveReservations, readExtensions, reservationCovers, writeDecision } from "#work/reservations";
@@ -236,6 +239,75 @@ for (const entrega of [false, true]) {
     assert.ok((await liveReservations(root)).some((entry) => entry.unit_id === HERMANA && entry.holder?.agent_id === "ag-hermana"));
   });
 }
+
+/** El agente sumó `docs/d.md`, escribió su parte y paró: hay una prueba larga en marcha o la sesión le va a escribir. */
+async function enPausa(t, name) {
+  const { root, claims } = await enParalelo(t, name);
+  await ligar(root, claims[UNIT], "ag-unit");
+  assert.equal((await escribe(root, "docs/d.md", "ag-unit")).extension, true);
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "docs/d.md": "# nota\n" });
+  const delegationId = await delegar(root, "dev-unit", "developer", UNIT);
+  assert.deepEqual((await releaseAgentClaims({ project: root, agentId: "ag-unit" })).released, [UNIT]);
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "READY", "si de verdad terminó, la unit queda libre");
+  return { root, claims, delegationId };
+}
+const vivo = async (root) => (await listClaims(root)).find((claim) => claim.work_item_id === UNIT) ?? null;
+const suEscritura = (root, agentId) => toolDecision(root, { tool_name: "Write", tool_input: { file_path: join(root, "src", "vista.mjs"), content: "x" }, agent_id: agentId, cwd: root }, { env: {} });
+const suOrden = (root, agentId) => credentialsHook({ project: root, env: {}, accepts: () => ["--id", "--agent-id", "--claim-id", "--delegation-id"],
+  input: { hook_event_name: "PreToolUse", tool_name: "Bash", agent_id: agentId, session_id: "S", cwd: root, tool_input: { command: `nilo code:run:try --id ${UNIT}` } } });
+
+for (const [caso, sigue] of [["escribe un fichero", (root) => suEscritura(root, "ag-unit")], ["corre una orden de Nilo", (root) => suOrden(root, "ag-unit")],
+  ["entrega con su credencial", null]]) {
+  test(`DG2: un agente que paró y sigue recupera su tarea y sus rutas cuando ${caso}`, async (t) => {
+    const { root, claims, delegationId } = await enPausa(t, "sigue");
+    if (sigue) {
+      await sigue(root);
+      const claim = await vivo(root);
+      assert.deepEqual([claim?.claim_id, claim?.owner, claim?.agent_id], [claims[UNIT].claim_id, "dev-unit", "ag-unit"]);
+      assert.deepEqual((await liveReservations(root)).find((entry) => entry.unit_id === UNIT).patterns, ["src/**", "docs/d.md"]);
+      const { item } = await getWorkItem(root, UNIT);
+      assert.equal(item.status, "IN_PROGRESS");
+      assert.equal((await listDelegations(root)).find((entry) => entry.delegation_id === delegationId).agent_ended_at ?? null, null);
+    }
+    const run = await recordDeveloperRound({ project: root, id: UNIT, agentId: "dev-unit", claimId: claims[UNIT].claim_id, delegationId,
+      response: { summary: "Entrega después de la pausa", files_changed: [], assumptions: [], extensions: [{ path: "docs/d.md", reason: "La vista necesita su nota" }],
+        direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+    assert.equal(run.state, "AUDITING");
+    assert.deepEqual(run.rounds.at(-1).developer.diff.changed_paths, ["docs/d.md", "src/vista.mjs"]);
+  });
+}
+
+test("DG2: lo recupera sólo él, y si otro la tomó o su ruta tiene dueño, se le dice", async (t) => {
+  const { root, claims, delegationId } = await enPausa(t, "ajeno");
+  await suEscritura(root, "ag-otro");
+  await suOrden(root, "ag-otro");
+  assert.deepEqual((await resumeClaim({ project: root, claimId: claims[UNIT].claim_id, owner: "dev-otro" })).resumed, []);
+  assert.equal(await vivo(root), null);
+  const prueba = () => tryAcceptance({ project: root, id: UNIT, agentId: "dev-unit", claimId: claims[UNIT].claim_id, delegationId, runCommand: ejecuta() });
+  // Otra unit se quedó con la ruta que había sumado: no se la quita.
+  await ligar(root, claims[HERMANA], "ag-hermana");
+  assert.equal((await escribe(root, "docs/d.md", "ag-hermana")).extension, true);
+  await assert.rejects(prueba, new RegExp(`CODE-RUN-ACTOR-CLAIM-INACTIVE.*${HERMANA}`));
+  assert.equal(await vivo(root), null);
+  // La toma otro agente: el primero no la recupera, tampoco cuando el otro la suelta.
+  const nuevo = await claimWorkItem({ project: root, id: UNIT, owner: "dev-dos", role: "developer", ttlSeconds: 900 });
+  await assert.rejects(prueba, /CODE-RUN-ACTOR-CLAIM-MISMATCH: .* la tiene ahora dev-dos \(developer\)/);
+  await releaseClaim({ project: root, id: UNIT, claimId: nuevo.claim_id, owner: "dev-dos" });
+  await assert.rejects(prueba, (error) => error.message.includes(`nilo claim --id ${UNIT} --owner dev-unit --role developer`) && !error.message.includes("code:run:recover"));
+  await suEscritura(root, "ag-unit");
+  assert.equal(await vivo(root), null);
+  // La orden que da el error funciona.
+  const suyo = await claimWorkItem({ project: root, id: UNIT, owner: "dev-unit", role: "developer", ttlSeconds: 900 });
+  assert.equal((await vivo(root)).claim_id, suyo.claim_id);
+});
+
+test("DG2: sólo una pausa se recupera; lo que se soltó a propósito, no", async (t) => {
+  const { root, claims } = await enParalelo(t, "a-proposito");
+  await ligar(root, claims[UNIT], "ag-unit");
+  await releaseClaim({ project: root, id: UNIT, claimId: claims[UNIT].claim_id, owner: "dev-unit" });
+  await suEscritura(root, "ag-unit");
+  assert.equal(await vivo(root), null);
+});
 
 test("L3: un claim vencido sin entrega apaga la reserva y borra sus extensiones; el TTL es sólo la red", async (t) => {
   const { root, claims } = await enParalelo(t, "vencido");
