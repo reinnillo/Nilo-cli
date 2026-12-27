@@ -124,6 +124,8 @@ audits it or debugs it receives it whole, with compact memory too, and may read 
 - Several arrive from general to concrete and the concrete one rules: the app's (`apps/shop`) and then the brand's
   (`apps/shop/brands/acme`). If one screen serves several brands, give each brand its own entry and write their
   names in the app's norm: the one the assignment names arrives too, so name the brand in the unit's goal.
+- What every app shares (one shell, one structure) is a norm of the folder that holds them (`--applies-to apps`): a new app
+  gets it from its first file. Say in it what no app may change, and keep it short so that the app's own norm fits too.
 - It is not a permission: the architecture contract and the unit's limits rule over it.
 - If its document changes, or its paths no longer hold any file, `next` asks you to review it. Rewriting it without
   `--applies-to` keeps its paths; `--applies-to none` removes them.

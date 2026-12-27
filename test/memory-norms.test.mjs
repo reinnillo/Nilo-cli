@@ -263,7 +263,14 @@ test("no se ofrece la norma de una app que ya la tiene, ni por trabajo que no es
   assert.deepEqual(await appsWithoutNorm(root, { open: [item], tree }), ["apps/tienda"]);
   assert.deepEqual(await appsWithoutNorm(root, { open: [{ ...item, visual: false, assigned_role: "developer" }], tree }), []);
   assert.deepEqual(await appsWithoutNorm(root, { open: [{ assigned_role: "ui-ux", write_set: ["apps/panel/src/inicio.jsx"] }, item], tree }), ["apps/panel", "apps/tienda"]);
+  // Lo que comparten todas las apps (una misma carcasa) no dice cómo es ninguna: la suya se ofrece igual, también a una app nueva.
+  for (const shared of ["apps", "apps/*", "**/*.jsx"]) {
+    await guardar(root, { ...APP, name: "carcasa", description: "la carcasa común de las apps", body: "Barra, menú y paneles comunes.", paths: [], appliesTo: [shared] });
+    assert.deepEqual(await appsWithoutNorm(root, { open: [item], tree }), ["apps/tienda"], shared);
+  }
   await guardar(root, APP);
   assert.deepEqual(await appsWithoutNorm(root, { open: [item], tree }), []);
+  assert.deepEqual((await encargo(root)).delivery.norms, ["carcasa", "tienda-diseno"], "y el encargo lleva las dos");
+  assert.deepEqual((await encargo(root, { writePaths: ["apps/nueva/src/inicio.jsx"] })).delivery.norms, ["carcasa"], "una app nueva nace con la común");
   assert.deepEqual(technicalFragments(normOfferPayload(["."]).question), []);
 });

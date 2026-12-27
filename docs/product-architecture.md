@@ -767,7 +767,7 @@ llegaba si alguien escribía su documento o el encargo se le parecía, y con la 
 - **Lo esencial.** Una preferencia que sólo rige unas rutas no va en la vista de toda sesión, igual que la de un tema.
 - **Vigencia.** Si cambió el documento, el encargo lo dice. Si sus rutas se quedan sin ficheros, `next` pide revisarla; las que
   aún no existían al guardarla (`applies_pending`) no se reclaman. Dos normas de rutas distintas no se funden.
-- **Oferta** (`src/work/norm-offer.mjs`). `next` trae `norm_offer` una vez por app con pantallas por hacer y sin norma. Lo
+- **Oferta** (`src/work/norm-offer.mjs`). `next` trae `norm_offer` una vez por app con pantallas por hacer y sin norma propia. Lo
   ofrecido queda en `.Nilo/work/norm-offers.json`; no retiene nada y no necesita respuesta.
 
 No es un permiso: el contrato de arquitectura y los límites de la unit mandan sobre ella.

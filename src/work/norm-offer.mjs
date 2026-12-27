@@ -3,9 +3,8 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
 import { t } from "#core/texts";
-import { patternsIntersect } from "#execution/code-unit";
+import { patternContains, patternsIntersect } from "#execution/code-unit";
 import { memoryEntries } from "#knowledge/memory";
-import { normDepth } from "#knowledge/norm-entries";
 import { ecosystemApps } from "#quality/architecture";
 
 /**
@@ -24,6 +23,9 @@ async function offeredApps(root) {
 const isScreenWork = (item) => item.visual === true || item.assigned_role === "ui-ux";
 const inside = (app, path) => app === "." || patternsIntersect(path, `${app}/**`);
 
+/** ¿Es la norma de esta app, o de una parte suya? La que comparten varias (una misma carcasa) no dice cómo es ninguna. */
+const isOwnNorm = (entry, app) => (entry.applies_to ?? []).some((pattern) => app === "." || patternContains(app, pattern));
+
 /** Las apps sin norma con trabajo de pantallas abierto que nadie ha ofrecido. El árbol sólo se recorre si hay ese trabajo. */
 export async function appsWithoutNorm(root, { open, tree }) {
   const written = open.filter(isScreenWork).flatMap((item) => item.write_set ?? []);
@@ -31,13 +33,10 @@ export async function appsWithoutNorm(root, { open, tree }) {
   let entries;
   try { entries = (await memoryEntries(root, { readOnly: true })).filter((entry) => !entry.withheld && !entry.closed); }
   catch (error) { if (error.code === "MEMORY-TRANSACTION-PENDING") return []; throw error; }
-  const free = written.filter((path) => !entries.some((entry) => normDepth(entry, [path]) >= 0));
-  if (!free.length) return [];
   const offered = await offeredApps(root);
   const found = ecosystemApps(root, tree()).map((app) => app.directory);
-  // Una app regida en parte ya tiene norma; un proyecto sin manifiestos es una sola app.
-  return (found.length ? found : ["."]).filter((app) => !offered[app] && free.some((path) => inside(app, path))
-    && !written.some((path) => inside(app, path) && !free.includes(path)));
+  // Un proyecto sin manifiestos es una sola app.
+  return (found.length ? found : ["."]).filter((app) => !offered[app] && written.some((path) => inside(app, path)) && !entries.some((entry) => isOwnNorm(entry, app)));
 }
 
 export function normOfferPayload(apps) {
