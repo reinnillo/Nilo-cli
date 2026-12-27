@@ -1,9 +1,8 @@
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { p, t } from "#core/texts";
 import { DELICATE_FILTER, SECRET_READ_RULES } from "#governance/delicate-actions";
 import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { homedir } from "node:os";
+import { dirname, join, relative } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { cliEntry } from "#core/cli-entry";
 import { readJson, writeJsonAtomic } from "#core/json";
@@ -13,6 +12,7 @@ import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withC
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
 import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
 import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
+import { memorySettings, pointsToProjectMemory } from "#agents/native-memory";
 import { projectModelProfile } from "#agents/model-profile";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
 import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
@@ -43,7 +43,7 @@ const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
 const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_FILTER}`;
 /** Lo que toda sesión de Nilo tiene negado: trabajar sobre otra máquina (X1, 22.0.0) y abrir claves de producción (PX1, 1.8.0). */
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -80,6 +80,9 @@ const HOOKS = Object.freeze([
   // (RS1, 1.3.0): el gate de Codex (K2) exige el vínculo, y sin este hook un subagente nativo de Codex no
   // podía escribir en su propia reserva.
   { event: "PostToolUse", handler: "claim", matcher: SHELL_MATCHER, providers: BOTH },
+  // La nota que Claude guarda con sus herramientas en la memoria del proyecto (ME1, 1.8.2): el gate la comprobó antes; aquí
+  // Nilo la hace suya y rehace el índice.
+  { event: "PostToolUse", handler: "memory", matcher: "Edit|Write", providers: CLAUDE },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
@@ -145,6 +148,7 @@ const HOOK_GUARANTEES = Object.freeze({
   usage: { handlers: ["usage", "codexUsage"], description: t("consumo de la sesión principal en el registro de consumo, al terminar cada turno") },
   limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
   claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
+  memory: { handlers: ["memory"], description: t("la nota que el agente guarda con sus herramientas pasa a la memoria del proyecto") },
   credentials: { handlers: ["credentials"], description: t("credenciales completadas desde el claim de quien llama") },
   write: { handlers: ["write", "codexTool"], description: t("write gate de reservas (sólo deniega; permitir lo decide el host)") },
   git: { handlers: ["git", "codexTool"], description: t("identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta") },
@@ -187,6 +191,7 @@ export const HANDLERS = Object.freeze({
   git: { file: "claude-git-guard.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "claude"], timeout: 30,
     match: CONCERNS, matchAgent: `\\bgit\\b|${CONCERNS}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
+  memory: { file: "claude-memory-hook.mjs", template: "claude-cli-hook.mjs", command: "memory:hook", match: "(^|[\\\\/])\\.Nilo[\\\\/]memory[\\\\/][^\\\\/]+\\.md$", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -265,33 +270,11 @@ export function sessionModelSettings({ definition, profile: name, overrides, ass
 }
 
 /**
- * La ruta que Nilo escribió antes para la memoria automática de Claude. Se
- * conserva para reconocer esa configuración al migrar y quitar la duplicación.
- */
-export function memorySettings(root) {
-  return { autoMemoryDirectory: join(root, ...MEMORY_DIRECTORY.split("/")) };
-}
-
-/** Las rutas que el anfitrión resuelve al mismo directorio también duplican la carga. */
-async function duplicateMemoryDirectory(root, configured) {
-  if (typeof configured !== "string" || !configured) return false;
-  const expanded = configured === "~" ? homedir() : /^~[\\/]/.test(configured) ? join(homedir(), configured.slice(2)) : configured;
-  if (!isAbsolute(expanded)) return false;
-  try {
-    const [actual, project] = await Promise.all([realpath(expanded), realpath(memorySettings(root).autoMemoryDirectory)]);
-    return process.platform === "win32" ? actual.toLowerCase() === project.toLowerCase() : actual === project;
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
-}
-
-/**
  * Lo que Nilo escribe hoy en la configuración local de Claude Code, por clave
  * plana: las de primer nivel con su nombre y las de `env` como `env.<clave>`.
  */
 const ENV_PREFIX = "env.";
-const claudeWrites = (root, modelProfile) => ({ ...sessionModelSettings(modelProfile),
+const claudeWrites = (root, modelProfile) => ({ ...sessionModelSettings(modelProfile), ...memorySettings(root),
   ...Object.fromEntries(Object.entries(integrationEnv()).map(([key, value]) => [`${ENV_PREFIX}${key}`, value])) });
 
 const claudeValues = (document, keys) => Object.fromEntries(keys.map((key) => [key,
@@ -371,7 +354,7 @@ function savedSettings(document) {
  */
 export function seededIntegrationRecord(record, { local, codexConfig, root, modelProfile }) {
   if (!record || record.written) return record;
-  const claude = { ...claudeWrites(root, modelProfile), ...memorySettings(root) };
+  const claude = claudeWrites(root, modelProfile);
   const codex = codexWrites();
   const current = { claude: claudeValues(local, Object.keys(claude)), codex: codexSettingValues(codexConfig ?? "", Object.keys(codex)) };
   const kept = (writes, values) => Object.fromEntries(Object.entries(writes).filter(([key, value]) => values[key] === value));
@@ -613,13 +596,9 @@ export async function agentIntegrationStatus(project = ".") {
   if (!record || !hooked) {
     return { status: "missing", detail: t("la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json"), command: fix };
   }
-  // La memoria del proyecto (M1, 17.0.0): una ruta de esta máquina que deja de valer si la instalación se mueve.
-  if (await duplicateMemoryDirectory(root, local.autoMemoryDirectory)) {
-    const written = record.written?.claude;
-    const ownedByNilo = !record.written || written?.autoMemoryDirectory === local.autoMemoryDirectory;
-    return ownedByNilo
-      ? { status: "stale", detail: t`la memoria automática duplica el índice ${MEMORY_DIRECTORY} que Nilo entrega`, command: fix }
-      : { status: "stale", detail: t`la configuración propia autoMemoryDirectory apunta a ${MEMORY_DIRECTORY} y duplica el índice; cambia esa ruta en .claude/settings.local.json` };
+  // La memoria del proyecto (M1, 17.0.0; ME1, 1.8.2): una ruta de esta máquina que deja de valer si la instalación se mueve.
+  if (!(await pointsToProjectMemory(root, local.autoMemoryDirectory))) {
+    return { status: "stale", detail: t`la memoria de Claude Code no apunta a ${MEMORY_DIRECTORY}: guardaría en una carpeta suya que Nilo no ve`, command: fix };
   }
   // Codex (X2, 12.0.0): sus hooks y su configuración son parte de la misma integración.
   let codexHooks;
@@ -678,8 +657,8 @@ export async function agentIntegrationStatus(project = ".") {
  *
  * Hooks de reanclaje, gate de escritura y autonomía; los perfiles nativos
  * de subagente (`.claude/agents/nilo-<rol>.md`); el modelo y el
- * esfuerzo de la sesión principal (los del orchestrator); la entrega de la memoria
- * común de `.Nilo/memory/`; la statusline que mide el contexto real; todos
+ * esfuerzo de la sesión principal (los del orchestrator); la memoria de Claude
+ * Code apuntada a la del proyecto, `.Nilo/memory/` (ME1, 1.8.2); la statusline que mide el contexto real; todos
  * los comandos de Nilo autorizados; y el env de los agentes. Todo lleva rutas de
  * esta máquina, así que va a `.claude/settings.local.json`, que no se comparte,
  * y no a `.claude/settings.json`: de ahí se sacan las entradas de Nilo que

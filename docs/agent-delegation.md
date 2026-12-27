@@ -627,6 +627,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `credentials` | hook | no soportado |
 | `write` | hook | hook |
 | `git` | hook | hook |
+| `memory` | hook | no soportado |
 
 Los eventos de Codex se contrastaron con el binario de Codex CLI 0.159.0
 (Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,

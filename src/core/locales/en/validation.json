@@ -68,5 +68,8 @@
  "{0}; y {1} repo(s) git bajo la raíz: {2}": "{0}; and {1} git repo(s) under the root: {2}",
  "{0}→{1}: {2} preparados{3}, {4} despachos comunicados": "{0}→{1}: {2} prepared{3}, {4} dispatches reported",
  "una terminal nueva de {0} entra con {1}": "a new {0} terminal signs in with {1}",
- "una terminal nueva de {0} no entra con {1}, la cuenta que elegiste": "a new {0} terminal does not sign in with {1}, the account you chose"
+ "una terminal nueva de {0} no entra con {1}, la cuenta que elegiste": "a new {0} terminal does not sign in with {1}, the account you chose",
+ "; la memoria automática de Claude Code está apagada y se respeta: el índice le llega al abrir la sesión": "; Claude Code's automatic memory is off, and that is respected: the index reaches it when the session opens",
+ "; la memoria de Claude Code está puesta en la del proyecto": "; Claude Code's memory is set to the project's",
+ "; la memoria de Claude Code apunta a otra carpeta": "; Claude Code's memory points at another folder"
 }

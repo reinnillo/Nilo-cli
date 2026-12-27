@@ -37,7 +37,7 @@ test("upgrade retira el hook del índice, el índice derivado y el servidor MCP 
   assert.deepEqual(JSON.parse(await readFile(join(root, ".mcp.json"), "utf8")), { mcpServers: { otro: { command: "otro" } } });
   const local = JSON.parse(await readFile(join(root, ".claude", "settings.local.json"), "utf8"));
   assert.ok(!JSON.stringify(local).includes("claude-index-hook"));
-  assert.notEqual(local.autoMemoryDirectory, join(root, ".Nilo", "memory"), "la integración actual entrega el índice sin la carga nativa duplicada");
+  assert.equal(local.autoMemoryDirectory, join(root, ".Nilo", "memory"), "la memoria de Claude es la del proyecto (ME1, 1.8.2)");
 
   // Un segundo upgrade no tiene nada que retirar.
   const again = await applyUpgrade({ project: root });

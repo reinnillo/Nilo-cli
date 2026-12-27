@@ -108,10 +108,14 @@ const indexDocument = ({ record, text }) => ({ file: record.file, record, body: 
 /** El tema de una entrada de la memoria (MEM1, 1.4.0): ver `entryTopic`. */
 export const memoryTopic = entryTopic;
 
-/** Lo que el catálogo y la vista saben de una entrada: su fichero sin el cuerpo y con su tema. */
+/**
+ * Lo que el catálogo y la vista saben de una entrada: su fichero sin el cuerpo y con su tema.
+ * `withheld` (ME1, 1.8.2) es la que lleva un secreto: sólo puede haber llegado sin pasar por Nilo
+ * (una orden de shell, otro programa), y no se entrega ni se busca hasta que se le quita.
+ */
 export function describeMemoryEntry(root, text, file) {
   const { body: _body, ...described } = parseMemoryEntry(text, file);
-  return { ...described, topic: memoryTopic(root, described) };
+  return { ...described, topic: memoryTopic(root, described), ...(containsSensitiveMaterial(text) ? { withheld: true } : {}) };
 }
 
 const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -124,13 +128,14 @@ const memoryCatalog = entryCatalog({
   accepts: isEntryFile,
   describe: (text, file, root) => describeMemoryEntry(root, text, file),
   // Lo que hace falta de cada entrada para rehacer `MEMORY.md` y ver una descripción repetida sin abrir las demás (AL1, 1.8.0).
-  brief: (record) => [record.name, record.topic, coreRank(record), record.updated ?? null, record.stale ? 1 : 0, descriptionDigest(record.description)],
+  brief: (record) => [record.name, record.topic, coreRank(record), record.updated ?? null, record.stale ? 1 : 0, descriptionDigest(record.description), record.withheld ? 1 : 0],
   highlights: (briefs) => { const { core, others } = viewCandidates([...briefs].map(briefEntry)); return [...core, ...others].map((entry) => entry.file); },
   onChange: async (root, { updated, removed }) => {
-    await memorySearch.apply(root, { updated: updated.map(indexDocument), removed });
+    const held = updated.filter(({ record }) => record.withheld).map(({ record }) => record.file);
+    await memorySearch.apply(root, { updated: updated.filter(({ record }) => !record.withheld).map(indexDocument), removed: [...removed, ...held] });
   },
   onRebuild: async (root, documents) => {
-    await memorySearch.rebuild(root, documents.map(indexDocument));
+    await memorySearch.rebuild(root, documents.filter(({ record }) => !record.withheld).map(indexDocument));
   },
 });
 
@@ -225,14 +230,15 @@ function first(items, compare, count) {
   return chosen;
 }
 /** Las entradas que pueden salir en la vista, en su orden: no caben más que las líneas de su presupuesto. */
-function viewCandidates(entries) {
+function viewCandidates(all) {
+  const entries = all.filter((entry) => !entry.withheld);
   const core = entries.filter((entry) => coreRank(entry) !== null);
   const others = entries.filter((entry) => coreRank(entry) === null);
   return { core: first(core, (left, right) => coreRank(left) - coreRank(right) || byRecency(left, right), MEMORY_INDEX_BUDGET.lines),
     others: first(others, byRecency, MEMORY_INDEX_BUDGET.lines), total: { core: core.length, others: others.length } };
 }
 /** Una entrada de la vista desde lo mínimo que guarda la cabecera del catálogo; sin descripción, que sólo hace falta si sale. */
-const briefEntry = ([file, [name, topic, rank, updated, stale]]) => ({ file, name, topic, updated, stale: Boolean(stale), ...(rank === 0 ? { core: true } : { type: ["feedback", "user"][rank - 1] }) });
+const briefEntry = ([file, [name, topic, rank, updated, stale, , withheld]]) => ({ file, name, topic, updated, stale: Boolean(stale), ...(withheld ? { withheld: true } : {}), ...(rank === 0 ? { core: true } : { type: ["feedback", "user"][rank - 1] }) });
 /** Las entradas de la colección abierta, con lo que la vista usa de ellas. */
 async function viewEntries(view) {
   const shown = await view.highlighted();
@@ -254,7 +260,8 @@ const lineCost = (items) => ({ lines: items.length, bytes: items.reduce((sum, it
  * las demás, sólo el nombre; la descripción la trae el recuerdo de cada mensaje
  * o `memory:show`.
  */
-function memoryView(entries, { titles = false } = {}) { return toAgent(() => {
+function memoryView(all, { titles = false } = {}) { return toAgent(() => {
+  const entries = all.filter((entry) => !entry.withheld);
   const topics = new Map();
   for (const entry of entries) {
     const topic = topics.get(entry.topic ?? "general") ?? { count: 0, stale: 0 };
@@ -333,7 +340,7 @@ export async function memorySnapshot(root, { titles = false } = {}) {
  */
 export async function compactMemorySnapshot(root, { cited = null } = {}) {
   return withMemoryLock(root, async () => {
-    const entries = await memoryEntries(root, { locked: true });
+    const entries = (await memoryEntries(root, { locked: true })).filter((entry) => !entry.withheld);
     if (!entries.length) return { context: "", lines: [], omitted: [] };
     const byFile = new Map(entries.map((entry) => [entry.file, entry]));
     const inView = memoryView(entries).lines.map((item) => byFile.get(item.key)).filter(Boolean);
@@ -407,6 +414,7 @@ function memoryError(code, detail) {
   return error;
 }
 
+/** Lo que toda entrada tiene que cumplir, la escriba `memory:add` o el proveedor (ME1, 1.8.2): el único dueño de esas reglas. */
 function validEntry({ name, description, type, body, topic }) {
   if (topic !== undefined && topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) {
     throw memoryError("MEMORY-TOPIC-INVALID", t`--topic es un tema en minúsculas (a-z, 0-9, punto, guion y barra, hasta 80): ${topic}`);
@@ -437,12 +445,8 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       fail: (code, detail) => memoryError(`MEMORY-${code}`, detail) });
     // Se concilia aquí una vez, con el índice al día, y lo demás parte de esto (AL1, 1.8.0).
     const existing = await freshMemorySearch(root);
-    const digest = descriptionDigest(description);
-    const listed = [...existing.briefs].map(([file, [entryName, , , , , described]]) => ({ file, name: entryName, digest: described }));
-    const duplicate = listed.find((entry) => entry.name !== name && entry.digest === digest);
-    if (duplicate) {
-      throw memoryError("MEMORY-DUPLICATE", t`la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
-    }
+    const listed = listedBriefs(existing);
+    assertDistinct(listed, { name, description });
     const previous = listed.find((entry) => entry.name === name);
     const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}),
       ...(core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
@@ -452,6 +456,60 @@ export async function writeMemory({ project = ".", name, description, type = "pr
       .map(({ name: other, similarity, shared_sources: shared }) => ({ name: other, similarity, ...(shared.length ? { shared_sources: shared } : {}) }));
     return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget,
       similar, ...(similar.length ? { similar_hint: t("si una de estas dice lo mismo, actualiza esa con memory:add y su nombre y borra esta con memory:remove") } : {}) };
+  });
+}
+
+const listedBriefs = (view) => [...view.briefs].map(([file, [name, , , , , digest]]) => ({ file, name, digest }));
+function assertDistinct(listed, { name, description, file = null }) {
+  const digest = descriptionDigest(description);
+  const duplicate = listed.find((entry) => entry.file !== file && entry.name !== name && entry.digest === digest);
+  if (duplicate) {
+    throw memoryError("MEMORY-DUPLICATE", t`la descripción coincide con ${duplicate.name}: distingue las entradas o actualiza la existente si realmente son equivalentes`);
+  }
+}
+
+/** Un nombre de entrada desde el de un fichero, que el proveedor puede escribir con mayúsculas, espacios o `_`. */
+const nameFromFile = (file) => normalizedText(file.replace(/\.md$/i, "")).replaceAll(" ", "-").slice(0, 80);
+
+/**
+ * Una nota que Claude escribe con sus herramientas en la memoria del proyecto (ME1, 1.8.2), como entrada: con su formato,
+ * que es el de Nilo, y las mismas reglas que `memory:add`. Lanza lo que le falta.
+ */
+export function providerEntry(text, file) {
+  const parsed = parseMemoryEntry(text, file);
+  const { fields } = parseFrontmatter(text);
+  const entry = { ...parsed, name: NAME.test(parsed.name) ? parsed.name : nameFromFile(file), description: typeof fields.description === "string" ? fields.description.trim() : "",
+    type: parsed.type ?? "project", topic: parsed.topic };
+  validEntry(entry);
+  return entry;
+}
+
+/** Comprueba, antes de que se escriba, la nota que quedaría en `file`. */
+export async function checkProviderNote(root, file, text) {
+  const entry = providerEntry(text, file);
+  return withMemoryLock(root, async () => {
+    const listed = listedBriefs(await memoryCatalog.open(root, { persist: true }));
+    const taken = listed.find((other) => other.name === entry.name && other.file !== file);
+    if (taken) throw memoryError("MEMORY-DUPLICATE", t`ya hay una entrada ${entry.name} en ${MEMORY_DIRECTORY}/${taken.file}: actualiza esa`);
+    assertDistinct(listed, { ...entry, file });
+    return entry;
+  });
+}
+
+/**
+ * La nota que el proveedor acaba de escribir en `file` pasa a ser una entrada de Nilo (ME1, 1.8.2): conserva las
+ * fuentes, el tema y lo fijado que su entrada anterior tenía y él no repitió, queda buscable y el índice se rehace.
+ */
+export async function adoptProviderNote(root, file, { now = () => new Date() } = {}) {
+  return withMemoryLock(root, async () => {
+    // La colección como estaba antes de esta escritura: de ahí sale lo que la entrada ya sabía.
+    const before = await (await memoryCatalog.open(root, { except: new Set([file]) })).record(file);
+    const entry = providerEntry(await readFile(join(memoryPaths(root).directory, file), "utf8"), file);
+    const kept = { ...entry, sources: entry.sources.length ? entry.sources : before?.sources ?? [], stale: entry.stale ?? before?.stale ?? null,
+      ...(entry.topic || !before?.topic || before.topic === memoryTopic(root, { sources: before.sources }) ? {} : { topic: before.topic }),
+      ...(entry.core || before?.core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
+    const view = await writeEntryFiles(root, [{ file, text: renderMemoryEntry(kept) }]);
+    return { status: before ? "updated" : "created", name: kept.name, index: await writeMemoryIndex(root, await viewEntries(view)) };
   });
 }
 
@@ -515,7 +573,7 @@ export async function recallMemory(root, { text = "", cited = null, exclude = {}
       if (!view) {
         return { status: "unavailable", reason: t("falta el índice de búsqueda de la memoria: nilo memory:sync lo construye"), entries: [], context: "" };
       }
-      const records = (await view.all()).sort(byName);
+      const records = (await view.all()).filter((record) => !record.withheld).sort(byName);
       const byFile = new Map(records.map((record) => [record.file, record]));
       const chosen = [];
       const take = (record) => {
@@ -624,14 +682,16 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
   const changed = scan?.changed ?? [];
   const budget = indexBudget(entries);
   const coreOmitted = budget.omitted.core;
-  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted) return null;
+  const withheld = entries.filter((entry) => entry.withheld).map((entry) => entry.file);
+  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted && !withheld.length) return null;
   const work = [
+    ...(withheld.length ? [t`quitar el secreto que llevan ${withheld.map((file) => `${MEMORY_DIRECTORY}/${file}`).join(", ")}: no se entregan hasta entonces; la memoria dice dónde está un secreto, nunca su valor`] : []),
     ...(stale.length ? [t`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
     ...(changed.length ? [t`verificar las fuentes cambiadas fuera del flujo y actualizar sus entradas (${changed.map((entry) => entry.name).join(", ")})`] : []),
     ...(scan?.unchecked ? [t`quedaron ${scan.unchecked} fuentes sin comprobar por el presupuesto de la pasada`] : []),
     ...(coreOmitted ? [t`consolidar el núcleo (preferencias, lo del propietario y lo fijado con --core): ${coreOmitted} de sus ${budget.core.total} entradas no caben en la vista que recibe cada sesión`] : []),
   ];
-  return { ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}),
+  return { ...(withheld.length ? { withheld } : {}), ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}),
     command: "nilo memory:list",
     step: { do: t("Poner al día la memoria del proyecto"), command: "nilo memory:list",
       why: t`la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };
@@ -649,7 +709,7 @@ export async function memoryStatus({ project = ".", readOnly = false } = {}) {
   for (const entry of entries) {
     const changed = await changedSources(root, entry);
     listed.push({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type: entry.type, topic: entry.topic, description: entry.description,
-      sources: entry.sources.length, ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
+      sources: entry.sources.length, ...(entry.withheld ? { withheld: true } : {}), ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
   }
   return { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, entries: listed,
     topics: Object.fromEntries([...entries.reduce((counts, entry) => counts.set(entry.topic, (counts.get(entry.topic) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))),
@@ -706,6 +766,7 @@ export async function showMemory({ project = ".", names = [] } = {}) {
     const entries = [];
     for (const name of wanted) {
       const listed = byEntryName.get(name);
+      if (listed.withheld) throw memoryError("MEMORY-SENSITIVE", t`${MEMORY_DIRECTORY}/${listed.file} lleva un secreto: quítalo del fichero y se volverá a entregar`);
       const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
       entries.push({ ...entry, file: `${MEMORY_DIRECTORY}/${listed.file}`, topic: memoryTopic(root, entry) });
     }

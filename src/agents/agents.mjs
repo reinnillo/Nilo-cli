@@ -25,6 +25,7 @@ import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemo
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees } from "#agents/hooks";
+import { claudeMemory } from "#agents/native-memory";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { EXTERNAL_ENV, assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeRole, PROVIDER_IDS, RETIRED_ROLE_IDS, ROLE_IDS, retiredRoleError, roleCatalogDocument, roleContractBlock, ownerDecisionBlock, roleModelMatrix, providerRoleProfile, SUBAGENT_MARKER } from "#agents/roles";
@@ -198,7 +199,7 @@ function memoryDeliveryFailure(error) {
   return { continue: false, stopReason: reason(), systemMessage: toOwner(reason) };
 }
 
-async function prepareSessionMemory(root, sessionId, source, snapshot) {
+async function prepareSessionMemory(root, sessionId, source, snapshot, { native = false } = {}) {
   return withLock(harnessPaths(root).locks, "control", async () => {
     const path = memoryContextPath(root, sessionId);
     const current = await readMemoryContextRecord(root, sessionId) ?? {};
@@ -207,8 +208,9 @@ async function prepareSessionMemory(root, sessionId, source, snapshot) {
     // De cada entrada, si la vista trae su línea entera o sólo su nombre (RD5, 1.6.0): el recuerdo de cada mensaje
     // no repite la primera y sí trae la descripción de la segunda, y al reanudar sólo una entrada cuenta como retirada.
     const kinds = Object.fromEntries(snapshot.lines.filter(({ entry }) => entry).map(({ file, entry }) => [file, entry]));
-    let output = snapshot.context;
-    if (source === "resume" && current.entries) {
+    // Lo que Claude carga solo desde su memoria oficial no se repite (ME1, 1.8.2): queda anotado como entregado.
+    let output = native ? "" : snapshot.context;
+    if (!native && source === "resume" && current.entries) {
       const changed = snapshot.lines.filter(({ file, line }) => current.entries[file] !== sha256(line)).map(({ line }) => line);
       // Una huella de antes de 1.6.0 no distingue las entradas de los encabezados: cuenta todas sus claves.
       const removed = Object.keys(current.kinds ?? current.entries).filter((file) => !Object.hasOwn(entries, file));
@@ -251,8 +253,10 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
   let snapshot;
-  // La sesión abre con el núcleo y los títulos de lo demás (RD5, 1.6.0): el recuerdo de cada mensaje trae el resto.
-  try { snapshot = await memorySnapshot(root, { titles: true }); }
+  // La sesión abre con el núcleo y los títulos de lo demás (RD5, 1.6.0): el recuerdo de cada mensaje trae el resto. Claude, con
+  // su memoria apuntada a la del proyecto, lee `MEMORY.md` por su cuenta (ME1, 1.8.2).
+  const native = host === "claude" && (await claudeMemory(root, env)).active;
+  try { snapshot = await memorySnapshot(root, { titles: !native }); }
   catch (error) { return memoryDeliveryFailure(error); }
   const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
   // La desatendida toma al abrirse la initiative que `wake` le dio (AU4, 1.3.0); la del chat la toma al trabajarla, en su fin de turno.
@@ -283,7 +287,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   // Que tiene cuentas sin aprovechar, o que puede conectar otra (CU5, 1.7.4): una vez, y a él.
   const accounts = await accountProposal({ env, exhausted: limit !== null });
   let memory;
-  try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot); }
+  try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot, { native }); }
   catch (error) { return memoryDeliveryFailure(error); }
   const purpose = await purposeOf(root, session);
   const update = await toOwner(() => updateForOwner(root, { input, env, checkUpdates }));

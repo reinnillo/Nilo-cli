@@ -19,6 +19,8 @@
 // En `.Nilo/` decide la tabla de propiedad (I1, 21.1.0): lo que redacta un agente
 // (borradores, evidencia, memoria, docs) sigue al host, y lo que sólo cambia la
 // CLI (scm, claims, hooks, el perfil del propietario…) se deniega con su comando.
+// Una nota que Claude guarda en la memoria del proyecto se comprueba con su contenido (ME1, 1.8.2): por eso el
+// gate recibe la entrada entera de la herramienta (`--stdin`).
 // La clasificación visual la decide `write:gate` con la unit, igual que al
 // planificar: visual:false permite lógica en ui.paths y deniega señales visuales,
 // también en las extensiones de la reserva (UI-VISUAL-MISMATCH).
@@ -41,11 +43,12 @@ function readStdin() {
   });
 }
 
-function runNilo(args, cwd) {
+function runNilo(args, cwd, input) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd, shell: false, windowsHide: true });
     let stdout = "";
     child.stdout?.on("data", (chunk) => { stdout += chunk; });
+    child.stdin.on("error", () => {}).end(input);
     child.on("error", () => resolve(null));
     child.on("close", (code) => resolve(code === 0 ? stdout : null));
     setTimeout(() => { child.kill(); resolve(null); }, 10_000).unref();
@@ -56,7 +59,8 @@ const notice = (reason) => JSON.stringify({
   hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: `Nilo: ${reason}` },
 });
 
-const input = JSON.parse((await readStdin()) || "{}");
+const raw = await readStdin();
+const input = JSON.parse(raw || "{}");
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -76,7 +80,7 @@ const agentId = typeof input.agent_id === "string" && input.agent_id ? input.age
 const agent = agentId ? ["--agent-id", agentId] : [];
 // La sesión dice si escribe como una consulta (SES1, 1.4.0).
 const session = typeof input.session_id === "string" && /^[A-Za-z0-9._-]+$/.test(input.session_id) ? ["--session-id", input.session_id] : [];
-const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", ROOT, "--path", relative, ...agent, ...session], ROOT);
+const output = await runNilo([String.raw`{{NILO_CLI}}`, "write:gate", "--project", ROOT, "--path", relative, "--stdin", ...agent, ...session], ROOT, raw);
 if (!output) {
   // Nilo no pudo responder. Callar es lo correcto: un gate roto no debe
   // convertirse en un bloqueo silencioso de todo el trabajo.

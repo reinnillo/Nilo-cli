@@ -16,6 +16,7 @@ import { PROTECTION_REMEDY, checkProtection, describeProtection, pendingProtecti
 import { minimumFreeMemory } from "#agents/admission";
 import { agentAccounts } from "#agents/agent-accounts";
 import { observeHookTrust } from "#agents/hook-trust";
+import { claudeMemory } from "#agents/native-memory";
 import { indexBudget, memoryEntries } from "#knowledge/memory";
 import { memoryDeliveryEvidence } from "#agents/memory-delivery";
 import { roleConfinement } from "#agents/external-providers";
@@ -132,6 +133,10 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     try {
       const view = indexBudget(await memoryEntries(root, { readOnly: true }));
       size = t`la memoria tiene ${view.entries} entradas en ${view.topics} temas; ${view.means}`;
+      // Lo que se sabe es si está puesto; que Claude lo obedezca depende de que la carpeta sea de confianza (ME1, 1.8.2).
+      const native = await claudeMemory(root);
+      size += native.off ? t("; la memoria automática de Claude Code está apagada y se respeta: el índice le llega al abrir la sesión")
+        : native.directed ? t("; la memoria de Claude Code está puesta en la del proyecto") : t("; la memoria de Claude Code apunta a otra carpeta");
     } catch (error) { memoryIssue = error; }
     let evidence;
     let evidenceIssue;

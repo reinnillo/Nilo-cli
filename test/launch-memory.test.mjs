@@ -104,8 +104,9 @@ test("LP1: launch_memory del perfil decide por defecto, la opción de la delegac
 
 test("RD5: la sesión abre con el núcleo entero y los títulos de lo demás, no con la vista entera", async (t) => {
   const root = await proyecto(t);
+  // Codex no tiene memoria propia apuntada a la del proyecto: el índice le llega por el hook (ME1, 1.8.2).
   await writeMemory({ project: root, name: "preferencia-tono", type: "feedback", description: "el propietario quiere respuestas breves y en español", body: "Breve." });
-  const abrir = async (session, source) => (await sessionHook({ project: root, host: "claude",
+  const abrir = async (session, source) => (await sessionHook({ project: root, host: "codex",
     input: { hook_event_name: "SessionStart", session_id: session, ...(source ? { source } : {}) } })).hookSpecificOutput.additionalContext;
   const apertura = await abrir("S-APERTURA");
   t.diagnostic(`apertura: ${bytes(apertura)} bytes`);

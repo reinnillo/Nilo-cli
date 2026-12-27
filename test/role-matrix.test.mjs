@@ -74,11 +74,14 @@ test("la memoria llega a los cuatro mensajes de rol, con y sin brief", async (t)
   }
 });
 
+/** Claude recibe el índice por el hook sólo con su memoria automática apagada: encendida, lo lee él (ME1, 1.8.2, test/native-memory). */
+const HOOKED = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+
 test("SessionStart entrega la memoria general a ambos anfitriones", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
   await writeMemory({ project: data.root, name: "regla-general", description: "Una regla común sin fuentes", body: "Conocimiento general.", core: true });
   for (const host of ["claude", "codex"]) {
-    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `memory-${host}` }, env: {} });
+    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `memory-${host}` }, env: HOOKED });
     assert.match(output.hookSpecificOutput.additionalContext, /Una regla común sin fuentes/, host);
   }
 });
@@ -87,7 +90,7 @@ test("una reanudación no repite el índice idéntico y una limpieza sí vuelve 
   const data = await fixture(); t.after(data.cleanup);
   await writeMemory({ project: data.root, name: "regla-general", description: "Marca común sin duplicar", body: "Detalle.", core: true });
   for (const host of ["claude", "codex"]) {
-    const run = (source) => sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `resume-${host}`, source }, env: {} });
+    const run = (source) => sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `resume-${host}`, source }, env: HOOKED });
     assert.match((await run("startup")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
     const session = JSON.parse(await readFile(join(data.root, ".Nilo", "runtime", "agents", "sessions", `resume-${host}.json`), "utf8"));
     assert.equal(session.memory_context_entries, undefined, "las huellas no inflan el registro público de la sesión");
@@ -143,7 +146,7 @@ test("un arranque que falla antes de responder no hace creer que ya preparó la 
   const input = { hook_event_name: "SessionStart", session_id: "failed-start", source: "startup" };
   await assert.rejects(sessionHook({ project: data.root, host: "claude", input,
     env: { CLAUDE_ENV_FILE: join(data.root, "directorio-ausente", "env") } }), /ENOENT/);
-  const resumed = await sessionHook({ project: data.root, host: "claude", input: { ...input, source: "resume" }, env: {} });
+  const resumed = await sessionHook({ project: data.root, host: "claude", input: { ...input, source: "resume" }, env: HOOKED });
   assert.match(resumed.hookSpecificOutput.additionalContext, /Memoria tras fallo de arranque/);
 });
 
@@ -158,7 +161,7 @@ test("una vista de memoria ausente o desactualizada se rehace al entregarla, sin
   assert.match(await readFile(path, "utf8"), /Una regla general/);
   for (const host of ["claude", "codex"]) {
     await writeFile(path, "# Índice incompleto\n");
-    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `stale-${host}` }, env: {} });
+    const output = await sessionHook({ project: data.root, host, input: { hook_event_name: "SessionStart", session_id: `stale-${host}` }, env: HOOKED });
     assert.notEqual(output.continue, false, host);
     assert.match(output.hookSpecificOutput.additionalContext, /Una regla general/, host);
   }
@@ -185,7 +188,7 @@ test("una memoria más grande que el presupuesto se entrega como vista dentro de
   assert.match(view, /^- general: 130 entradas$/m);
   assert.match(context, /Fuera de esta vista: /);
   assert.equal((await syncMemoryIndex({ project: data.root })).status, "synced");
-  const output = await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "grande" }, env: {} });
+  const output = await sessionHook({ project: data.root, host: "claude", input: { hook_event_name: "SessionStart", session_id: "grande" }, env: HOOKED });
   assert.notEqual(output.continue, false);
   assert.match(output.hookSpecificOutput.additionalContext, /130 entradas en 1 tema/);
 });

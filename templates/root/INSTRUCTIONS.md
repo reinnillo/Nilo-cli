@@ -14,7 +14,8 @@ cannot, report `DELEGATION-BLOCKED`. Prompt: `.Nilo/prompts/orchestrator.md`.
 ## Preflight and state
 
 Run `nilo next --session-id ID` with the hook's id; it overrides your context. Read its `guide` with `nilo guide TOPIC`.
-Repeat on resuming, `/clear` or compacting. Read `.Nilo/memory/MEMORY.md` if not in context. What was explored:
+Repeat on resuming, `/clear` or compacting. Read `.Nilo/memory/MEMORY.md` if not in context; save memory
+only there. Explored:
 `EXPLORACION.md`. Offer the live view once: `next.view` or `nilo view` in the background.
 
 ## Sources of truth

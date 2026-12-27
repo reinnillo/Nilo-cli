@@ -534,8 +534,9 @@ suyo de otra matriz o de otra raíz pasaba por del propietario. Hace esto:
   la autonomía (Stop y UserPromptSubmit, `autonomy:hook`) y el registro de
   subagentes vivos con sus métricas y la suelta de sus claims (SubagentStart,
   SubagentStop y SessionStart), entrega el índice de `.Nilo/memory/` al inicio
-  y fija el env de los agentes. Al actualizar, retira la ruta automática de
-  memoria que escribió Nilo y recupera la que el propietario tenía. Quita el servidor `nilo`
+  y fija el env de los agentes. Apunta la memoria automática de Claude Code a
+  `.Nilo/memory/` (`autoMemoryDirectory`, desde 1.8.2); la ruta que el
+  propietario tuviera se guarda y `--remove` la devuelve. Quita el servidor `nilo`
   que versiones anteriores registraron en `.mcp.json` y conserva los demás.
 
 Las reglas y los hooks que el propietario ya tenía se conservan, y un segundo
@@ -845,9 +846,21 @@ sección.
 
 ## Memoria del proyecto
 
-Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0).
-Nilo entrega su vista, `MEMORY.md`, en el contexto de apertura de sesión y en
-el lanzamiento de cada rol. La vista cabe siempre en 200 líneas y 25.000 bytes:
+Hay una sola memoria del proyecto en `.Nilo/memory/`, sin tope (desde 1.4.0), y
+desde 1.8.2 es también la oficial de Claude Code: la integración apunta ahí su
+`autoMemoryDirectory`, así que Claude lee `MEMORY.md` por su cuenta y guarda
+notas con Write y Edit como sabe hacerlo. El gate de escritura comprueba cada
+nota con su contenido, con las reglas de `memory:add` (secretos, repetidas,
+formato), y un PostToolUse (`memory:hook`) la hace suya: la normaliza, la deja
+buscable y rehace `MEMORY.md`. Una nota que Claude escribe en su carpeta de
+antes (`~/.claude/projects/<ruta>/memory/`) se guarda en la del proyecto y se le
+dice. Lo que llega sin pasar por Nilo (una orden de shell) se comprueba al
+conciliar: con un secreto, no sale en la vista, la búsqueda ni el recuerdo hasta
+que se quita, y `next` lo pide. Si el propietario apagó la memoria automática
+(`autoMemoryEnabled: false` o `CLAUDE_CODE_DISABLE_AUTO_MEMORY`) se respeta.
+Nilo entrega la vista en la apertura de sesión donde Claude no la carga solo
+(Codex, y Claude con la memoria apagada) y en el lanzamiento de cada rol, que
+corre con la automática apagada. La vista cabe siempre en 200 líneas y 25.000 bytes:
 una cabecera con el total de entradas y temas y cómo buscar, el núcleo (lo
 fijado con `memory:add --core`, luego las preferencias `feedback` y lo del
 propietario `user`, las más recientes primero), el mapa de temas y, si sobra
@@ -902,9 +915,9 @@ Nilo gestiona la memoria común:
   antes de salir. `nilo memory:show NOMBRE…` da la entrada entera. El tema de
   una entrada es el de `--topic` o el repo bajo la raíz que contiene sus fuentes
   (varios: `ecosistema`; ninguna: `general`), derivado al leer. Desde 1.4.0 el
-  área `.Nilo/memory/` sólo la cambia la CLI: el gate deniega a un agente Edit y
-  Write ahí y le da `memory:add` y `memory:remove`; el propietario puede seguir
-  editando a mano, y el catálogo lo ve.
+  área `.Nilo/memory/` pasa por Nilo: a Codex el gate le deniega escribir ahí y le da
+  `memory:add` y `memory:remove`, y a Claude le admite la nota que cumple (1.8.2); el
+  propietario puede seguir editando a mano, y el catálogo lo ve.
 - **Obsolescencia.** El PASS de un bloque, al commitear, marca obsoleta cada
   entrada que cita una ruta del commit cuyo contenido ya no es el que citó: en su
   fichero y en su línea del índice, que el modelo ve al abrir sesión. Sólo se

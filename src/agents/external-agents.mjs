@@ -753,7 +753,7 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   await mkdir(join(runDirectory, "out"), { recursive: true });
   const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
   const settings = join(runDirectory, "settings.json");
-  await writeFile(settings, `${JSON.stringify(launch.settings, null, 2)}\n`, "utf8");
+  await writeFile(settings, `${JSON.stringify({ ...agent.roleRuns.settings, ...launch.settings }, null, 2)}\n`, "utf8");
   const session = previous?.provider_session ?? (agent.output?.session === "assigned" ? randomUUID() : null);
   const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
   // El aislamiento del run (K3, 22.8.0): el que el propietario configuró en su CLI, o el sandbox si el proyecto lo pide.

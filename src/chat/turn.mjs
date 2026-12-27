@@ -523,7 +523,7 @@ async function launch(turn, batch) {
   await mkdir(directory, { recursive: true });
   const settings = join(directory, "settings.json");
   const walled = turn.wall.available;
-  await writeJsonAtomic(settings, { permissions: chatPermissions(walled) });
+  await writeJsonAtomic(settings, { ...EXTERNAL_AGENTS[batch.provider].roleRuns.settings, permissions: chatPermissions(walled) });
   const bring = async (paths) => {
     const here = paths.map((path) => fromHost(path, env));
     for (const image of here) await copyFile(image, join(directory, basename(image)));

@@ -67,7 +67,7 @@ export const COMMAND_GROUPS = Object.freeze({
     memory:review:history memory:review:show memory:reset-context note:review session:list session:purpose session:capability delegation:add delegation:complete delegation:started delegation:list external:list external:run
     external:status roles:list code:run:start code:run:show code:run:brief code:run:try code:run:develop code:run:recover code:run:escalate code:run:debug:open code:run:debug code:run:log
     code:block:checks code:block:status code:block:show code:block:accept code:block:audit code:block:diagnose`),
-  interno: names(`autonomy:hook session:hook delegation:hook claim:hook credentials:hook session:failure:hook metrics:subagent:hook metrics:session:hook tool:gate write:gate git:credential git:identity:guard wake wake:probe-beat
+  interno: names(`autonomy:hook session:hook delegation:hook claim:hook memory:hook credentials:hook session:failure:hook metrics:subagent:hook metrics:session:hook tool:gate write:gate git:credential git:identity:guard wake wake:probe-beat
     resume:run chat:listen chat:turn unattended:supervise external:supervise code:block:supervise`),
 });
 

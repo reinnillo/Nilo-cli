@@ -323,7 +323,11 @@ export async function runCli(args) {
     const { writeDecision } = await import("#work/reservations");
     const root = await resolveProject(options.project);
     const path = options.paths.at(-1);
-    printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, sessionId: options.sessionId ?? null, record: true }) });
+    let raw = "";
+    if (options.stdin) for await (const chunk of process.stdin) raw += chunk;
+    const input = JSON.parse(raw || "{}");
+    printJson({ path, ...await writeDecision(root, path, { agentId: options.agentId ?? null, sessionId: options.sessionId ?? null, record: true,
+      tool: input.tool_name ? { name: input.tool_name, input: input.tool_input ?? {} } : null }) });
     return;
   }
   if (command === "claim:hook") {
@@ -333,6 +337,13 @@ export async function runCli(args) {
     await claimHook({ project: options.project, input: JSON.parse(raw || "{}") });
     // Sólo liga: la respuesta del hook nunca bloquea.
     process.stdout.write("{}");
+    return;
+  }
+  if (command === "memory:hook") {
+    const { memoryHook } = await import("#knowledge/memory-intake");
+    let raw = "";
+    for await (const chunk of process.stdin) raw += chunk;
+    process.stdout.write(JSON.stringify(await memoryHook({ project: options.project, input: JSON.parse(raw || "{}") })));
     return;
   }
   if (command === "delegation:hook") {

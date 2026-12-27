@@ -28,7 +28,7 @@ import { harnessPaths } from "#core/paths";
  * lo que escribe.
  */
 
-const CATALOG_VERSION = 2;
+const CATALOG_VERSION = 3;
 export const CATALOG_CHECK_BATCH = 256;
 
 const missing = (error) => error.code === "ENOENT";

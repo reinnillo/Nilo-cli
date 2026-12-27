@@ -20,6 +20,7 @@ import { readUnitCodeRun } from "#work/candidate";
 import { unitLocation } from "#work/unit-storage";
 import { locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { blockSiblings } from "#work/blocks";
+import { providerMemoryDecision } from "#knowledge/memory-intake";
 import { listArchitectureContracts, protectedHits, protectedWriter } from "#quality/architecture";
 import { sessionPurpose } from "#agents/session-purpose";
 
@@ -288,7 +289,7 @@ export async function dropReservation(root, unitId) {
  * dejaba escribir si algún claim cubría la ruta y denegaba todo lo demás, y el
  * developer que descubría un fichero necesario quedaba parado hasta una enmienda.
  */
-export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false } = {}) {
+export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false, tool = null } = {}) {
   if (!relativePath) return { decision: "deny", reason: t("no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto") };
   // Quién escribe cada área de `.Nilo/` lo dice una sola tabla (I1, 21.1.0): lo
   // que redacta un agente se permite y lo que sólo cambia la CLI se deniega con
@@ -296,6 +297,10 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
   // del propietario vive fuera del proyecto y su remedio no es el del límite del
   // repo, y otra vez relativa al proyecto.
   const given = String(relativePath).replaceAll("\\", "/");
+  // La memoria de Claude es la del proyecto (ME1, 1.8.2): una nota que guarda con sus herramientas se comprueba con su
+  // contenido, también si va a la carpeta que usaba antes. Sin la entrada de la herramienta (Codex), decide la tabla.
+  const note = tool ? await providerMemoryDecision(root, given, tool, { record }) : null;
+  if (note) return note;
   const early = harnessArea(given, root);
   if (early?.writer === "cli") return areaDecision(early, given);
   // Fuera del proyecto no hay reserva que valga (L2, 11.0.0): la ruta de otro

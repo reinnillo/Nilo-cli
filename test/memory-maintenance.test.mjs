@@ -78,8 +78,8 @@ test("una memoria nativa con material sensible no se envía al agente ni se fusi
   const review = await prepareMemoryReview({ project: root });
   assert.equal(review.candidates.length, 0);
   assert.equal(JSON.stringify(review).includes("supersecreto123"), false);
-  assert.ok(review.coverage.skipped_pairs > 0);
-  assert.equal(review.coverage.skipped_reasons.sensitive, 1);
+  // Desde 1.8.2 (ME1) ni siquiera sale como vecina: está retenida hasta que se le quite el secreto.
+  assert.equal(review.coverage.skipped_pairs, 0);
 });
 
 test("el mantenimiento se propone cuando vence y no se repite hasta que cambie o pase el intervalo", async (t) => {

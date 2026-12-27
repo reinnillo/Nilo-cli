@@ -60,6 +60,7 @@ const INPUTS = Object.freeze({
   git: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "git push origin main" } },
   credentials: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "nilo claim --id U-1 --role developer" } },
   claim: { hook_event_name: "PostToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "nilo claim --id U-1" }, tool_response: { stdout: "{}" } },
+  memory: { hook_event_name: "PostToolUse", session_id: "S-EXT", tool_name: "Write", tool_input: { file_path: ".Nilo/memory/MEMORY.md", content: "" } },
   codexTool: { hook_event_name: "PreToolUse", session_id: "S-EXT", turn_id: "t-1", tool_name: "apply_patch",
     tool_input: { command: ["*** Begin Patch", "*** Update File: .Nilo/config.json", "*** End Patch"].join("\n") } },
 });

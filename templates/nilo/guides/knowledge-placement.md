@@ -12,9 +12,12 @@
   written with `nilo memory:add --name SLUG --description TEXT --body TEXT --path PATH`: one fact per entry, the
   description is its line in `MEMORY.md` (the memory index), and each `--path` is a file that backs it, saved with its
   hash. The owner's preferences go with `--type feedback`. Each entry has a topic: the repo under the root that
-  contains its sources, or the one you give with `--topic`. Write memory only with `memory:add` and delete it with
-  `memory:remove`: the gate denies you Edit and Write in `.Nilo/memory/`, because the command checks secrets, sources,
-  and duplicates and leaves the entry searchable.
+  contains its sources, or the one you give with `--topic`. Delete with `memory:remove`.
+- **The provider's own memory is this one.** Claude Code's automatic memory points at `.Nilo/memory/`: saving a note
+  there with Write or Edit is fine, one fact per file, with `name`, `description` and `metadata.type` in the
+  frontmatter. Nilo checks it (secrets, duplicates, format), adds its line to `MEMORY.md` and says so; do not edit
+  `MEMORY.md`. Use `memory:add` when the note has sources to cite, and always in Codex, where the gate denies writing
+  there by hand. Do not save in any other memory folder: nobody reads it.
 - **Searching memory:** `nilo memory:search "query" [--topic TOPIC] [--type TYPE]` finds entries by name, description,
   topic, cited paths, and body, ignoring case and accents, and says how many there are per topic; if what you are
   looking for does not come up, rephrase with the project's words or filter by topic. `nilo memory:show NAME` gives the

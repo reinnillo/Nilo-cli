@@ -33,6 +33,8 @@ import { t } from "#core/texts";
  * - `unconfined` (K5, 21.3.0): en la CLI que confina con su sandbox, el modo con
  *   que corre sin él cuando ese sandbox no arranca en la máquina; sólo se usa
  *   con la autorización del propietario (`ensureUnconfinedConsent`).
+ * - `roleRuns.settings` (ME1, 1.8.2): los ajustes con que corre todo rol; Claude lleva apagada su memoria
+ *   automática, porque la del proyecto ya va en el encargo.
  * - `roleRuns.disable` (RD7, 1.6.0): las funciones de la CLI que el run de
  *   cada rol apaga al lanzarse, con la versión con que se contrastaron.
  * - `resume` (K4, 21.3.0): los argumentos que continúan la sesión de un run
@@ -93,6 +95,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // Ejecuta un rol (E1/E2, 22.5.0) con la protección de Nilo: `claude -p` corre los hooks del proyecto (gate de escritura,
     // guarda de Git, claim y credenciales; los de orquestación no actúan con NILO_EXTERNAL_RUN). Contrastado con 2.1.330.
     roleRuns: Object.freeze({ verified: "2.1.330", protection: Object.freeze(["write", "git", "claim", "credentials"]),
+      settings: Object.freeze({ autoMemoryEnabled: false }),
       args: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", session, "--settings", settings],
       resume: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--resume", session, "--settings", settings] }),
     // Contrastado en 2.1.355: contesta la CLI, con 0 turnos y 0 tokens, y no guarda la sesión.
