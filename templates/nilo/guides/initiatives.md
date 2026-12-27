@@ -44,7 +44,8 @@ Read this when turning into work a piece of research, a large request, or the im
 ## What to declare
 
 - `purpose` (`--initiative-purpose`, or `initiative_purpose` in `--from`): the problem in one sentence, in the owner's
-  words. If you need an "and" to join two problems, they are two initiatives.
+  words. If you need an "and" to join two problems, they are two initiatives. Whoever builds, audits, or debugs its units
+  gets it in their brief, as the reason for the work: do not repeat it in each unit.
 - `release` (`--initiative-release`, or `initiative_release`): what the owner sees in production when it is finished,
   without the others.
 - `signals` (`--initiative-signals`, or `initiative_signals`), if any applies and is not yet visible in the code:

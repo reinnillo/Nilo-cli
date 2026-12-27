@@ -6,7 +6,7 @@ import { ownFilesRule } from "#work/runtime-areas";
 import { resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { readInitiativeTree, locateUnitInTree, treeBlocks } from "#work/unit-placement";
-import { auditTarget, developerBrief, interfaceBrief, readCodeRun } from "#execution/code-run";
+import { auditTarget, developerBrief, interfaceBrief, purposeBrief, readCodeRun } from "#execution/code-run";
 import { needsVisualEvidence } from "#execution/visual-evidence";
 import { listFindings } from "#governance/findings";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -219,10 +219,12 @@ async function composeBrief({ project = ".", role, id, budget } = {}) {
   const external = await externalBriefSection(root, item);
   // Lo que se pasa con otras units (CT1, 1.8.0) no se recorta: es contra lo que se escribe y se juzga. Quien implementa lo lee en su `prompt`.
   const interfaces = built.sections.prompt ? [] : await interfaceBrief(root, item.id);
+  // Para qué es (PQ1, 1.8.3): quien implementa lo lee en su `prompt`; quien juzga o depura, aquí, y tampoco se recorta.
+  const purpose = built.sections.prompt || !run ? null : await purposeBrief(root, run);
   const stamps = await stampBrief(root, await citedBy(root, item, run, built.sections, scope));
   const since = await changesSinceBrief(root, { role, id: item.id, stamps });
   // Las reglas de ejecución no se recortan por presupuesto: valen para todo rol (A2, 20.1.0).
-  const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null },
+  const brief = { role, role_prompt: `.Nilo/prompts/${role}.md`, unit: { id: item.id, status: item.status, goal: item.goal, kind: item.kind ?? null }, ...(purpose ? { purpose } : {}),
     execution_rules: EXECUTION_RULES, own_files: ownFilesRule(item.id), ...(external ? { external } : {}), ...(interfaces.length ? { interfaces } : {}), ...built.sections, ...(since ? { since_previous: since } : {}) };
   const omitted = [];
   for (const section of ["since_previous", ...built.drop]) {

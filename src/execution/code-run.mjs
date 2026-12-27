@@ -18,6 +18,7 @@ import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
+import { readInitiativeTree } from "#work/unit-placement";
 import { releaseBlockClaim, releaseClaim, resumeClaim } from "#work/claims";
 import { outputPlace, saveCommandOutput } from "#work/command-outputs";
 import { isClaimLive } from "#work/claim-liveness";
@@ -667,6 +668,25 @@ export async function interfaceBrief(root, unitId) {
     ...(entry.check ? { check: entry.check } : {}) }));
 }
 
+/** El propósito que declara la initiative de una unit, como está ahora en su árbol; una vieja puede no tenerlo. */
+async function initiativePurpose(root, unitId) {
+  const { initiative_id: initiativeId } = await getWorkItem(root, unitId);
+  const purpose = initiativeId ? (await readInitiativeTree(root, initiativeId))?.tree.purpose : null;
+  return typeof purpose === "string" && purpose.trim() ? purpose.trim() : null;
+}
+
+/**
+ * Para qué es la unit (PQ1, 1.8.3): el propósito de su initiative, en palabras del
+ * propietario, con lo que no es. Es el que se fijó al abrir la ronda; un run de
+ * antes de 1.8.3 no lo guarda. Donde ya es el resultado esperado, no se repite.
+ */
+export async function purposeBrief(root, document) {
+  const purpose = document.purpose === undefined ? await initiativePurpose(root, document.unit_id) : document.purpose;
+  const plain = (text) => text.trim().replace(/\s+/g, " ").replace(/\.$/, "");
+  if (!purpose || plain(purpose) === plain(document.unit.objective.outcome)) return null;
+  return t`${plain(purpose)}. Es el motivo, no más alcance: el tuyo sigue siendo el de la unit.`;
+}
+
 function renderPrompt(document, context) {
   const { unit } = document;
   const read = context.allowed_read_files;
@@ -676,6 +696,7 @@ function renderPrompt(document, context) {
     t("## Tarea"),
     t`Título: ${unit.title}`,
     t`Resultado esperado: ${unit.objective.outcome}`,
+    ...(context.purpose ? [t`Para qué: ${context.purpose}`] : []),
     "",
     t("## Archivos a modificar"),
     t`- Escritura permitida: ${unit.scope.write_paths.join(", ")}`,
@@ -800,8 +821,10 @@ async function buildBrief(root, document) {
   const debugged = document.debug_rounds.findLast((entry) => entry.outcome === "DEVELOPING" && entry.round === document.round);
   const block = await blockOf(root, document.unit_id);
   const interfaces = await interfaceBrief(root, document.unit_id);
+  const purpose = await purposeBrief(root, document);
   const context = {
     unit: document.unit,
+    ...(purpose ? { purpose } : {}),
     allowed_read_files: read.files,
     allowed_read_files_total: read.total,
     allowed_read_files_omitted: read.omitted,
@@ -881,6 +904,8 @@ async function freezeBriefReads(root, document) {
   if (related.length) document.read_priority = related;
   else delete document.read_priority;
   document.read_files = await briefReads(root, document);
+  // Y para qué es (PQ1, 1.8.3): corregir el propósito con la ronda abierta no cambia el brief que recibió.
+  document.purpose = await initiativePurpose(root, document.unit_id);
   // Contra qué campos empezó la ronda (CT1, 1.8.0): si cambian antes de entregar, quien entrega lo dice.
   document.interfaces = interfaceStamps(await unitInterfacesNow(root, document.unit_id));
 }

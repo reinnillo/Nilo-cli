@@ -216,6 +216,8 @@
  "Publicar": "Publish",
  "Respuesta": "Response",
  "Resultado esperado: {0}": "Expected result: {0}",
+ "Para qué: {0}": "What it is for: {0}",
+ "{0}. Es el motivo, no más alcance: el tuyo sigue siendo el de la unit.": "{0}. That is the reason, not more scope: yours is still the unit's.",
  "Sólo se puede montar la carpeta del proyecto; los ficheros con claves se ven tapados.": "Only the project folder can be mounted; files with keys show up hidden.",
  "Título: {0}": "Title: {0}",
  "Unit {0} del bloque {1}, aprobada por {2}.": "Unit {0} of block {1}, approved by {2}.",

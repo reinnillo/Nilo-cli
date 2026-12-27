@@ -289,3 +289,46 @@ test("X1 (1.8.0): el encargo siguiente dice qué cambió desde el anterior; una 
   assert.equal(corto.since_previous, undefined);
   assert.equal(corto.omitted[0].section, "since_previous");
 });
+
+test("PQ1 (1.8.3): quien implementa, audita o depura recibe para qué es la unit, el que se fijó al abrir la ronda", async (t) => {
+  const { harnessPaths } = await import("#core/paths");
+  const { getWorkItem } = await import("#work/work-items");
+  const data = await proyecto(); t.after(data.cleanup);
+  const { initiative_id: initiative } = await getWorkItem(data.root, UNIT);
+  const tree = join(harnessPaths(data.root).queue, initiative, "initiative.json");
+  const declarar = async (purpose) => writeFile(tree, `${JSON.stringify({ ...JSON.parse(await readFile(tree, "utf8")), purpose }, null, 2)}\n`, "utf8");
+  const pedir = (role) => roleBrief({ project: data.root, role, id: UNIT });
+  const MOTIVO = "Que nadie pierda un fichero por escribir mal una ruta";
+  await declarar(`${MOTIVO}.`);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  for (const role of ["developer", "ui-ux"]) {
+    const { prompt } = await pedir(role);
+    assert.ok(prompt.includes(`Para qué: ${MOTIVO}. Es el motivo, no más alcance`), prompt);
+  }
+  // Corregirlo con la ronda abierta no cambia el encargo que ya se recibió, y la entrega vale.
+  const antes = (await pedir("developer")).prompt;
+  await declarar("Otro motivo, escrito con la ronda abierta");
+  assert.equal((await pedir("developer")).prompt, antes);
+  await entregar(data, 1);
+  for (const role of ["auditor", "debugger"]) {
+    const brief = await roleBrief({ project: data.root, role, id: UNIT, budget: 1 });
+    assert.match(brief.purpose, new RegExp(`^${MOTIVO}\\. Es el motivo, no más alcance`), `${role}: tampoco se recorta`);
+  }
+  // La ronda siguiente se abre con el de ahora.
+  await reprobar(data);
+  assert.match((await pedir("developer")).prompt, /Para qué: Otro motivo, escrito con la ronda abierta\. /);
+});
+
+for (const [caso, purpose] of [["el propósito es ya el resultado esperado, como en un pedido pequeño", `  ${CODE_UNIT.objective.outcome}. `], ["una initiative vieja no lo declara", undefined]]) {
+  test(`PQ1 (1.8.3): si ${caso}, el encargo no lleva la línea ni falla`, async (t) => {
+    const { harnessPaths } = await import("#core/paths");
+    const { getWorkItem } = await import("#work/work-items");
+    const data = await proyecto(); t.after(data.cleanup);
+    const tree = join(harnessPaths(data.root).queue, (await getWorkItem(data.root, UNIT)).initiative_id, "initiative.json");
+    await writeFile(tree, `${JSON.stringify({ ...JSON.parse(await readFile(tree, "utf8")), purpose }, null, 2)}\n`, "utf8");
+    await startCodeRun({ project: data.root, workItemId: UNIT });
+    assert.doesNotMatch((await roleBrief({ project: data.root, role: "developer", id: UNIT })).prompt, /Para qué/);
+    await entregar(data, 1);
+    assert.equal((await roleBrief({ project: data.root, role: "auditor", id: UNIT })).purpose, undefined);
+  });
+}
