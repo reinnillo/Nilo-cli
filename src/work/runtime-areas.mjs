@@ -48,6 +48,7 @@ export const RUNTIME_AREAS = Object.freeze({
   relay: area("live", t("el turno de cada sesión"), "days"),
   "session-limits": area("live", t("límites de uso de cada sesión"), "days"),
   "memory-maintenance": area("live", t("el mantenimiento de la memoria"), "own"),
+  "memory-imports": area("record", t("notas de Claude traídas a la memoria"), "always"),
   "delicate-orders.json": area("record", t("permisos de una sola vez ya gastados"), "always"),
   "cleanup.json": area("record", t("la última limpieza"), "always"),
   "owner-profile.json": area("record", t("la confirmación del perfil del propietario"), "always"),

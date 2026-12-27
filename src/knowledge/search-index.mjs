@@ -78,6 +78,10 @@ export function shardsFor(documents) {
   return Math.min(4096, Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, documents) / 12))));
 }
 
+/** Lo raro que es un término que dicen `count` de `documents` entradas, y lo que suma a una de esta longitud que lo dice con ese peso. */
+const rarity = (documents, count) => Math.log(1 + (documents - count + 0.5) / (count + 0.5));
+const bm25 = (weight, length, average, idf) => idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
+
 const shardOf = (key, shards) => createHash("sha1").update(key).digest().readUInt32BE(0) % shards;
 /** El índice va sin sangrar: nadie lo lee a mano, y sangrado pesa casi el doble. */
 const writeDerived = (path, value) => writeTextAtomic(path, `${JSON.stringify(value)}\n`);
@@ -273,20 +277,27 @@ export function searchIndex({ collection, fields, display, facets }) {
       if (frequency) frequency[term] = count;
       if (!list) continue;
       if (maxShare < 1 && count > Math.max(SIMILAR_MIN_SKIPPED, current.documents * maxShare)) continue;
-      const idf = Math.log(1 + (Math.max(current.documents, minDocuments) - count + 0.5) / (count + 0.5));
+      const idf = rarity(Math.max(current.documents, minDocuments), count);
       for (let index = 0; index < list.length; index += 2) {
         const document = table[list[index]];
         if (!document) continue;
         const [file, length, docTopic, docType, docState] = document;
         if (file !== keep && ((type && docType !== type) || (state && docState !== state) || (include && !include(file)))) continue;
-        const weight = list[index + 1];
-        const value = idf * (weight * (K1 + 1)) / (weight + K1 * (1 - B + B * length / average));
+        const value = bm25(list[index + 1], length, average, idf);
         const entry = scores.get(file) ?? { file, score: 0, matched: 0, topic: docTopic, type: docType };
         entry.score += value; entry.matched += 1;
         scores.set(file, entry);
       }
     }
     return scores;
+  }
+
+  /** La puntuación que tendría con sus propios términos un documento que no está en la colección. */
+  function ownScore({ terms: weights, length }, terms, current, frequency) {
+    const documents = current.documents + 1;
+    const average = (current.total_length + length) / documents;
+    return terms.filter((term) => frequency[term] <= Math.max(SIMILAR_MIN_SKIPPED, documents * SIMILAR_MAX_SHARE))
+      .reduce((total, term) => total + bm25(weights.get(term), length, average, rarity(Math.max(documents, SIMILAR_MIN_DOCUMENTS), frequency[term] + 1)), 0);
   }
 
   async function required(root) {
@@ -333,14 +344,20 @@ export function searchIndex({ collection, fields, display, facets }) {
    * `SIMILAR_MAX_SHARE` de la colección) dividida por la de la propia entrada;
    * `state` deja sólo las vecinas en ese estado. Un parecido no demuestra que
    * digan lo mismo.
+   *
+   * Con `document` en vez de `file`, de una que aún no está en la colección (ME2, 1.8.2): su
+   * propia puntuación es la que tendría si entrara, así que un término suyo que nadie dice la separa de todas.
    */
-  async function similar(root, file, { max = 5, min = 0, state = null, cache = null } = {}) {
+  async function similar(root, file, { max = 5, min = 0, state = null, cache = null, document = null } = {}) {
     const current = cache?.meta ?? await required(root);
     if (cache) cache.meta = current;
-    const { data } = await shardSet(root, "d", current.shards, cache).get(file);
-    if (!data[file]) return [];
-    const scores = await score(root, current, data[file].terms.slice(0, SIMILAR_TERMS), { state, keep: file, cache, maxShare: SIMILAR_MAX_SHARE, minDocuments: SIMILAR_MIN_DOCUMENTS });
-    const own = scores.get(file)?.score ?? 0;
+    const incoming = document ? analyse(document) : null;
+    const { data } = incoming ? { data: {} } : await shardSet(root, "d", current.shards, cache).get(file);
+    if (!incoming && !data[file]) return [];
+    const terms = (incoming ? [...incoming.terms.keys()] : data[file].terms).slice(0, SIMILAR_TERMS);
+    const frequency = {};
+    const scores = await score(root, current, terms, { state, keep: file, cache, maxShare: SIMILAR_MAX_SHARE, minDocuments: SIMILAR_MIN_DOCUMENTS, frequency });
+    const own = incoming ? ownScore(incoming, terms, current, frequency) : scores.get(file)?.score ?? 0;
     if (!own) return [];
     const ranked = [...scores.values()].filter((entry) => entry.file !== file)
       .map((entry) => ({ file: entry.file, similarity: Math.min(1, entry.score / own) }))

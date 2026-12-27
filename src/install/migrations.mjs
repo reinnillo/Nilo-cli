@@ -11,6 +11,7 @@ import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { VERSION, installedProduct } from "#core/version";
 import { olderNumbering, releaseAtLeast, releaseName, releaseOfProduct } from "#core/release-order";
 import { NOTES_IMPORT_REVIEW_FILE, looseNotesCandidates } from "#knowledge/note-import";
+import { MEMORY_IMPORT_REVIEW_FILE, claudeNotesOutside } from "#knowledge/memory-import";
 import { isGeneratedProfile, ownershipDocument, RETIRED_ROLE_IDS, RETIRED_ROLE_REPLACEMENT, ROLE_IDS, roleCatalogDocument } from "#agents/roles";
 import { archiveDoneWork, archiveIndexContent, buildArchiveIndex, generateWorkIndex, leftoverQuestions, liveWorkView, queueLeftovers, snapshotQueue } from "#work/work-plan";
 import { migrateHistoryEvents } from "#work/history";
@@ -504,6 +505,10 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   if (!releaseAtLeast(installedRelease, { version: "1.4.0", line: "1" }) && !(await exists(join(root, NOTES_IMPORT_REVIEW_FILE)))
     && await looseNotesCandidates(root, { niloDocs })) {
     targets.push(target(root, NOTES_IMPORT_REVIEW_FILE, `${JSON.stringify({ pending: true }, null, 2)}\n`, "runtime-state"));
+  }
+  // Lo que Claude guardó en su carpeta antes de que su memoria fuera la del proyecto (ME2, 1.8.2): igual, una vez.
+  if (!releaseAtLeast(installedRelease, { version: "1.8.2", line: "1" }) && !(await exists(join(root, MEMORY_IMPORT_REVIEW_FILE))) && await claudeNotesOutside(root)) {
+    targets.push(target(root, MEMORY_IMPORT_REVIEW_FILE, `${JSON.stringify({ pending: true }, null, 2)}\n`, "runtime-state"));
   }
   // La agrupacion en iniciativas vive ahora en el propio arbol de directorios,
   // no en un fichero regenerable, asi que el indice puede reconstruirse siempre

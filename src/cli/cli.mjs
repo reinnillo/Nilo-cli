@@ -811,6 +811,26 @@ export async function runCli(args) {
     printJson(await reopenNote({ project: options.project, id: options.positional, by: options.by ?? "propietario" }));
     return;
   }
+  if (command === "memory:import") {
+    const { importClaudeMemory } = await import("#knowledge/memory-import");
+    printJson(await importClaudeMemory({ project: options.project }));
+    return;
+  }
+  if (command === "memory:import:finish") {
+    const { finishMemoryImport } = await import("#knowledge/memory-import");
+    const response = await readProjectJsonInput(options.project, options.response, "response");
+    printJson(await finishMemoryImport({ project: options.project, response: response.value })); return;
+  }
+  if (command === "memory:import:restore") {
+    const { restoreMemoryImport } = await import("#knowledge/memory-import");
+    printJson(await restoreMemoryImport({ project: options.project, id: options.id }));
+    return;
+  }
+  if (command === "memory:import:list") {
+    const { memoryImportList } = await import("#knowledge/memory-import");
+    printJson(await memoryImportList({ project: options.project }));
+    return;
+  }
   if (command === "memory:sync") {
     const { syncMemoryIndex } = await import("#knowledge/memory");
     printJson(await syncMemoryIndex({ project: options.project }));

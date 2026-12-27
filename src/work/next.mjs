@@ -39,6 +39,7 @@ import { liveInitiativeIds, liveStreams, phaseGate, readStreams, restructurePend
 import { acknowledgeStreamNotice } from "#work/stream-registry";
 import { sessionPurpose, sessionSummary } from "#agents/session-purpose";
 import { acknowledgeImportReview, importReviewNotice } from "#knowledge/note-import";
+import { acknowledgeMemoryImport, memoryImportNotice } from "#knowledge/memory-import";
 import { pausedInitiatives, pausedStreams } from "#work/stream-paused";
 import { driftRemedy, storeDrift } from "#work/store-journal";
 import { RESTRUCTURE_MARK, RESTRUCTURE_REMEDY } from "#work/phase-kinds";
@@ -1285,7 +1286,7 @@ async function externalRunsInFlight(root) {
  * la sesión del propietario.
  */
 /** Los efectos de una decisión que no dejó nada que aplicar: el punto de partida de cada una. */
-export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, explorationOffer: null, unowned: null });
+export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, memoryImport: false, explorationOffer: null, unowned: null });
 
 export async function nextDecision(options = {}, { onStage = null } = {}) {
   const effects = noNextEffects();
@@ -1343,6 +1344,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.unattended.length && !unattended) await markUnattendedAnnounced(root, effects.unattended);
   if (effects.streamNotice && !unattended) await acknowledgeStreamNotice(root);
   if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
+  if (effects.memoryImport && !unattended) await acknowledgeMemoryImport(root);
   if (effects.explorationOffer && !unattended) await recordExplorationOffered(root, effects.explorationOffer);
   if (effects.unowned) await recordUnownedMeasure(root, effects.unowned);
 }
@@ -1753,6 +1755,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Lo escrito antes de las notas se revisa una vez tras actualizar (NT5, 1.4.0), con la sesión del propietario.
   const notesImport = orchestrator && !orchestrator.unattended && !agentId ? await importReviewNotice(root) : null;
   if (notesImport) effects.notesImport = true;
+  const memoryImport = orchestrator && !orchestrator.unattended && !agentId ? await memoryImportNotice(root) : null;
+  if (memoryImport) effects.memoryImport = true;
   // Explorar se le propone al propietario una vez, al acabar lo que pidió, o antes de un plan grande (EI1, 1.8.0).
   const offerReason = orchestrator && !orchestrator.unattended && !agentId ? explorationOfferReason(exploration,
     { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
@@ -1764,6 +1768,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // La frase para el propietario se pone aquí, donde se decide el paso (EI3, 1.8.0): quien la enseña no la deduce.
     active, next: guided.step ? { ...guided.step, for_owner: ownerStep(guided.step, active) } : guided.step, blockers: guided.blockers,
     ...(notesImport ? { notes_import: notesImport } : {}),
+    ...(memoryImport ? { memory_import: memoryImport } : {}),
     ...(offerReason ? { exploration_offer: explorationOfferPayload(offerReason, orchestrator.session_id) } : {}),
     ...(streamNotice ? { stream_grouping: { message: t("Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign."), command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),

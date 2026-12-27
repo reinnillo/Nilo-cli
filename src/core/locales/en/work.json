@@ -1114,5 +1114,6 @@
  "«{0}»: {1}": "\"{0}\": {1}",
  "¿Autorizas que en esta iniciativa {0} trabaje sin ese aislamiento?": "Do you authorize {0} to work without that isolation in this initiative?",
  "¿Quieres que Nilo impida que los archivos de más de {0} líneas sigan creciendo, en todas las apps?": "Do you want Nilo to stop files over {0} lines from growing any further, in all apps?",
- "índice del código de versiones anteriores": "code index from earlier versions"
+ "índice del código de versiones anteriores": "code index from earlier versions",
+ "notas de Claude traídas a la memoria": "Claude notes brought into memory"
 }

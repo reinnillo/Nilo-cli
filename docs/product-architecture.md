@@ -942,6 +942,17 @@ Nilo gestiona la memoria común:
   se conservan las fuentes y los fragmentos únicos, y se dejan sin fusionar los
   formatos con metadatos que Nilo no puede preservar. `memory:list` sigue mostrando
   fuentes modificadas fuera del flujo y `memory:sync` repara el índice derivado.
+- **Traslado desde la memoria de Claude** (1.8.2). `memory:import` busca las notas de
+  este proyecto y de sus carpetas en la configuración de Claude de cada cuenta. La
+  carpeta se nombra con la ruta, y dos rutas pueden dar el mismo nombre: decide la
+  carpeta de trabajo que anotan sus sesiones, y sin ella no se lee. Entra lo que la
+  memoria no tiene; lo que se parece (el mismo `similar`, con una nota que aún no
+  está en el índice) o se llama igual lo juzga el agente en
+  `memory:import:finish`, y una contradicción exige la respuesta del propietario.
+  Cada traslado guarda en `.Nilo/runtime/memory-imports/` el texto de las notas,
+  menos las que llevan un secreto, y lo que había en la memoria;
+  `memory:import:restore` lo devuelve. Los originales no se tocan: están fuera del
+  proyecto. `next` lo propone una vez al instalar o al actualizar.
 - **Recuperación y medidas.** Las fusiones guardan originales en
   `.Nilo/runtime/memory-maintenance/`, fuera del índice. Un diario permite revertir
   o terminar una operación interrumpida; la consulta pura de `next` propone `memory:recover` sin

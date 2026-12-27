@@ -15,6 +15,7 @@ import { rememberProject } from "#autonomy/installed-projects";
 import { runProbe } from "#knowledge/probes";
 import { projectProfileTemplate } from "#governance/owner-profile";
 import { syncAgentIntegration } from "#agents/hooks";
+import { proposeMemoryImport } from "#knowledge/memory-import";
 import { createBaseSnapshot, snapshotFiles } from "#core/snapshot";
 import { archiveIndexContent, buildArchiveIndex } from "#work/work-plan";
 
@@ -414,6 +415,8 @@ export async function applyInstallPlan(plan, { dryRun = false, baseline = true }
   // La integración de agente está activa por defecto (I2, 6.0.0): un proyecto
   // nuevo sale reanclado, medido y con la autonomía de la sesión.
   if (!dryRun) result.agentIntegration = integrationSummary(await syncAgentIntegration({ project: plan.root, apply: true }));
+  // Lo que Claude ya sabía del proyecto antes de instalar: `next` propone traerlo una vez (ME2, 1.8.2).
+  if (!dryRun) await proposeMemoryImport(plan.root);
   // Sin git, la base contra la que se mide todo es lo que hay al instalar (S3, 12.1.0).
   if (!dryRun && baseline && plan.scm === "none") result.scm = scmBaseSummary(plan.root, await createBaseSnapshot(plan.root));
   // La primera evidencia de la exploración (X2, 18.0.0): el inventario de los

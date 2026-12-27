@@ -536,6 +536,22 @@ async function memoryNeighbors(root, entry, recordOf, { max = 5, cache = null } 
 }
 
 /**
+ * Las entradas a las que se parece una que aún no está en la memoria, con su cuerpo (ME2, 1.8.2): la que se llama igual y las
+ * que pasan `MEMORY_SIMILARITY`. También la que se llama igual y está retenida por llevar un secreto, sin su cuerpo.
+ */
+export async function closestMemory(root, entry, { max = 3 } = {}) {
+  return withMemoryLock(root, async () => {
+    const view = await freshMemorySearch(root);
+    const named = [...view.briefs].filter(([, [name]]) => name === entry.name).map(([file]) => file);
+    const found = await memorySearch.similar(root, null, { max, min: MEMORY_SIMILARITY, document: { file: null, record: { ...entry, topic: entry.topic ?? null }, body: entry.body } });
+    return Promise.all([...new Set([...named, ...found.map((other) => other.file)])].map(async (file) => {
+      const record = await view.record(file);
+      return record.withheld ? record : parseMemoryEntry(await readFile(join(memoryPaths(root).directory, file), "utf8"), file);
+    }));
+  });
+}
+
+/**
  * Da a `use` una función que devuelve las vecinas de una entrada del catálogo,
  * con el lock de la memoria y el índice al día: es lo que usa la revisión para
  * elegir sus pares.

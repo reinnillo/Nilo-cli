@@ -300,7 +300,7 @@ Uso:
     nombre y borra la nueva. Un parecido no prueba equivalencia. La memoria no tiene tope: la vista lleva el nucleo (lo fijado con --core, las preferencias
     --type feedback y lo del propietario --type user) y el mapa de temas; lo demas se busca con memory:search.
     Cada entrada tiene un tema: --topic, o el repo bajo la raiz que contiene sus fuentes (varios: ecosistema;
-    sin fuentes: general). Es la unica forma en que un agente escribe la memoria: el gate le deniega Edit y Write ahi.
+    sin fuentes: general). Claude tambien puede guardar una nota con sus herramientas en esa carpeta: Nilo la comprueba igual.
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las descripciones repetidas
     son candidatas, no prueba de equivalencia; tambien muestra cuanto
@@ -313,6 +313,17 @@ Uso:
     Cada entrada entera, leida de su fichero, con su tema y sus fuentes.
   nilo memory:sync [--project PATH]
     Rehace el catalogo, el indice de busqueda y MEMORY.md desde las entradas sin cambiar sus contenidos.
+  nilo memory:import [--project PATH]
+    Trae a la memoria las notas que Claude guardo de este proyecto en su propia carpeta. Pasa las que no estan, dice
+    cuales ya estaban y cuales llevan un secreto (sin ensenarlo), y da en to_judge las que se parecen a otra. Los
+    originales no se tocan, y una nota ya tratada no vuelve.
+  nilo memory:import:finish --response PATH [--project PATH]
+    Aplica el juicio JSON del agente sobre las que se parecen: add, same, merge, discard o contradiction. Una
+    contradiccion la decide el propietario: su respuesta va en owner_answer. Lo que falte sigue pendiente.
+  nilo memory:import:list [--project PATH]
+    Los traslados, con que fue de cada nota.
+  nilo memory:import:restore --id ID [--project PATH]
+    Deja la memoria como estaba antes de un traslado, si lo que trajo no cambio desde entonces.
   nilo memory:recover [--project PATH]
     Recupera una transaccion interrumpida sin sobrescribir cambios ajenos.
   nilo memory:review [--project PATH]

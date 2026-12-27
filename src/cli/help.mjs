@@ -63,7 +63,7 @@ export const COMMAND_GROUPS = Object.freeze({
     quality:validation:list quality:validation:add quality:validation:remove quality:container failures:list failures:check failures:dismiss structure:check architecture:show architecture:propose architecture:apply suggest:list suggest:propose suggest:apply
     explore explore:offer explore:classify explore:apply explore:verify explore:report explore:probe explore:finding explore:findings inspect inspect:explore inspect:triage inspect:decide
     finding:add finding:list finding:verify finding:resolve finding:accept-limitation code:unit:validate external:contract:record external:contract:show`),
-  agentes: names(`guide brief memory:add memory:list memory:search memory:show memory:sync memory:recover memory:remove memory:review memory:review:check memory:review:finish memory:review:restore memory:review:cancel
+  agentes: names(`guide brief memory:add memory:list memory:search memory:show memory:sync memory:recover memory:remove memory:import memory:import:finish memory:import:list memory:import:restore memory:review memory:review:check memory:review:finish memory:review:restore memory:review:cancel
     memory:review:history memory:review:show memory:reset-context note:review session:list session:purpose session:capability delegation:add delegation:complete delegation:started delegation:list external:list external:run
     external:status roles:list code:run:start code:run:show code:run:brief code:run:try code:run:develop code:run:recover code:run:escalate code:run:debug:open code:run:debug code:run:log
     code:block:checks code:block:status code:block:show code:block:accept code:block:audit code:block:diagnose`),
