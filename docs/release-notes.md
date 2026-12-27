@@ -1,5 +1,38 @@
 # Notas de release
 
+## 1.8.3
+
+Cada agente sabe para qué trabaja, decide cómo hacerlo y respeta las normas de cada app y de cada marca.
+
+- **Cada agente sabe para qué es su tarea.** Su encargo trae el motivo, con tus palabras. También lo ven quien la revisa y quien
+  la depura.
+- **El encargo dice qué lograr, y el agente decide cómo.** Las indicaciones de cómo hacerlo quedan para lo que el código no
+  enseña, con su motivo.
+- **Cada app y cada marca puede tener sus normas:** cómo es, cómo debe verse y qué hay que cuidar. Dices en qué carpetas valen
+  (`nilo memory:add --applies-to CARPETA`) y llegan enteras a quien escribe, revisa o depura ahí: primero la de la app y después
+  la de la marca. Si no caben todas, las demás se nombran para que el agente las lea. Una norma común a todas las apps llega
+  también a las nuevas, desde su primer fichero.
+- **Nilo te ofrece prepararlas.** Si una app tiene pantallas por hacer y no tiene normas, te lo propone una sola vez, sin parar el
+  trabajo. Busca lo que ya tienes escrito; también le vale un documento, un enlace o unas frases tuyas. No se inventa nada.
+- **Una norma vieja se nota.** Nilo avisa si cambió el documento del que salió o si su carpeta ya no tiene ficheros.
+
+**Al actualizar**
+
+- **Tus notas se leen igual que antes.** Si ya tenías escritas las normas de una app, pídele a tu agente que diga en qué carpetas
+  valen: hasta entonces llegan como hasta ahora.
+- **Una preferencia que sólo vale en unas carpetas** deja de cargarse en todas las sesiones y llega cuando se trabaja en ellas.
+
+**In English:** every agent now knows what its task is for, and the assignment says what to achieve while the agent decides how.
+Each app or brand can have its own norms (`nilo memory:add --applies-to FOLDER`): they arrive whole to whoever writes, reviews or
+debugs there, and Nilo tells you when one gets old. If an app has screens to build and no norms, Nilo offers once to prepare
+them. Your existing notes read as before.
+
+Límites: se ha probado con las pruebas automáticas en Windows, sin un trabajo real con cuentas de Claude o Codex; en Linux y en
+macOS no se ha probado lo nuevo de esta versión. Cuánto mejora lo que entregan los agentes se medirá con el uso.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.8.2
 
 Tu proyecto tiene una sola memoria, que llega entera y viaja con él, y los agentes entregan sin quedarse atascados.
