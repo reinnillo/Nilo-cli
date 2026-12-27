@@ -93,7 +93,7 @@ test("una validación declarada sustituye a la genérica de su clase y corre en 
 
 test("lo versionado con material sensible es un hallazgo crítico de riesgo alto, sin su valor; un ejemplo no lo es; quitarlo lo resuelve (I1, 21.7.0)", async (t) => {
   const secret = "password = \"supersecreto123\"\n";
-  const data = await project(t, { "config/app.ini": `[db]\nhost = local\n${secret}`, ".env": "TOKEN=abc\n", ".env.example": "TOKEN=\n" });
+  const data = await project(t, { "config/app.ini": `[db]\nhost = local\n${secret}`, ".env": "TOKEN=abc\n", ".env.example": "TOKEN=\nDATABASE_HOST=interno.local\n" });
   await inspect(data, runner().run);
   const findings = (await listExplorationFindings(data.root)).filter((finding) => finding.source === "inspection");
   assert.deepEqual(findings.map((finding) => finding.subject).sort(), [".env", "config/app.ini"]);

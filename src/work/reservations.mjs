@@ -476,6 +476,6 @@ export async function openingBase(root, reservation) {
 /** Lo que cada reserva de `reservations` (por unit) sigue teniendo sin commitear: lo que un commit dejó fuera (FE1, 1.7.4). */
 export async function leftOutside(root, reservations) {
   const scm = scmFor(root);
-  const dirty = (await scm.changedSince(await scm.headId())).filter((path) => !path.startsWith(".Nilo/")).sort();
+  const dirty = [...await scm.changedSince(await scm.headId()), ...scm.withheld()].filter((path) => !path.startsWith(".Nilo/")).sort();
   return new Map([...reservations].map(([unit, reservation]) => [unit, dirty.filter((path) => reservationCovers(reservation, path))]));
 }

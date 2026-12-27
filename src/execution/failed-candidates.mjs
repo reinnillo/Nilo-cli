@@ -4,7 +4,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { t } from "#core/texts";
-import { CREDENTIAL_NAMES } from "#core/untrusted-text";
+import { credentialPath, exampleWithKey } from "#core/untrusted-text";
 import { RETENTION_MS } from "#work/runtime-areas";
 
 /**
@@ -31,13 +31,14 @@ export async function captureCandidate(tree, paths) {
   const files = [];
   const omitted = [];
   for (const path of paths) {
-    if (path.split("/").some((segment) => CREDENTIAL_NAMES.test(segment))) { omitted.push({ path, reason: "credential" }); continue; }
+    if (credentialPath(path)) { omitted.push({ path, reason: "credential" }); continue; }
     const info = await stat(join(tree, path)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
     // Borrarlo es parte de lo que reprobó.
     if (!info) { files.push({ path, sha256: null, bytes: null }); continue; }
     if (!info.isFile()) { omitted.push({ path, reason: "not-a-file" }); continue; }
     if (info.size > MAX_FILE_BYTES) { omitted.push({ path, reason: "too-large" }); continue; }
     const bytes = await readFile(join(tree, path));
+    if (exampleWithKey(path, bytes.toString("utf8"))) { omitted.push({ path, reason: "credential" }); continue; }
     files.push({ path, sha256: sha256(bytes), bytes });
   }
   return { files, omitted };

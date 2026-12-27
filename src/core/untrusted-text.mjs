@@ -37,20 +37,46 @@ export function normalizeUntrustedText(value, field = t("contenido"), { max = MA
 
 const CREDENTIAL_WORDS = String.raw`\.env|id_rsa|id_ed25519|private[_-]?key`;
 const namesWith = (words) => new RegExp(String.raw`(^|[._-])(${words})([._-]|$)`, "i");
+const CREDENTIAL_NAMES = namesWith(CREDENTIAL_WORDS);
+const EXAMPLE_NAMES = /[._-](?:example|sample|template|dist)$/i;
 
 /**
- * Ficheros de credenciales (#93, 21.1.0): entornos y claves privadas. Son
- * entorno de la máquina, no contenido del proyecto: sin git, una instantánea no
- * los mide ni los congela, como git no versiona lo que ignora. Es el núcleo de
- * `SENSITIVE_NAMES`; el resto de ese patrón nombra también código (`tokens.ts`,
- * `cookies.js`), que se versiona aunque no se cite.
+ * ¿Es `path` (con `/`) un fichero de credenciales por su nombre (#93, 21.1.0): un entorno o una clave privada? Es entorno de
+ * la máquina, no contenido del proyecto: sin git, una instantánea no lo mide ni lo congela, como git no versiona lo que
+ * ignora. Un ejemplo (`.env.example`) sí es contenido: sólo dice qué hay que rellenar (AM2, 1.8.2). Es la única respuesta a
+ * esta pregunta; hasta 1.8.1 la excepción de los ejemplos la conocía sólo `nilo inspect`.
  */
-export const CREDENTIAL_NAMES = namesWith(CREDENTIAL_WORDS);
+export const credentialPath = (path) => path.split("/").some((name) => CREDENTIAL_NAMES.test(name) && !EXAMPLE_NAMES.test(name));
+
+/** ¿Es `path` el ejemplo de un fichero de credenciales? Lo que lleva dentro decide si se guarda (`exampleWithKey`). */
+export const credentialExample = (path) => {
+  const name = path.split("/").at(-1);
+  return CREDENTIAL_NAMES.test(name) && EXAMPLE_NAMES.test(name);
+};
+
+/** Lo que un ejemplo pone donde iría el valor: `<tu-clave>`, `${VAR}`, `xxxx`, `your-api-key`, `changeme`, `user:password@`. */
+const SAMPLE_VALUE = new RegExp(String.raw`([:=]\s*["']?)(?:<[^>]*>|\$\{[^}]*\}|x{4,}|\*{3,}|your|`
+  + String.raw`(?:tu|example|ejemplo|sample|change|cambia|replace|dummy|placeholder)(?:me)?(?=[-_\s@"']|$)|(?:password|passwd|contraseña|secret|token|pass)(?=[\s@"']|$))[^\s@"']*`, "gi");
 
 /**
- * Ficheros que no se leen ni se citan por su nombre: entornos, claves, credenciales,
- * secretos, cookies y tokens. Vivía en el catálogo de knowledge hasta 13.0.0; lo usan
- * el brief del developer y la memoria del proyecto.
+ * El ejemplo `path` lleva en `text` lo que parece una clave de verdad: qué regla lo dice, o null. Ése no se guarda (AM2, 1.8.2).
+ * Se mira línea a línea y sin sus valores de relleno: un ejemplo es una lista de nombres sin valor, y leído de corrido el nombre
+ * de la línea siguiente parecería el valor de la anterior.
+ */
+export function exampleWithKey(path, text) {
+  if (!credentialExample(path)) return null;
+  for (const line of text.split(/\r?\n/)) {
+    const found = sensitiveMaterial(line.replace(SAMPLE_VALUE, "$1"));
+    if (found) return found.rule;
+  }
+  return null;
+}
+
+/**
+ * Ficheros que no se leen ni se citan por su nombre: entornos y sus ejemplos, claves,
+ * credenciales, secretos, cookies y tokens. Es otra pregunta que `credentialPath`, y más
+ * amplia: nombra también código (`tokens.ts`, `cookies.js`), que se versiona aunque no se
+ * cite. Lo usan el brief del developer, la memoria del proyecto y la vista.
  */
 export const SENSITIVE_NAMES = namesWith(`${CREDENTIAL_WORDS}|credentials?|secrets?|cookies?|tokens?`);
 

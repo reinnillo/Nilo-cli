@@ -27,11 +27,12 @@ Uso:
     reservan las units en marcha, que cuenta como cambio suyo; git exige que la raiz sea la de un repositorio.
   nilo scm:status [--project PATH]
     El control de versiones, su cabeza (commit o instantanea) y lo que esta sin congelar fuera de .Nilo;
-    con repos anidados, agrupado por el repo que contiene cada ruta y su proveedor (repositories).
+    con repos anidados, agrupado por el repo que contiene cada ruta y su proveedor (repositories). Sin git,
+    withheld nombra los ejemplos de configuracion que no se guardan porque llevan dentro lo que parece una clave.
   nilo scm:commit --path PATH [--path PATH] --summary TEXT [--project PATH]
     Congela esas rutas tal como estan, y solo ellas, cada una en el repo que la contiene: un commit por repo
     git y una instantanea en la raiz sin git. Con repos anidados, commits dice que commit hizo cada repo. Sin git,
-    un fichero de credenciales (.env*, claves privadas) es entorno y no se congela (SCM-PATH-EXCLUDED), y HEAD
+    un fichero de credenciales (.env*, claves privadas; no .env.example) es entorno y no se congela (SCM-PATH-EXCLUDED), y HEAD
     y las instantaneas llevan su diario: lo cambiado fuera de la CLI se rechaza con SCM-STORE-OUT-OF-BAND.
   nilo doctor [--project PATH] [--probe]
     Con --probe repite la prueba de instalacion de la autonomia a traves del timer y la guarda.

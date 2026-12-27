@@ -903,6 +903,7 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   const excluded = cliInputPaths(inputPaths);
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
   const changes = await reservedChanges(root, reservation, candidateBase(document), { excluded, untrackedBase: candidateUntrackedBase(document) });
+  const withheld = scmFor(root).withheld().filter((path) => reservationCovers(reservation, path));
   // Todo commiteado: la entrega es un rango y su identidad, la del commit.
   const committed = changes.paths.length > 0 && !changes.uncommitted.length && changes.head !== changes.base;
   const measured = await deliveryWeight(root, changes.base, changes.paths);
@@ -914,6 +915,8 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
     excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
     stat: measured.stat,
     ...(changes.without_before ? { without_before: changes.without_before } : {}),
+    // Un ejemplo con una clave dentro no se mide ni se guarda (AM2, 1.8.2): quien entrega es quien puede quitarla.
+    ...(withheld.length ? { withheld } : {}),
   };
   // El peso de la entrega (T1, 22.8.0): lo que pesaba y pesa cada ruta, y si un archivo pesado creció.
   const settings = await readStructureSettings(root);

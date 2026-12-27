@@ -4,7 +4,7 @@ import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
 import { blobAt, candidate, changedPaths, changedUnder, filesUnder, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTree, workingTreePaths } from "#core/git";
-import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles, snapshotFilesUnder,
+import { assertSnapshotStore, commitSnapshot, examplesWithKey, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles, snapshotFilesUnder,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 import { p, t } from "#core/texts";
 
@@ -259,6 +259,8 @@ function noneProvider(root) {
     dematerialize: async (directory) => rmSync(directory, { recursive: true, force: true }),
     /** Lo instalado que la instantánea no mide: dependencias, builds, cachés y credenciales. */
     environmentPaths: async () => snapshotEnvironment(root),
+    /** Los ejemplos de configuración que no se guardan porque llevan una clave dentro (AM2, 1.8.2). */
+    withheld: () => examplesWithKey(root).map((entry) => entry.path),
     diffStat: async (base, paths) => {
       const before = filesAt(base);
       return paths.map((path) => {
@@ -600,6 +602,8 @@ function workspaceProvider(root, repositories) {
     })).flat(),
     isIgnored: (path) => routed(path, (repository, local) => repository.provider.isIgnored(local)),
     isTracked: (path) => routed(path, (repository, local) => repository.provider.isTracked(local)),
+    // Sólo una instantánea deja fuera un ejemplo por lo que lleva dentro: con git, qué se guarda lo dice `.gitignore`.
+    withheld: () => own.provider.withheld?.() ?? [],
     /** ¿Se puede congelar? En cada repo de `paths`, o en todos. */
     canCommit,
     /**

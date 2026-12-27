@@ -57,6 +57,7 @@ function roundSummary(round, deliveredPathsOf) {
     round: round.round,
     ...(developer ? { developer: { changed_paths: deliveredPathsOf(developer), scope_ok: developer.scope_verification?.ok,
       ...(developer.diff?.without_before ? { without_before: developer.diff.without_before } : {}),
+      ...(developer.diff?.withheld ? { withheld: developer.diff.withheld, withheld_reason: t("ejemplos con lo que parece una clave dentro: no van en la entrega; deja vacío ese valor y entrega otra vez") } : {}),
       ...(developer.declared_unchanged ? { declared_unchanged: developer.declared_unchanged } : {}),
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,

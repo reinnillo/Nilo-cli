@@ -557,5 +557,6 @@
  "para deshacerlo": "to undo it",
  "deshecho": "undone",
  "La memoria acierta más: {0} de {1} en las sesiones reservadas, antes {2}": "Memory gets more right: {0} of {1} in the held-out sessions, before {2}",
- "Para deshacerlo:": "To undo it:"
+ "Para deshacerlo:": "To undo it:",
+ "ejemplos con lo que parece una clave dentro: no van en la entrega; deja vacío ese valor y entrega otra vez": "examples with what looks like a key inside: they are not in the delivery; leave that value empty and deliver again"
 }

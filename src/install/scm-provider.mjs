@@ -59,7 +59,9 @@ export async function scmStatus({ project = "." } = {}) {
   const scm = scmFor(root);
   const changed = (await scm.workingTreePaths()).filter((path) => !path.startsWith(".Nilo/")).sort();
   const repositories = scm.repositories();
-  const status = { provider: scm.name, head: await scm.headId(), changed };
+  // Un ejemplo de configuración con una clave dentro no se guarda, y se dice (AM2, 1.8.2).
+  const withheld = scm.withheld();
+  const status = { provider: scm.name, head: await scm.headId(), changed, ...(withheld.length ? { withheld } : {}) };
   if (repositories.length === 1) return status;
   return { ...status, repositories: repositories
     .map((repository) => ({ ...repository, changed: changed.filter((path) => scm.repositoryOf(path) === repository.path) }))

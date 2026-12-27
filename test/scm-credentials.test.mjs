@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
 import { scmFor } from "#core/scm";
-import { CREDENTIAL_NAMES, SENSITIVE_NAMES } from "#core/untrusted-text";
+import { SENSITIVE_NAMES, credentialPath, exampleWithKey } from "#core/untrusted-text";
+import { scmStatus } from "#install/scm-provider";
+import { leftOutside } from "#work/reservations";
 import { SCM_STORE, commitSnapshot, createBaseSnapshot, resolveSnapshot, snapshotFiles, snapshotPaths } from "#core/snapshot";
 import { adoptWorkStore } from "#work/store-journal";
 import { mountBlockTree } from "#execution/block-tree";
@@ -17,7 +19,7 @@ import { applyUpgrade } from "#install/migrations";
 /**
  * #93 (21.1.0, S2): sin git, las credenciales son entorno, no contenido, como lo
  * son con git porque lo ignora. La instantánea no mide ni congela un fichero de
- * entorno o de clave privada (`CREDENTIAL_NAMES`, el núcleo de `SENSITIVE_NAMES`),
+ * entorno o de clave privada (`credentialPath`),
  * el árbol del bloque lo copia como copia lo instalado, y `upgrade` borra de
  * `objects/` lo que sólo guardaba credenciales.
  */
@@ -59,15 +61,75 @@ async function legacyHead(root, paths) {
 }
 
 test("las credenciales son el núcleo de los nombres sensibles: entornos y claves, no el código que habla de tokens", () => {
-  for (const name of [".env", ".env.production", ".env.example", "id_rsa", "id_ed25519.pub", "private_key.pem"]) {
-    assert.equal(CREDENTIAL_NAMES.test(name), true, name);
-    assert.equal(SENSITIVE_NAMES.test(name), true, `${name} sigue siendo sensible`);
+  for (const name of [".env", ".env.production", ".env.local", "config/.env", "id_rsa", "id_ed25519.pub", "private_key.pem"]) {
+    assert.equal(credentialPath(name), true, name);
+    assert.equal(SENSITIVE_NAMES.test(name.split("/").at(-1)), true, `${name} sigue siendo sensible`);
   }
   for (const name of ["tokens.ts", "cookies.js", "secrets.py", "credentials.ts"]) {
-    assert.equal(CREDENTIAL_NAMES.test(name), false, `${name} es código: se mide y se congela`);
+    assert.equal(credentialPath(name), false, `${name} es código: se mide y se congela`);
     assert.equal(SENSITIVE_NAMES.test(name), true, `${name} sigue fuera de los briefs`);
   }
-  for (const name of ["environment.ts", "env.js", "app.js"]) assert.equal(CREDENTIAL_NAMES.test(name), false, name);
+  for (const name of ["environment.ts", "env.js", "app.js"]) assert.equal(credentialPath(name), false, name);
+});
+
+// AM2 (1.8.2): un ejemplo dice qué hay que rellenar; es contenido, y sólo deja de serlo si alguien lo rellenó.
+const EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist", "api/.env.production.example"];
+const BLANK = "# Clave del correo\nMAIL_TOKEN=\nDATABASE_HOST=localhost-interno\nPASSWORD=\"\"\nAPI_KEY=your-api-key-here\nSECRET=<tu clave de verdad>\nTOKEN=${MAIL_TOKEN}\n"
+  + "DATABASE_URL=postgres://user:password@localhost:5432/app\nPASSWORD=changeme\n";
+
+test("un ejemplo de configuración no es de credenciales, y lo que lleva dentro dice si se guarda", () => {
+  for (const name of EXAMPLES) {
+    assert.equal(credentialPath(name), false, `${name} es contenido`);
+    assert.equal(exampleWithKey(name, BLANK), null, `${name}: nombres sin valor y valores de relleno`);
+    assert.equal(SENSITIVE_NAMES.test(name.split("/").at(-1)), true, `${name} sigue sin citarse`);
+  }
+  for (const [line, rule] of [["TOKEN=q8Zr71LmPw0x", "assignment"], ["DATABASE_URL=postgres://ana:q8Zr71Lm@db.interno/app", "connection-string"], ["AWS=AKIAABCDEFGHIJKLMNOP", "aws-key"],
+    ["-----BEGIN RSA PRIVATE KEY-----", "private-key"]]) {
+    assert.equal(exampleWithKey(".env.example", `${BLANK}${line}\n`), rule, line);
+  }
+  assert.equal(exampleWithKey("src/app.js", "TOKEN=q8Zr71LmPw0x"), null, "sólo se pregunta de un ejemplo");
+});
+
+test("none: un ejemplo se mide, se congela y llega al árbol de prueba; los de verdad siguen fuera", async (t) => {
+  const root = await project(t);
+  await createBaseSnapshot(root);
+  for (const name of [...EXAMPLES, ".env.local"]) await write(root, name, BLANK);
+  assert.deepEqual((await scmFor(root).workingTreePaths()).sort(), [...EXAMPLES].sort(), "son cambios del proyecto");
+  await commitSnapshot(root, EXAMPLES, "docs: ejemplos");
+  assert.deepEqual(await scmFor(root).workingTreePaths(), []);
+  // Cambiado después sin congelar: el árbol lleva lo guardado, que es contenido, y no la copia de la carpeta, que sería entorno.
+  await write(root, ".env.example", "MAIL_TOKEN=\nOTRA=\n");
+  const tree = await mountBlockTree(root, { block: "x/P-000/B-000", units: [] });
+  t.after(() => tree.release());
+  assert.equal(await readFile(join(tree.path, ".env.example"), "utf8"), BLANK);
+  assert.equal(await readFile(join(tree.path, ".env.local"), "utf8"), BLANK, "el entorno se copia");
+});
+
+test("none: tras actualizar, el ejemplo que nadie guardó sigue llegando al árbol de prueba", async (t) => {
+  const root = await project(t);
+  await write(root, ".env.example", BLANK);
+  await legacyHead(root, ["app.js", "src/auth/tokens.ts"]);
+  await adoptWorkStore(root, { store: SCM_STORE });
+  assert.deepEqual(await scmFor(root).workingTreePaths(), [".env.example"], "aparece como cambio, para guardarlo");
+  const tree = await mountBlockTree(root, { block: "x/P-000/B-000", units: [] });
+  t.after(() => tree.release());
+  assert.equal(await readFile(join(tree.path, ".env.example"), "utf8"), BLANK);
+});
+
+test("none: un ejemplo con una clave dentro no se guarda, y se dice en cada sitio", async (t) => {
+  const root = await project(t);
+  await createBaseSnapshot(root);
+  await write(root, ".env.example", "TOKEN=q8Zr71LmPw0x\n");
+  assert.deepEqual(await scmFor(root).workingTreePaths(), []);
+  assert.deepEqual((await scmStatus({ project: root })).withheld, [".env.example"]);
+  await assert.rejects(commitSnapshot(root, [".env.example"], "x"), (error) => /SCM-PATH-EXCLUDED: \.env\.example es un ejemplo y lleva dentro lo que parece una clave/.test(error.message)
+    && !error.message.includes("q8Zr71LmPw0x"));
+  const reservation = { patterns: [".env.example", "app.js"] };
+  assert.deepEqual((await leftOutside(root, [["u", reservation]])).get("u"), [".env.example"], "el cierre del bloque lo nombra como lo que quedó fuera");
+  await write(root, ".env.example", "TOKEN=\n");
+  assert.equal((await scmStatus({ project: root })).withheld, undefined);
+  await commitSnapshot(root, [".env.example"], "docs: ejemplo");
+  assert.deepEqual((await leftOutside(root, [["u", reservation]])).get("u"), []);
 });
 
 test("none: la base no mide credenciales, congelarlas se rechaza con el remedio y el código con nombre de tokens sí se congela", async (t) => {

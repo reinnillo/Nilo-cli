@@ -6,7 +6,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 import { either, p, t } from "#core/texts";
-import { CREDENTIAL_NAMES } from "#core/untrusted-text";
+import { credentialExample, credentialPath, exampleWithKey } from "#core/untrusted-text";
 import { assertStoreIntegrity, storeWrite } from "#core/store-journal";
 
 /**
@@ -92,13 +92,23 @@ function writeAtomic(path, content) {
 
 const readJsonOrNull = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
 
+/** La regla que ve una clave en el ejemplo `path` tal como está ahora, o null si no es un ejemplo o está limpio. */
+function keyInExample(root, path) {
+  const file = join(root, path);
+  return credentialExample(path) && existsSync(file) && statSync(file).isFile() ? exampleWithKey(path, readFileSync(file, "utf8")) : null;
+}
+
 /**
- * ¿Es `path` un fichero de credenciales (#93, 21.1.0)? Sin git no hay un
- * `.gitignore` que diga que `.env` es entorno: lo dice su nombre
- * (`CREDENTIAL_NAMES`). No se mide, no se congela y el árbol del bloque lo copia
- * como copia lo instalado.
+ * ¿Es `path` entorno y no contenido (#93, 21.1.0)? Sin git no hay un `.gitignore` que diga que `.env` lo es: lo dice su
+ * nombre (`credentialPath`), y en un ejemplo, que lleve una clave dentro (AM2, 1.8.2). No se mide, no se congela y el
+ * árbol del bloque lo copia como copia lo instalado.
  */
-const credentialPath = (path) => path.split("/").some((segment) => CREDENTIAL_NAMES.test(segment));
+const privateFile = (root, path) => credentialPath(path) || keyInExample(root, path) !== null;
+
+/** Los ejemplos que no se guardan porque llevan dentro lo que parece una clave: `[{ path, rule }]`. */
+export function examplesWithKey(root) {
+  return projectTree(root, { stopAt: REPO_MARKERS }).files.map((path) => ({ path, rule: keyInExample(root, path) })).filter((entry) => entry.rule);
+}
 
 /**
  * El límite de lo que mide una instantánea, tal como está ahora: una función que
@@ -114,7 +124,7 @@ export function snapshotBoundary(root) {
   };
   return (path) => {
     const segments = path.split("/");
-    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment)) || credentialPath(path)) return true;
+    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment)) || privateFile(root, path)) return true;
     for (let depth = 1; depth < segments.length; depth += 1) if (isRepository(segments.slice(0, depth).join("/"))) return true;
     return false;
   };
@@ -151,17 +161,19 @@ export function snapshotDigest(root, snapshot, path) {
 
 /** Los ficheros que mide una instantánea, relativos a la raíz y ordenados. */
 function projectFiles(root) {
-  return projectTree(root, { stopAt: REPO_MARKERS }).files.filter((path) => !credentialPath(path));
+  return projectTree(root, { stopAt: REPO_MARKERS }).files.filter((path) => !privateFile(root, path));
 }
 
 /**
  * Lo instalado que una instantánea no mide: los directorios de dependencias,
  * builds y cachés, y los ficheros de credenciales. Es lo que con git sería lo
- * ignorado: el árbol del bloque lo enlaza o lo copia.
+ * ignorado: el árbol del bloque lo enlaza o lo copia. También los ejemplos que aún
+ * no guardó nadie: hasta 1.8.1 eran credenciales, y sus pruebas contaban con ellos.
  */
 export function snapshotEnvironment(root) {
   const tree = projectTree(root, { stopAt: REPO_MARKERS });
-  return [...tree.skipped, ...tree.files.filter(credentialPath)].sort();
+  const saved = resolveSnapshot(root, "HEAD")?.files ?? {};
+  return [...tree.skipped, ...tree.files.filter((path) => privateFile(root, path) || (credentialExample(path) && !(path in saved)))].sort();
 }
 
 /**
@@ -296,10 +308,12 @@ export async function commitSnapshot(root, paths, message) {
   const excluded = paths.filter(boundary);
   if (excluded.length) {
     const credentials = excluded.filter(credentialPath);
-    const others = excluded.filter((path) => !credentialPath(path));
+    const examples = excluded.filter((path) => !credentialPath(path) && keyInExample(root, path));
+    const others = excluded.filter((path) => !credentialPath(path) && !examples.includes(path));
     throw new Error(`SCM-PATH-EXCLUDED: ${[
       credentials.length && t(p`${credentials.join(", ")} ${either(credentials.length > 1, "son ficheros", "es un fichero")} de credenciales: es entorno de la máquina, no `,
         "contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar"),
+      examples.length && t`${examples.join(", ")} ${either(examples.length > 1, "son ejemplos y llevan", "es un ejemplo y lleva")} dentro lo que parece una clave, y así no se guarda: deja vacío ese valor`,
       others.length && t(p`${others.join(", ")} ${either(others.length > 1, "no se miden", "no se mide")} en las instantáneas (directorio generado, de dependencias o de otro `,
         "repositorio) y no se puede congelar"),
     ].filter(Boolean).join("; ")}`);

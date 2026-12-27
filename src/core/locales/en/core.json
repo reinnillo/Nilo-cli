@@ -109,5 +109,6 @@
  "{0}: {1} cambió fuera de sus comandos: {2}": "{0}: {1} changed outside its commands: {2}",
  "{0}{1}, desde las {2}": "{0}{1}, since {2}",
  "«{0}» ({1})": "\"{0}\" ({1})",
- "git ls-tree en {0} devolvió más de lo que se puede leer": "git ls-tree in {0} returned more than can be read"
+ "git ls-tree en {0} devolvió más de lo que se puede leer": "git ls-tree in {0} returned more than can be read",
+ "{0} {1:son ejemplos y llevan|es un ejemplo y lleva} dentro lo que parece una clave, y así no se guarda: deja vacío ese valor": "{0} {1:are examples and hold|is an example and holds} what looks like a key inside, and is not saved like that: leave that value empty"
 }

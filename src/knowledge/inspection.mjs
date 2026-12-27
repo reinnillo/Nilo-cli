@@ -4,7 +4,7 @@ import { readJson, sha256 } from "#core/json";
 import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { locale, p, t } from "#core/texts";
-import { CREDENTIAL_NAMES, containsSensitiveMaterial } from "#core/untrusted-text";
+import { credentialExample, credentialPath, containsSensitiveMaterial, exampleWithKey } from "#core/untrusted-text";
 import { ecosystemDirectories, projectStack } from "#core/project-stack";
 import { minimumFreeMemory } from "#agents/admission";
 import { lightCommand } from "#execution/command-kind";
@@ -50,7 +50,6 @@ export { inspectionRisk };
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 const SECRET_SCAN_MAX_BYTES = 512 * 1024;
 const LOCAL_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i;
-const EXAMPLE_FILE = /\.(?:example|sample|template|dist)$/i;
 
 /** Cómo se lee cada clase de comprobación: lo que va al propietario en palabras de todos los días. */
 const KINDS = Object.freeze({
@@ -140,8 +139,7 @@ async function sensitiveTracked(root) {
   const found = [];
   let scanned = 0;
   for (const path of tracked) {
-    const name = basename(path);
-    if (CREDENTIAL_NAMES.test(name) && !EXAMPLE_FILE.test(name)) { found.push({ path, line: 1, sha256: null, credential_file: true }); continue; }
+    if (credentialPath(basename(path))) { found.push({ path, line: 1, sha256: null, credential_file: true }); continue; }
     const absolute = join(root, path);
     const info = await stat(absolute).catch(() => null);
     if (!info?.isFile() || info.size > SECRET_SCAN_MAX_BYTES) continue;
@@ -149,9 +147,11 @@ async function sensitiveTracked(root) {
     if (bytes.includes(0)) continue;
     scanned += 1;
     const text = bytes.toString("utf8");
-    if (!containsSensitiveMaterial(text)) continue;
+    // Un ejemplo de configuración se lee como lo lee quien decide si se guarda (AM2, 1.8.2): sus valores de relleno no son claves.
+    const sensitive = (part) => (credentialExample(path) ? exampleWithKey(path, part) !== null : containsSensitiveMaterial(part));
+    if (!sensitive(text)) continue;
     const lines = text.split(/\r?\n/);
-    const index = lines.findIndex((line) => containsSensitiveMaterial(line));
+    const index = lines.findIndex((line) => sensitive(line));
     found.push({ path, line: index >= 0 ? index + 1 : 1, sha256: sha256(bytes), credential_file: false });
   }
   return { scanned, found };

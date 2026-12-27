@@ -56,6 +56,11 @@ test("un fichero borrado consta como borrado; credenciales y ficheros grandes qu
   await writeFile(join(tree, ".env.local"), "CLAVE=1");
   await writeFile(join(tree, "grande.sql"), Buffer.alloc(1024 * 1024 + 1));
   const { files, omitted } = await captureCandidate(tree, ["a.mjs", "borrado.mjs", ".env.local", "grande.sql"]);
+  // Un ejemplo de configuración se guarda, salvo con una clave dentro (AM2, 1.8.2).
+  await writeFile(join(tree, ".env.example"), "TOKEN=\nHOST=interno.local\n");
+  await writeFile(join(tree, ".env.sample"), "TOKEN=q8Zr71LmPw0x\n");
+  const examples = await captureCandidate(tree, [".env.example", ".env.sample"]);
+  assert.deepEqual([examples.files.map((file) => file.path), examples.omitted], [[".env.example"], [{ path: ".env.sample", reason: "credential" }]]);
   assert.deepEqual(files.map((file) => [file.path, file.bytes?.toString() ?? null]), [["a.mjs", "1"], ["borrado.mjs", null]]);
   assert.deepEqual(omitted, [{ path: ".env.local", reason: "credential" }, { path: "grande.sql", reason: "too-large" }]);
 });
