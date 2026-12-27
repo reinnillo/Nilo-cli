@@ -6,6 +6,7 @@ import { withLock } from "#core/lock";
 import { t, toAgent } from "#core/texts";
 import { entryCatalog } from "#knowledge/entry-catalog";
 import { cardOf, cardProblem, cardState, parseCard, renderCard } from "#knowledge/memory-cards";
+import { NO_PATHS, NORMS_MAX_BYTES, appliesToProblem, deadPaths, isLocalNorm, normFits, normPath, parseAppliesTo } from "#knowledge/norm-entries";
 import { distinguishingTerms, freshIndex, saysDistinguishing, searchIndex, searchTerms } from "#knowledge/search-index";
 import { containsSensitiveMaterial } from "#core/untrusted-text";
 import { TOPIC, changedSources, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, scanChangedSources, sourceHash } from "#knowledge/entry-files";
@@ -61,6 +62,7 @@ export function parseMemoryEntry(text, file) {
     ...(typeof metadata.topic === "string" && metadata.topic ? { topic: metadata.topic } : {}),
     ...(metadata.core === "true" || metadata.core === true ? { core: true } : {}),
     ...(typeof metadata.updated === "string" && /^\d{4}-\d{2}-\d{2}$/.test(metadata.updated) ? { updated: metadata.updated } : {}),
+    ...parseAppliesTo(metadata),
     ...parseCard(metadata),
     body: body.trim(),
   };
@@ -71,6 +73,7 @@ export function renderMemoryEntry(entry) {
   const lines = ["---", `name: ${entry.name}`, `description: ${quoted(entry.description)}`, "metadata:", `  type: ${entry.type}`];
   if (entry.topic) lines.push(`  topic: ${quoted(entry.topic)}`);
   if (entry.core) lines.push("  core: true");
+  for (const key of ["applies_to", "applies_pending"]) if (entry[key]?.length) lines.push(`  ${key}:`, ...entry[key].map((path) => `    - ${quoted(path)}`));
   lines.push(...renderCard(entry, quoted));
   if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${renderSource(source)}`));
   if (entry.stale) lines.push(`  stale_since: ${quoted(entry.stale.since)}`, "  stale_sources:", ...entry.stale.sources.map((path) => `    - ${quoted(path)}`));
@@ -123,6 +126,11 @@ export const EVERYWHERE = Object.freeze(["general", "ecosistema"]);
  * la regla sólo valga en él, y ante la duda es de todos.
  */
 const topicRule = (entry) => entry.type === "feedback" && !entry.core && Boolean(entry.topic) && !EVERYWHERE.includes(entry.topic);
+/**
+ * Dónde vale una preferencia que no es de todos: en su tema (`true`) o en las rutas que rige (`paths`; NP1, 1.8.3), que la
+ * llevan entera al encargo que las escribe. `undefined` si va en la vista de toda sesión.
+ */
+const scopeOf = (entry) => (topicRule(entry) ? true : entry.type === "feedback" && !entry.core && isLocalNorm(entry) ? "paths" : undefined);
 
 /**
  * Lo que el catálogo y la vista saben de una entrada: su fichero sin el cuerpo y con su tema.
@@ -132,7 +140,7 @@ const topicRule = (entry) => entry.type === "feedback" && !entry.core && Boolean
 export function describeMemoryEntry(root, text, file) {
   const parsed = parseMemoryEntry(text, file);
   const { body: _body, ...described } = parsed;
-  return { ...described, topic: memoryTopic(root, described), card_state: cardState(parsed), ...(topicRule(described) ? { scoped: true } : {}), ...(containsSensitiveMaterial(text) ? { withheld: true } : {}) };
+  return { ...described, topic: memoryTopic(root, described), card_state: cardState(parsed), ...(scopeOf(described) ? { scoped: scopeOf(described) } : {}), ...(containsSensitiveMaterial(text) ? { withheld: true } : {}) };
 }
 
 const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -429,7 +437,9 @@ function memoryError(code, detail) {
 }
 
 /** Lo que toda entrada tiene que cumplir, la escriba `memory:add` o el proveedor (ME1, 1.8.2): el único dueño de esas reglas. */
-function validEntry({ name, description, type, body, topic, ...card }) {
+function validEntry({ name, description, type, body, topic, applies_to: appliesTo = [], ...card }) {
+  const wrongPath = appliesToProblem(appliesTo);
+  if (wrongPath) throw memoryError("MEMORY-APPLIES-TO-INVALID", wrongPath);
   if (topic !== undefined && topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) {
     throw memoryError("MEMORY-TOPIC-INVALID", t`--topic es un tema en minúsculas (a-z, 0-9, punto, guion y barra, hasta 80): ${topic}`);
   }
@@ -445,6 +455,23 @@ function validEntry({ name, description, type, body, topic, ...card }) {
   if (containsSensitiveMaterial([description, body, card.card ?? "", ...(card.signals ?? [])].join("\n"))) throw memoryError("MEMORY-SENSITIVE", t("la entrada lleva un secreto: la memoria nombra dónde está, nunca su valor"));
 }
 
+/** Una norma llega entera o no sirve (NP1, 1.8.3): lo que no cabe en un encargo va en su documento, y ella lo resume. */
+function assertNormFits(entry) {
+  if (entry.applies_to?.length && !normFits(entry)) throw memoryError("MEMORY-NORM-TOO-LONG", t`una entrada que rige rutas llega entera a cada encargo, y todas juntas no pasan de ${NORMS_MAX_BYTES} bytes: resúmela y cita el documento con --path`);
+}
+
+/**
+ * Las rutas que rige una entrada, con las que hoy no rigen ningún fichero (`applies_pending`): la carpeta puede no existir
+ * todavía, y sólo se avisa después de la que sí regía y dejó de hacerlo.
+ */
+async function governedPaths(root, paths) {
+  if (!paths?.length) return {};
+  const pending = await deadPaths(root, paths);
+  return { applies_to: paths, ...(pending.length ? { applies_pending: pending } : {}) };
+}
+const pendingNotice = (entry) => (entry.applies_pending?.length
+  ? { applies_pending: { paths: entry.applies_pending, hint: t`hoy no hay ningún fichero en ${entry.applies_pending.join(", ")}: si la carpeta aún no existe, regirá al crearla; si está mal escrita, reescribe la entrada con --applies-to` } } : {});
+
 /**
  * `nilo memory:add`: escribe (o reescribe, con el mismo nombre) una entrada y
  * su línea del índice. Cada `--path` es una fuente que el hecho cita: se guarda
@@ -453,11 +480,13 @@ function validEntry({ name, description, type, body, topic, ...card }) {
  * índice distinga las entradas, y devuelve en `similar` las que más se le
  * parecen, para que quien escribe actualice la existente si es lo mismo.
  */
-export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic: given = null, core = false, card, signals, class: kind, work, now = () => new Date() } = {}) {
+export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic: given = null, core = false, appliesTo, card, signals, class: kind, work, now = () => new Date() } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
     const own = { ...(card !== undefined ? { card: typeof card === "string" ? card.trim() : card } : {}), ...(signals?.length ? { signals: [...new Set(signals)] } : {}), ...(kind !== undefined ? { class: kind } : {}), ...(work !== undefined ? { work } : {}) };
-    validEntry({ name, description, type, body, topic: given, ...own });
+    const asked = appliesTo?.length ? [...new Set(appliesTo.filter((path) => path !== NO_PATHS).map((path) => normPath(path ?? "")))] : null;
+    if (asked?.length && appliesTo.includes(NO_PATHS)) throw memoryError("MEMORY-APPLIES-TO-INVALID", t("--applies-to none va solo: la entrada deja de regir rutas"));
+    validEntry({ name, description, type, body, topic: given, ...(asked ? { applies_to: asked } : {}), ...own });
     const sources = await citeSources(root, paths, { own: MEMORY_DIRECTORY, ownLabel: t("la propia memoria"),
       fail: (code, detail) => memoryError(`MEMORY-${code}`, detail) });
     // Se concilia aquí una vez, con el índice al día, y lo demás parte de esto (AL1, 1.8.0).
@@ -472,12 +501,13 @@ export async function writeMemory({ project = ".", name, description, type = "pr
     const { work: before, ...kept } = cardOf(written);
     const page = { ...kept, ...(before && (own.class ?? kept.class) === "status" ? { work: before } : {}), ...own };
     const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}),
-      ...(core ? { core: true } : {}), ...page, updated: now().toISOString().slice(0, 10) };
+      ...(core ? { core: true } : {}), ...await governedPaths(root, asked ?? written?.applies_to), ...page, updated: now().toISOString().slice(0, 10) };
+    assertNormFits(entry);
     const view = await writeEntryFiles(root, [{ file: entry.file, text: renderMemoryEntry(entry) }], existing);
     const budget = await writeMemoryIndex(root, await viewEntries(view));
     const similar = (await memoryNeighbors(root, { ...entry, sources }, view.record, { max: 3 }))
       .map(({ name: other, similarity, shared_sources: shared }) => ({ name: other, similarity, ...(shared.length ? { shared_sources: shared } : {}) }));
-    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget, card: cardNotice(entry),
+    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), ...(entry.applies_to ? { applies_to: entry.applies_to } : {}), sources }, index: budget, card: cardNotice(entry), ...pendingNotice(entry),
       ...essentialNotice(root, entry, budget, similar), similar, ...(similar.length ? { similar_hint: t("si una de estas dice lo mismo, actualiza esa con memory:add y su nombre y borra esta con memory:remove") } : {}) };
   });
 }
@@ -494,7 +524,7 @@ function cardNotice(entry) {
  * pero no llega a cada sesión, y quien la escribe es quien sabe con cuál unirla o de qué tema es.
  */
 function essentialNotice(root, entry, budget, similar = []) {
-  if (!budget.omitted.core || coreRank({ ...entry, scoped: topicRule(entry) }) === null) return {};
+  if (!budget.omitted.core || coreRank({ ...entry, scoped: scopeOf(entry) }) === null) return {};
   const topic = memoryTopic(root, { ...entry, topic: undefined });
   const twin = similar.map((other) => other.name).slice(0, 2).join(t(" o "));
   return { essential: { omitted: budget.omitted.core, total: budget.core.total,
@@ -523,6 +553,7 @@ export function providerEntry(text, file) {
   const entry = { ...parsed, name: NAME.test(parsed.name) ? parsed.name : nameFromFile(file), description: typeof fields.description === "string" ? fields.description.trim() : "",
     type: parsed.type ?? "project", topic: parsed.topic };
   validEntry(entry);
+  assertNormFits(entry);
   return entry;
 }
 
@@ -549,7 +580,7 @@ export async function adoptProviderNote(root, file, { now = () => new Date() } =
     const entry = providerEntry(await readFile(join(memoryPaths(root).directory, file), "utf8"), file);
     const kept = { ...entry, sources: entry.sources.length ? entry.sources : before?.sources ?? [], stale: entry.stale ?? before?.stale ?? null,
       ...(entry.topic || !before?.topic || before.topic === memoryTopic(root, { sources: before.sources, page: before.page }) ? {} : { topic: before.topic }),
-      ...(entry.core || before?.core ? { core: true } : {}), ...cardOf(before), ...cardOf(entry), updated: now().toISOString().slice(0, 10) };
+      ...(entry.core || before?.core ? { core: true } : {}), ...await governedPaths(root, entry.applies_to ?? before?.applies_to), ...cardOf(before), ...cardOf(entry), updated: now().toISOString().slice(0, 10) };
     const view = await writeEntryFiles(root, [{ file, text: renderMemoryEntry(kept) }]);
     const index = await writeMemoryIndex(root, await viewEntries(view));
     return { status: before ? "updated" : "created", name: kept.name, index, ...essentialNotice(root, kept, index) };
@@ -616,7 +647,7 @@ const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 /** El sitio que se guarda en un recuerdo para nombrar las reglas del tema que no caben. */
 const RULES_RESERVE = 260;
 /** Una lista de nombres que no pasa de `max` bytes: los que no caben se cuentan. */
-function oneLineOf(intro, names, max) {
+export function oneLineOf(intro, names, max) {
   const shown = [];
   for (const name of names) {
     if (Buffer.byteLength(`${intro}${[...shown, name].join(", ")}`, "utf8") > max - 12) return `${intro}${shown.join(", ")} (+${names.length - shown.length})`;
@@ -625,16 +656,20 @@ function oneLineOf(intro, names, max) {
   return `${intro}${shown.join(", ")}`;
 }
 
-/** ¿Se toca un tema? Lo dice el texto, con todas sus palabras, o una ruta que pasa por su carpeta. */
-function touchedTopic(text, paths) {
-  // Sin distinguir el singular del plural: el tema «facturas» se toca al hablar de una factura.
+/** ¿Dice un texto todas estas palabras? Sin distinguir el singular del plural: «facturas» se dice al hablar de una factura. */
+export function saysTerms(text) {
   const forms = (term) => [term, ...(term.length > 3 ? [term.replace(/s$/, ""), term.replace(/es$/, "")] : [])];
   const said = new Set(searchTerms(text).flatMap(forms));
+  return (terms) => terms.length > 0 && terms.every((term) => forms(term).some((form) => said.has(form)));
+}
+
+/** ¿Se toca un tema? Lo dice el texto, con todas sus palabras, o una ruta que pasa por su carpeta. */
+function touchedTopic(text, paths) {
+  const says = saysTerms(text);
   const folders = paths.map((path) => `/${path.replaceAll("\\", "/").toLowerCase()}/`);
   return (topic) => {
     // De un tema que es una ruta (`apps/facturas`) se nombra su última carpeta.
-    const terms = searchTerms(topic.split("/").at(-1));
-    return (terms.length > 0 && terms.every((term) => forms(term).some((form) => said.has(form)))) || folders.some((path) => path.includes(`/${topic}/`));
+    return says(searchTerms(topic.split("/").at(-1))) || folders.some((path) => path.includes(`/${topic}/`));
   };
 }
 
@@ -668,7 +703,7 @@ export async function recallMemory(root, { text = "", cited = null, paths = [], 
       };
       // Las reglas de los temas que se tocan van antes que nada, con su línea entera y sin contar para el tope de entradas (ME3, 1.8.2).
       const touches = touchedTopic(text, paths);
-      for (const record of records) if (record.scoped && touches(record.topic)) take(record);
+      for (const record of records) if (record.scoped === true && touches(record.topic)) take(record);
       const rules = new Set(chosen.map((record) => record.file));
       if (cited) for (const record of records) if (record.sources.some((source) => cited(source.path))) take(record);
       const found = oneLine(text) ? await memorySearch.search(root, text, { max: 20 }) : { results: [], terms: [], frequency: {}, documents: 0 };
@@ -832,6 +867,16 @@ async function cardsDue(root, entries) {
   return due >= CARDS_DUE ? due : 0;
 }
 
+/** Las normas que dejaron de regir una ruta (NP1, 1.8.3): su carpeta se movió o se borró, y ya no llegarían a nadie sin que se note. */
+async function ungovernedNorms(root, entries) {
+  const found = [];
+  for (const entry of entries.filter((listed) => listed.applies_to?.length && !listed.withheld && !listed.closed)) {
+    const paths = await deadPaths(root, entry.applies_to.filter((path) => !entry.applies_pending?.includes(path)));
+    if (paths.length) found.push({ name: entry.name, paths });
+  }
+  return found;
+}
+
 /**
  * Lo que `next` propone de la memoria: refrescar las obsoletas y, si el núcleo
  * no cabe entero en la vista, consolidarlo (MEM2: el tamaño de la memoria no es
@@ -847,16 +892,18 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
   const coreOmitted = budget.omitted.core;
   const withheld = entries.filter((entry) => entry.withheld).map((entry) => entry.file);
   const cards = await cardsDue(root, entries);
-  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted && !withheld.length && !cards) return null;
+  const ungoverned = await ungovernedNorms(root, entries);
+  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted && !withheld.length && !cards && !ungoverned.length) return null;
   const work = [
     ...(withheld.length ? [t`quitar el secreto que llevan ${withheld.map((file) => `${MEMORY_DIRECTORY}/${file}`).join(", ")}: no se entregan hasta entonces; la memoria dice dónde está un secreto, nunca su valor`] : []),
     ...(stale.length ? [t`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
     ...(changed.length ? [t`verificar las fuentes cambiadas fuera del flujo y actualizar sus entradas (${changed.map((entry) => entry.name).join(", ")})`] : []),
     ...(scan?.unchecked ? [t`quedaron ${scan.unchecked} fuentes sin comprobar por el presupuesto de la pasada`] : []),
     ...(coreOmitted ? [t`consolidar el núcleo (preferencias, lo del propietario y lo fijado con --core): ${coreOmitted} de sus ${budget.core.total} entradas no caben en la vista que recibe cada sesión; junta las que dicen lo mismo y reescribe con --topic las que son de un tema`] : []),
+    ...(ungoverned.length ? [t`decir otra vez con nilo memory:add --applies-to qué rutas rigen ${ungoverned.map((entry) => `${entry.name} (${entry.paths.join(", ")})`).join("; ")}: ahí ya no queda ningún fichero y no llegan a nadie`] : []),
     ...(cards ? [t`escribir con nilo memory:cards:write las fichas de ${cards} notas nuevas o cambiadas, que hasta entonces llegan sólo con su título`] : []),
   ];
-  return { ...(withheld.length ? { withheld } : {}), ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}), ...(cards ? { cards_due: cards } : {}),
+  return { ...(withheld.length ? { withheld } : {}), ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}), ...(cards ? { cards_due: cards } : {}), ...(ungoverned.length ? { ungoverned } : {}),
     command: "nilo memory:list",
     step: { do: t("Poner al día la memoria del proyecto"), command: "nilo memory:list",
       why: t`la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };
@@ -874,7 +921,7 @@ export async function memoryStatus({ project = ".", readOnly = false } = {}) {
   for (const entry of entries) {
     const changed = await changedSources(root, entry);
     listed.push({ name: entry.name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type: entry.type, topic: entry.topic, description: entry.description,
-      sources: entry.sources.length, ...(entry.withheld ? { withheld: true } : {}), ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
+      sources: entry.sources.length, ...(entry.applies_to ? { applies_to: entry.applies_to } : {}), ...(entry.withheld ? { withheld: true } : {}), ...(entry.stale ? { stale: entry.stale } : {}), ...(changed.length ? { changed } : {}) });
   }
   return { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, entries: listed,
     topics: Object.fromEntries([...entries.reduce((counts, entry) => counts.set(entry.topic, (counts.get(entry.topic) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))),

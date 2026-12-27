@@ -293,7 +293,7 @@ Uso:
     En la compacta, lo de otras initiatives (bloqueos, units en curso, bloques, dependencias) va contado en
     elsewhere; --detail blockers|in_flight|blocks|external_needs|blocked_dependencies da esa seccion entera.
   nilo memory:add --name SLUG --description TEXT --body TEXT [--type user|feedback|project|reference] [--path PATH]
-    [--topic TEMA] [--core] [--card TEXTO] [--signal TROZO] [--class rule|procedure|decision|fact|status] [--work ID] [--project PATH]
+    [--topic TEMA] [--core] [--applies-to RUTA] [--card TEXTO] [--signal TROZO] [--class rule|procedure|decision|fact|status] [--work ID] [--project PATH]
     Escribe o reescribe una entrada de la memoria del proyecto (.Nilo/memory/SLUG.md) y rehace MEMORY.md, la vista
     que Nilo entrega al iniciar agentes. Cada --path (repetible) es una fuente que el hecho cita: se guarda con su
     sha256, y reescribir la entrada lo renueva. Rechaza secretos y una descripcion que ya tiene otra entrada
@@ -305,6 +305,8 @@ Uso:
     --card es su ficha (hasta 350 caracteres): que hacer, sus excepciones y antes de que hay que abrir la nota; se entrega
     cuando otro modelo la compara con la nota. --signal (hasta 4) es un trozo de la orden o la ruta que la llama; --class,
     como se usa, y --work, la unit o el bloque cuyo estado cuenta: al cerrarse, la nota sale del manual.
+    --applies-to (repetible) es una carpeta, un fichero o un patron que la entrada rige, como la norma de una app o de una
+    marca: llega entera a quien escribe ahi, lo audita o lo depura. Reescribirla sin el la deja igual; none lo quita.
   nilo memory:list [--project PATH]
     Cada entrada con su tipo, sus fuentes y si esta obsoleta o sus fuentes cambiaron; las descripciones repetidas
     son candidatas, no prueba de equivalencia; tambien muestra cuanto

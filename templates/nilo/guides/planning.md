@@ -89,6 +89,7 @@ A code unit declares `visual: true|false`: if it changes what the user sees (scr
 `true` and `assigned_role: "ui-ux"`; if it only changes logic or tests, `false` and `developer`, even if it is in
 `config.ui.paths`. Without `visual`, reservation by paths is kept. Declare those paths with `nilo ui:paths --path
 PATTERN`. An already created unit changes its classification with `nilo work:update` (`visual`, `assigned_role`).
+The norm of the app arrives by itself; if the screen is for one brand, name it in `goal` and its norm arrives too.
 
 `visual: false` requires a write-set with no visual signals: css/scss/sass/less styles, jsx/tsx/vue/svelte components,
 html, svg/png/jpg/jpeg/webp/gif/avif/ico images, and texts in locales/i18n. `config.ui.visual_signals` widens those

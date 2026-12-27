@@ -342,6 +342,7 @@ export function parseArgs(args) {
     else if (arg === "--summary") options.summary = args[++index];
     else if (arg === "--causality") options.causality = args[++index];
     else if (arg === "--path") options.paths.push(args[++index]);
+    else if (arg === "--applies-to") options.appliesTo = [...(options.appliesTo ?? []), args[++index]];
     else if (arg === "--card") options.card = args[++index];
     else if (arg === "--signal") options.signals = [...(options.signals ?? []), args[++index]];
     else if (arg === "--class") options.class = args[++index];

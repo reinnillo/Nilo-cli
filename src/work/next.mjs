@@ -54,6 +54,7 @@ import { notesReviewStatus } from "#knowledge/notes";
 import { memoryTransactionPending } from "#knowledge/memory-transaction";
 import { explorationGate } from "#knowledge/exploration-gate";
 import { explorationOfferPayload, explorationOfferReason, recordExplorationOffered } from "#knowledge/exploration-offer";
+import { appsWithoutNorm, normOfferPayload, recordNormOffered } from "#work/norm-offer";
 import { effectiveLaunch } from "#agents/launch-settings";
 import { detachedExecutor, roleExecutor } from "#agents/role-executor";
 import { listDelegations, readAgentSession, sessionInitiative } from "#agents/delegation-store";
@@ -1284,7 +1285,7 @@ async function externalRunsInFlight(root) {
  * la sesión del propietario.
  */
 /** Los efectos de una decisión que no dejó nada que aplicar: el punto de partida de cada una. */
-export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, memoryImport: false, explorationOffer: null, unowned: null });
+export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, memoryImport: false, explorationOffer: null, normOffer: [], unowned: null });
 
 export async function nextDecision(options = {}, { onStage = null } = {}) {
   const effects = noNextEffects();
@@ -1344,6 +1345,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   if (effects.notesImport && !unattended) await acknowledgeImportReview(root);
   if (effects.memoryImport && !unattended) await acknowledgeMemoryImport(root);
   if (effects.explorationOffer && !unattended) await recordExplorationOffered(root, effects.explorationOffer);
+  if (effects.normOffer.length && !unattended) await recordNormOffered(root, effects.normOffer);
   if (effects.unowned) await recordUnownedMeasure(root, effects.unowned);
 }
 
@@ -1761,15 +1763,18 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const offerReason = orchestrator && !orchestrator.unattended && !agentId ? explorationOfferReason(exploration,
     { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
   if (offerReason) effects.explorationOffer = offerReason;
-  // Lo recorren la pregunta de arquitectura y las sugerencias: una vez, y sólo si alguna lo pide.
+  // Lo recorren la pregunta de arquitectura, las normas y las sugerencias: una vez, y sólo si alguna lo pide.
   let seenTree = null;
   const tree = () => (seenTree ??= projectTree(root));
+  // La norma de una app con pantallas por hacer se ofrece una vez (NP1, 1.8.3), sin retener nada.
+  if (orchestrator && !orchestrator.unattended && !agentId) effects.normOffer = await appsWithoutNorm(root, { open, tree });
   return { ...header,
     // La frase para el propietario se pone aquí, donde se decide el paso (EI3, 1.8.0): quien la enseña no la deduce.
     active, next: guided.step ? { ...guided.step, for_owner: ownerStep(guided.step, active) } : guided.step, blockers: guided.blockers,
     ...(notesImport ? { notes_import: notesImport } : {}),
     ...(memoryImport ? { memory_import: memoryImport } : {}), ...(moved ? { moved: relocationNotice(moved) } : {}),
     ...(offerReason ? { exploration_offer: explorationOfferPayload(offerReason, orchestrator.session_id) } : {}),
+    ...(effects.normOffer.length ? { norm_offer: normOfferPayload(effects.normOffer) } : {}),
     ...(streamNotice ? { stream_grouping: { message: t("Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign."), command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),
     ...(planGate.size ? { plan_audit: [...planGate].map(([initiative, gate]) => ({ initiative, ...gate })) } : {}),

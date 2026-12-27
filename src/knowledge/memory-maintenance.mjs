@@ -268,6 +268,8 @@ function mergedEntry(originals) {
   if (description.length > 200) return null;
   const sources = new Map();
   for (const entry of originals) {
+    // Dos normas de rutas distintas no son la misma: unidas, cada una mandaría donde no debe (NP1, 1.8.3).
+    if (JSON.stringify(entry.applies_to ?? []) !== JSON.stringify(first.applies_to ?? [])) return null;
     if (entry.type !== first.type || !MEMORY_TYPES.includes(entry.type) || entry.stale || renderMemoryEntry(entry) !== entry.text
       || !/^[a-z0-9][a-z0-9-]{1,79}$/.test(entry.name)
       || entry.description.length > 200 || /[\r\n]/.test(entry.description)) return null;

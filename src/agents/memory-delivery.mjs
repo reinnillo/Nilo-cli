@@ -6,6 +6,7 @@ import { agentPaths, memoryContextPath, readDirectory, readMemoryContextRecord }
 import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
 import { MEMORY_RECALL, compactMemorySnapshot, memorySnapshot, recallMemory } from "#knowledge/memory";
+import { normsForWork } from "#knowledge/memory-norms";
 import { recallNotes } from "#knowledge/notes";
 import { manualFor, signalIndex } from "#agents/memory-touch";
 
@@ -80,9 +81,9 @@ async function recallForMessage(root, sessionId, prompt, manual) {
  * que cita esas rutas. Cada rol es un contexto nuevo: no se excluye nada, y de
  * lo que ya trae la vista que recibe (`inView`) no se repite la línea.
  */
-export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set(), covered = new Set() } = {}) {
+export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], exclude = {}, inView = new Set(), covered = new Set() } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
-  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, paths: writePaths, inView, covered, label: t("tu encargo") });
+  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, paths: writePaths, exclude, inView, covered, label: t("tu encargo") });
   return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
@@ -92,19 +93,21 @@ export async function recallForLaunch(root, { objective = "", titles = [], write
  * todos los roles (1.1.0). Compacta (LP1, 1.5.0), sólo las líneas de la vista que
  * citan lo que va a escribir, el recuerdo y los nombres de lo que se deja fuera,
  * que quedan también en `memory_delivery.omitted`: un rol que necesita una
- * entrada omitida la ve nombrada y la pide.
+ * entrada omitida la ve nombrada y la pide. De las dos formas van enteras las
+ * normas que rigen lo que va a escribir (NP1, 1.8.3), y sus `documents`.
  */
-export async function launchMemory(root, { compact = false, objective = "", titles = [], writePaths = [] } = {}) {
+export async function launchMemory(root, { compact = false, objective = "", titles = [], goals = [], writePaths = [] } = {}) {
+  const norms = await normsForWork(root, { writePaths, text: [objective, ...titles, ...goals].join("\n") });
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
   const snapshot = compact ? await compactMemorySnapshot(root, { cited }) : await memorySnapshot(root);
   const index = await signalIndex(root);
   const manual = index ? await (await import("#agents/memory-manual")).manualForLaunch(root, index, { text: [objective, ...titles].join("\n"), writePaths }) : { text: "", pages: [], names: new Set() };
-  const recall = await recallForLaunch(root, { objective, titles, writePaths, inView: new Set(snapshot.lines.map((line) => line.file)), covered: manual.names });
-  const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name) && !manual.names.has(name)) : [];
+  const recall = await recallForLaunch(root, { objective, titles, writePaths, exclude: norms.delivered, inView: new Set(snapshot.lines.map((line) => line.file)), covered: manual.names });
+  const omitted = compact ? snapshot.omitted.filter((name) => !recall.entries.includes(name) && !manual.names.has(name) && !norms.names.includes(name)) : [];
   const view = omitted.length ? t`${snapshot.context}\nOmitidas de la vista: ${omitted.join(", ")}.\n` : snapshot.context;
-  return { context: [view, manual.text, recall.context].filter(Boolean).join("\n\n"),
+  return { context: [view, norms.context, manual.text, recall.context].filter(Boolean).join("\n\n"), documents: norms.documents,
     delivery: { source: "launch-prompt", ...(compact ? { mode: "compact" } : {}), index_hash: view ? sha256(view) : null,
-      ...(manual.pages.length ? { pages: manual.pages } : {}), ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),
+      ...(norms.names.length ? { norms: norms.names } : {}), ...(manual.pages.length ? { pages: manual.pages } : {}), ...(recall.entries.length ? { recalled: recall.entries } : {}), ...(recall.notes.length ? { recalled_notes: recall.notes } : {}),
       ...(omitted.length ? { omitted } : {}) } };
 }
 

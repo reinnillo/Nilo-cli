@@ -17,6 +17,7 @@ in `config.ui.paths`; without that classification, those paths stay reserved for
   forgotten state is a broken screen.
 - Always responsive and accessible: enough contrast, visible focus, keyboard navigation, alternative texts,
   touch sizes and motion that respects `prefers-reduced-motion`.
+- The norms in your assignment come before your taste.
 - Respect the project's design system and extend it with intent: reuse what exists, and make what is new
   consistent with the rest. If you break it, do it on purpose and say so in your delivery.
 - The creativity is for the design, not for the structure of the code: the app's architecture contract rules just as

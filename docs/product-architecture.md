@@ -753,6 +753,25 @@ grande que espera su auditoría; la respuesta (`nilo explore:offer`) queda en `.
 instalación nueva no ofrecía otro trabajo hasta tener informe (`exploration.mandatory`), y el fin de turno empujaba a
 hacerla después de un encargo pequeño. 18.0.0 retiró `project:explore`, `docs:ensure` y las plantillas de documentos.
 
+## Normas de una app o de una marca
+
+Una entrada de la memoria sabe de qué documento sale (`sources`) y, desde 1.8.3, también sobre qué manda
+(`metadata.applies_to`, `memory:add --applies-to`; `src/knowledge/norm-entries.mjs`). Hasta 1.8.2 una norma de diseño sólo
+llegaba si alguien escribía su documento o el encargo se le parecía, y con la memoria compacta casi nunca.
+
+- **Entrega** (`src/knowledge/memory-norms.mjs`). `launchMemory` lleva enteras, con la memoria compacta y con la entera, las
+  que rigen el `write_set` del encargo, de la general a la concreta, y las que ellas nombran (una marca) si el encargo dice
+  las palabras que distinguen su nombre. Hasta 4 KB en total: caben antes las concretas y las demás se nombran con
+  `memory:show`. Quedan en `memory_delivery.norms`, y sus documentos en el `read_set` de la delegación. Los briefs las nombran
+  con esos documentos, fijadas al abrir la ronda.
+- **Lo esencial.** Una preferencia que sólo rige unas rutas no va en la vista de toda sesión, igual que la de un tema.
+- **Vigencia.** Si cambió el documento, el encargo lo dice. Si sus rutas se quedan sin ficheros, `next` pide revisarla; las que
+  aún no existían al guardarla (`applies_pending`) no se reclaman. Dos normas de rutas distintas no se funden.
+- **Oferta** (`src/work/norm-offer.mjs`). `next` trae `norm_offer` una vez por app con pantallas por hacer y sin norma. Lo
+  ofrecido queda en `.Nilo/work/norm-offers.json`; no retiene nada y no necesita respuesta.
+
+No es un permiso: el contrato de arquitectura y los límites de la unit mandan sobre ella.
+
 ## Notas
 
 Desde 1.4.0 lo que queda para después (una idea, una mejora o un error que no es

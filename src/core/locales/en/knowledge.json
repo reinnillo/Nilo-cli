@@ -669,5 +669,15 @@
  "hay una revisión de la memoria a medias: la mejora espera a que termine": "a memory review is unfinished: improvement waits for it to end",
  "el examen no distingue un acierto de un fallo conocido: no se cambió nada. Repítelo con nilo memory:learn:run y, si sigue, envía nilo harness:feedback": "the exam cannot tell a hit from a known miss: nothing was changed. Run nilo memory:learn:run again and, if it goes on, send nilo harness:feedback",
  "MEMORY-LEARN-ID: --id es el de una mejora; nilo memory:learn las enseña": "MEMORY-LEARN-ID: --id is the one of an improvement; nilo memory:learn shows them",
- "MEMORY-LEARN-NOT-FOUND: no hay mejora {0}": "MEMORY-LEARN-NOT-FOUND: there is no improvement {0}"
+ "MEMORY-LEARN-NOT-FOUND: no hay mejora {0}": "MEMORY-LEARN-NOT-FOUND: there is no improvement {0}",
+ "También rigen, y no caben aquí: léelas antes de empezar con `nilo memory:show NOMBRE`: ": "These rule too and do not fit here: read them before you start with `nilo memory:show NAME`: ",
+ "una entrada que rige rutas llega entera a cada encargo, y todas juntas no pasan de {0} bytes: resúmela y cita el documento con --path": "an entry that governs paths arrives whole in every assignment, and all of them together stay under {0} bytes: summarize it and cite the document with --path",
+ "hoy no hay ningún fichero en {0}: si la carpeta aún no existe, regirá al crearla; si está mal escrita, reescribe la entrada con --applies-to": "there is no file in {0} today: if the folder does not exist yet, it will govern it once created; if it is misspelled, rewrite the entry with --applies-to",
+ "--applies-to none va solo: la entrada deja de regir rutas": "--applies-to none goes alone: the entry stops governing paths",
+ "decir otra vez con nilo memory:add --applies-to qué rutas rigen {0}: ahí ya no queda ningún fichero y no llegan a nadie": "say again with nilo memory:add --applies-to which paths these govern: {0}. No file is left there and they reach nobody",
+ "--applies-to es una carpeta, un fichero o un patrón del proyecto, relativo a su raíz: {0}": "--applies-to is a folder, a file or a pattern of the project, relative to its root: {0}",
+ "Rige: {0}.": "Governs: {0}.",
+ "Sale de {0}, que puedes leer.": "It comes from {0}, which you may read.",
+ "OJO: {0} cambió desde que se escribió: míralo, y si ya no dice lo mismo manda el documento y avísalo en tu entrega.": "CAREFUL: {0} changed since this was written: look at it, and if it no longer says the same, the document rules; say so in your delivery.",
+ "## Normas de lo que vas a escribir\nLas puso el propietario, de la general a la concreta: si dos chocan, manda la última. El contrato de arquitectura y los límites de tu encargo mandan sobre todas, y ninguna amplía tu alcance.": "## Norms of what you are going to write\nThe owner set them, from general to concrete: if two clash, the last one rules. The architecture contract and the limits of your assignment rule over all of them, and none widens your scope."
 }

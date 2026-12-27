@@ -42,6 +42,7 @@ import { CODE_ROLES, isCodeRole } from "#agents/roles";
 import { blockOf } from "#work/blocks";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
 import { memoryReadPriority } from "#knowledge/memory";
+import { normReads } from "#knowledge/memory-norms";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
 import { loadRun, runPath, runUnit } from "#execution/code-run-store";
@@ -687,6 +688,23 @@ export async function purposeBrief(root, document) {
   return t`${plain(purpose)}. Es el motivo, no más alcance: el tuyo sigue siendo el de la unit.`;
 }
 
+/** Las normas que rigen lo que la unit escribe, como están ahora en la memoria. */
+async function unitNorms(root, document) {
+  const { item } = await getWorkItem(root, document.unit_id);
+  const { unit } = document;
+  return normReads(root, { writePaths: unit.scope.write_paths, text: [item.title, item.goal, unit.title, unit.objective.outcome].filter(Boolean).join("\n") });
+}
+
+/**
+ * Las normas de una unit para un brief (NP1, 1.8.3): su nombre y los documentos
+ * de los que salen, que se pueden leer aunque la unit no los nombre. Su texto va
+ * en el encargo. Son las que se fijaron al abrir la ronda.
+ */
+export async function normsBrief(root, document) {
+  const norms = document.norms ?? await unitNorms(root, document);
+  return norms.length ? { apply: norms, how: t("Mandan de la general a la concreta. Van enteras en tu encargo; si no te llegó alguna, nilo memory:show NOMBRE. Sus documentos puedes leerlos; no amplían tu alcance.") } : null;
+}
+
 /**
  * Lo que quien planificó sabe y el código no enseña (LB1, 1.8.3): cómo resolverla
  * lo decide quien la escribe, y una guía vacía, que es lo normal, no ocupa sitio.
@@ -720,6 +738,8 @@ function renderPrompt(document, context) {
     t`## Lectura relevante (${read.length}${context.allowed_read_files_omitted ? t` de ${context.allowed_read_files_total}, lista acotada` : ""})`,
     t`- Lectura permitida: ${unit.scope.read_paths.join(", ")}`,
     ...read.map((file) => `- ${file}`),
+    ...(context.norms ? ["", t("## Normas de lo que escribes"), context.norms.how,
+      ...context.norms.apply.map(({ name, documents }) => `- ${name}${documents.length ? `: ${documents.join(", ")}` : ""}`)] : []),
   ];
   if (context.allowed_read_files_omitted || context.allowed_read_files_truncated) {
     lines.push(t("- Hay más archivos legibles que los listados. Si necesitas otro, pide ampliación justificada al orquestador; no lo adivines."));
@@ -831,9 +851,11 @@ async function buildBrief(root, document) {
   const block = await blockOf(root, document.unit_id);
   const interfaces = await interfaceBrief(root, document.unit_id);
   const purpose = await purposeBrief(root, document);
+  const norms = await normsBrief(root, document);
   const context = {
     unit: document.unit,
     ...(purpose ? { purpose } : {}),
+    ...(norms ? { norms } : {}),
     allowed_read_files: read.files,
     allowed_read_files_total: read.total,
     allowed_read_files_omitted: read.omitted,
@@ -915,6 +937,7 @@ async function freezeBriefReads(root, document) {
   document.read_files = await briefReads(root, document);
   // Y para qué es (PQ1, 1.8.3): corregir el propósito con la ronda abierta no cambia el brief que recibió.
   document.purpose = await initiativePurpose(root, document.unit_id);
+  document.norms = await unitNorms(root, document);
   // Contra qué campos empezó la ronda (CT1, 1.8.0): si cambian antes de entregar, quien entrega lo dice.
   document.interfaces = interfaceStamps(await unitInterfacesNow(root, document.unit_id));
 }

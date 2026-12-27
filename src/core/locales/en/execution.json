@@ -626,5 +626,7 @@
  "- Salida de la que falló: {0}": "- Output of the one that failed: {0}",
  "- Si lo inestable no es tuyo (un servicio, una prueba de otra tarea), no lo toques: dilo en tu entrega.": "- If what is unstable is not yours (a service, another task's test), do not touch it: say so in your delivery.",
  "- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`.": "- `extensions`: changes outside `write_paths`, from the terminal too: `[{ path, reason }]`.",
- "validación ejecutada por Nilo: {0}": "validation run by Nilo: {0}"
+ "validación ejecutada por Nilo: {0}": "validation run by Nilo: {0}",
+ "Mandan de la general a la concreta. Van enteras en tu encargo; si no te llegó alguna, nilo memory:show NOMBRE. Sus documentos puedes leerlos; no amplían tu alcance.": "They rule from general to concrete. They come whole in your assignment; if one did not arrive, nilo memory:show NAME. You may read their documents; they do not widen your scope.",
+ "## Normas de lo que escribes": "## Norms of what you write"
 }

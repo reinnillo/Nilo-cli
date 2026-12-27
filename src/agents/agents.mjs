@@ -506,7 +506,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // Además de la vista, lo que la memoria sabe del encargo y de lo que se va a escribir (MEM3, 1.4.0);
   // compacta (LP1, 1.5.0) con --compact-memory o agent_runtime.launch_memory, y lo omitido nombrado.
   const memory = await launchMemory(root, { compact: compactMemory ?? (await projectModelProfile(root)).launch_memory === "compact",
-    objective, titles: delegated.map((entry) => entry.title).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
+    objective, titles: delegated.map((entry) => entry.title).filter(Boolean), goals: delegated.map((entry) => entry.goal).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, plan: plan ?? null, briefCommand, objective, agentId, delegationId,
     delivery: await deliveryPath(root, role, { id, block, item, opensRun, stabilizes: Boolean(unstableAudit(cycle?.run)?.left > 0) }), memory: memory.context });
   const initialMessage = inherited
@@ -530,7 +530,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     agent_id: agentId,
     mode,
     objective,
-    read_set: block ? block.read_set : item?.read_set ?? [],
+    // Con los documentos de las normas que rigen lo que escribe (NP1, 1.8.3): se leen aunque la unit no los nombre.
+    read_set: [...new Set([...(block ? block.read_set : item?.read_set ?? []), ...memory.documents])],
     write_set: block ? block.write_set : item?.write_set ?? [],
     role_profile: roleProfile,
     // El perfil con que corre (M0, 22.5.0): lo leen sus mediciones, que no lo deducen del modelo.

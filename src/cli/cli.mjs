@@ -758,7 +758,7 @@ export async function runCli(args) {
     const { writeMemory } = await import("#knowledge/memory");
     printJson(await writeMemory({ project: options.project, name: options.name, description: options.description,
       type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null, core: Boolean(options.core),
-      card: options.card, signals: options.signals, class: options.class, work: options.work }));
+      appliesTo: options.appliesTo, card: options.card, signals: options.signals, class: options.class, work: options.work }));
     return;
   }
   if (command === "memory:page") {
