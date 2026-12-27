@@ -533,5 +533,10 @@
  "Tus terminales nuevas vuelven a entrar con la sesión de su CLI. Nilo quitó su línea de {0}": "Your new terminals sign in with their CLI's session again. Nilo removed its line from {0}",
  "Nilo no tenía ninguna línea en el perfil de tus terminales": "Nilo had no line in the profile of your terminals",
  "En {0} hay una línea que pusiste tú y carga la cuenta: quítala si ya no la quieres": "There is a line in {0} that you added and that loads the account: remove it if you no longer want it",
- "Este proyecto se mudó y Nilo no pudo rehacer sus conexiones: {0}. Repítelo con nilo agents:integration --apply.": "This project moved and Nilo could not rebuild its connections: {0}. Try again with nilo agents:integration --apply."
+ "Este proyecto se mudó y Nilo no pudo rehacer sus conexiones: {0}. Repítelo con nilo agents:integration --apply.": "This project moved and Nilo could not rebuild its connections: {0}. Try again with nilo agents:integration --apply.",
+ "{0} de {1} con su ficha comprobada": "{0} of {1} with a checked card",
+ "página": "page",
+ "notas": "notes",
+ "caracteres": "characters",
+ "{0}: {1} notas no caben y sólo se nombran": "{0}: {1} notes do not fit and are only named"
 }

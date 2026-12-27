@@ -994,6 +994,14 @@ Nilo gestiona la memoria común:
   la sesión si lleva su propio registro: una copia cuyos ajustes aún citan la original no
   escribe en ella. No se mira dentro del encierro del chat ni en el WSL de un Nilo de
   Windows, donde la carpeta es la misma con otro nombre.
+- **Un manual con páginas** (1.8.2). Cada nota conserva su texto y gana una ficha en su
+  frontmatter (`card`, `signals`, `class`, `page`; `#knowledge/memory-cards`): qué hacer y
+  cuándo hay que abrirla. La escribe quien guarda la nota o un modelo
+  (`#agents/memory-writer`) y la compara otro; `card_check` es la huella de lo que se
+  comparó, así que cambiar la nota o la ficha la invalida sin que nadie lo apunte. Una
+  página son las notas de un tema, se calcula al pedirla (`#knowledge/memory-pages`) y no
+  pasa de 7.000 caracteres. La página de una nota no es su tema: una regla con página
+  sigue llegando a todas las sesiones.
 - **Un tope que no crece** (1.8.2). `MEMORY.md` no pasa de 8.000 caracteres, con cien
   notas o con cinco mil: lleva el núcleo (lo fijado, lo del propietario y las reglas sin
   tema) y el mapa de temas. Una regla con tema llega cuando el mensaje, el encargo o la

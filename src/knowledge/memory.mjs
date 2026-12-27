@@ -5,6 +5,7 @@ import { sha256, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { t, toAgent } from "#core/texts";
 import { entryCatalog } from "#knowledge/entry-catalog";
+import { cardOf, cardProblem, cardState, parseCard, renderCard } from "#knowledge/memory-cards";
 import { distinguishingTerms, freshIndex, saysDistinguishing, searchIndex, searchTerms } from "#knowledge/search-index";
 import { containsSensitiveMaterial } from "#core/untrusted-text";
 import { TOPIC, changedSources, citeSources, entryTopic, parseFrontmatter, parseSource, quoted, renderSource, scanChangedSources, sourceHash } from "#knowledge/entry-files";
@@ -60,6 +61,7 @@ export function parseMemoryEntry(text, file) {
     ...(typeof metadata.topic === "string" && metadata.topic ? { topic: metadata.topic } : {}),
     ...(metadata.core === "true" || metadata.core === true ? { core: true } : {}),
     ...(typeof metadata.updated === "string" && /^\d{4}-\d{2}-\d{2}$/.test(metadata.updated) ? { updated: metadata.updated } : {}),
+    ...parseCard(metadata),
     body: body.trim(),
   };
 }
@@ -69,6 +71,7 @@ export function renderMemoryEntry(entry) {
   const lines = ["---", `name: ${entry.name}`, `description: ${quoted(entry.description)}`, "metadata:", `  type: ${entry.type}`];
   if (entry.topic) lines.push(`  topic: ${quoted(entry.topic)}`);
   if (entry.core) lines.push("  core: true");
+  lines.push(...renderCard(entry, quoted));
   if (entry.sources.length) lines.push("  sources:", ...entry.sources.map((source) => `    - ${renderSource(source)}`));
   if (entry.stale) lines.push(`  stale_since: ${quoted(entry.stale.since)}`, "  stale_sources:", ...entry.stale.sources.map((path) => `    - ${quoted(path)}`));
   if (entry.updated) lines.push(`  updated: ${quoted(entry.updated)}`);
@@ -109,8 +112,8 @@ const memorySearch = searchIndex({
 
 const indexDocument = ({ record, text }) => ({ file: record.file, record, body: parseMemoryEntry(text, record.file).body });
 
-/** El tema de una entrada de la memoria (MEM1, 1.4.0): ver `entryTopic`. */
-export const memoryTopic = entryTopic;
+/** El tema de una entrada de la memoria (MEM1, 1.4.0), que es su página: el que se le dio, la página que se le puso (ME7, 1.8.2) o el de sus fuentes (`entryTopic`). */
+export const memoryTopic = (root, entry) => entryTopic(root, entry.topic || !entry.page ? entry : { ...entry, topic: entry.page });
 
 /** Los temas que valen para todo el proyecto. */
 export const EVERYWHERE = Object.freeze(["general", "ecosistema"]);
@@ -127,8 +130,9 @@ const topicRule = (entry) => entry.type === "feedback" && !entry.core && Boolean
  * (una orden de shell, otro programa), y no se entrega ni se busca hasta que se le quita.
  */
 export function describeMemoryEntry(root, text, file) {
-  const { body: _body, ...described } = parseMemoryEntry(text, file);
-  return { ...described, topic: memoryTopic(root, described), ...(topicRule(described) ? { scoped: true } : {}), ...(containsSensitiveMaterial(text) ? { withheld: true } : {}) };
+  const parsed = parseMemoryEntry(text, file);
+  const { body: _body, ...described } = parsed;
+  return { ...described, topic: memoryTopic(root, described), card_state: cardState(parsed), ...(topicRule(described) ? { scoped: true } : {}), ...(containsSensitiveMaterial(text) ? { withheld: true } : {}) };
 }
 
 const normalizedText = (text) => String(text ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -425,7 +429,7 @@ function memoryError(code, detail) {
 }
 
 /** Lo que toda entrada tiene que cumplir, la escriba `memory:add` o el proveedor (ME1, 1.8.2): el único dueño de esas reglas. */
-function validEntry({ name, description, type, body, topic }) {
+function validEntry({ name, description, type, body, topic, ...card }) {
   if (topic !== undefined && topic !== null && (typeof topic !== "string" || !TOPIC.test(topic))) {
     throw memoryError("MEMORY-TOPIC-INVALID", t`--topic es un tema en minúsculas (a-z, 0-9, punto, guion y barra, hasta 80): ${topic}`);
   }
@@ -436,7 +440,9 @@ function validEntry({ name, description, type, body, topic }) {
   if (description.length > MEMORY_DESCRIPTION_MAX) throw memoryError("MEMORY-DESCRIPTION-INVALID", t`--description excede ${MEMORY_DESCRIPTION_MAX} caracteres: el detalle va en --body`);
   if (!MEMORY_TYPES.includes(type)) throw memoryError("MEMORY-TYPE-INVALID", t`--type debe ser ${MEMORY_TYPES.join(", ")}`);
   if (typeof body !== "string" || !body.trim()) throw memoryError("MEMORY-BODY-REQUIRED", t("--body lleva el hecho"));
-  if (containsSensitiveMaterial(`${description}\n${body}`)) throw memoryError("MEMORY-SENSITIVE", t("la entrada lleva un secreto: la memoria nombra dónde está, nunca su valor"));
+  const problem = cardProblem(card);
+  if (problem) throw memoryError(...problem);
+  if (containsSensitiveMaterial([description, body, card.card ?? "", ...(card.signals ?? [])].join("\n"))) throw memoryError("MEMORY-SENSITIVE", t("la entrada lleva un secreto: la memoria nombra dónde está, nunca su valor"));
 }
 
 /**
@@ -447,10 +453,11 @@ function validEntry({ name, description, type, body, topic }) {
  * índice distinga las entradas, y devuelve en `similar` las que más se le
  * parecen, para que quien escribe actualice la existente si es lo mismo.
  */
-export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic: given = null, core = false, now = () => new Date() } = {}) {
+export async function writeMemory({ project = ".", name, description, type = "project", body, paths = [], topic: given = null, core = false, card, signals, class: kind, work, now = () => new Date() } = {}) {
   const root = await resolveProject(project);
   return withMemoryLock(root, async () => {
-    validEntry({ name, description, type, body, topic: given });
+    const own = { ...(card !== undefined ? { card: typeof card === "string" ? card.trim() : card } : {}), ...(signals?.length ? { signals: [...new Set(signals)] } : {}), ...(kind !== undefined ? { class: kind } : {}), ...(work !== undefined ? { work } : {}) };
+    validEntry({ name, description, type, body, topic: given, ...own });
     const sources = await citeSources(root, paths, { own: MEMORY_DIRECTORY, ownLabel: t("la propia memoria"),
       fail: (code, detail) => memoryError(`MEMORY-${code}`, detail) });
     // Se concilia aquí una vez, con el índice al día, y lo demás parte de esto (AL1, 1.8.0).
@@ -458,17 +465,28 @@ export async function writeMemory({ project = ".", name, description, type = "pr
     const listed = listedBriefs(existing);
     assertDistinct(listed, { name, description });
     const previous = listed.find((entry) => entry.name === name);
+    const written = previous ? parseMemoryEntry(await readFile(join(memoryPaths(root).directory, previous.file), "utf8"), previous.file) : null;
     // Reescribirla sin --topic no le quita el suyo: devolvería una regla de un tema a todas las sesiones (ME3, 1.8.2). Se quita con --topic general.
-    const topic = given ?? (previous ? parseMemoryEntry(await readFile(join(memoryPaths(root).directory, previous.file), "utf8"), previous.file).topic : null);
+    const topic = given ?? written?.topic ?? null;
+    // Ni la ficha: si la nota cambió, su huella ya no cuadra y otro modelo la vuelve a comparar (ME7, 1.8.2). El trabajo de un estado se va con su clase.
+    const { work: before, ...kept } = cardOf(written);
+    const page = { ...kept, ...(before && (own.class ?? kept.class) === "status" ? { work: before } : {}), ...own };
     const entry = { file: previous?.file ?? `${name}.md`, name, description: description.trim(), type, body: body.trim(), sources, stale: null, ...(topic ? { topic } : {}),
-      ...(core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
+      ...(core ? { core: true } : {}), ...page, updated: now().toISOString().slice(0, 10) };
     const view = await writeEntryFiles(root, [{ file: entry.file, text: renderMemoryEntry(entry) }], existing);
     const budget = await writeMemoryIndex(root, await viewEntries(view));
     const similar = (await memoryNeighbors(root, { ...entry, sources }, view.record, { max: 3 }))
       .map(({ name: other, similarity, shared_sources: shared }) => ({ name: other, similarity, ...(shared.length ? { shared_sources: shared } : {}) }));
-    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget,
+    return { status: previous ? "updated" : "created", entry: { name, file: `${MEMORY_DIRECTORY}/${entry.file}`, type, topic: memoryTopic(root, entry), sources }, index: budget, card: cardNotice(entry),
       ...essentialNotice(root, entry, budget, similar), similar, ...(similar.length ? { similar_hint: t("si una de estas dice lo mismo, actualiza esa con memory:add y su nombre y borra esta con memory:remove") } : {}) };
   });
+}
+
+/** Cómo queda la ficha de lo que se guarda y qué le falta para entregarse (ME7, 1.8.2). */
+function cardNotice(entry) {
+  const state = cardState(entry);
+  return { state, ...(state === "missing" ? { hint: t("dásela con --card (qué hacer, sus excepciones y antes de qué hay que abrir la nota), --signal (las órdenes o rutas que la llaman) y --class: sin ficha sólo llega su título") }
+    : state === "pending" ? { hint: t("guardada; se entrega cuando otro modelo la compare con la nota: nilo memory:cards:write") } : {}) };
 }
 
 /**
@@ -530,8 +548,8 @@ export async function adoptProviderNote(root, file, { now = () => new Date() } =
     const before = await (await memoryCatalog.open(root, { except: new Set([file]) })).record(file);
     const entry = providerEntry(await readFile(join(memoryPaths(root).directory, file), "utf8"), file);
     const kept = { ...entry, sources: entry.sources.length ? entry.sources : before?.sources ?? [], stale: entry.stale ?? before?.stale ?? null,
-      ...(entry.topic || !before?.topic || before.topic === memoryTopic(root, { sources: before.sources }) ? {} : { topic: before.topic }),
-      ...(entry.core || before?.core ? { core: true } : {}), updated: now().toISOString().slice(0, 10) };
+      ...(entry.topic || !before?.topic || before.topic === memoryTopic(root, { sources: before.sources, page: before.page }) ? {} : { topic: before.topic }),
+      ...(entry.core || before?.core ? { core: true } : {}), ...cardOf(before), ...cardOf(entry), updated: now().toISOString().slice(0, 10) };
     const view = await writeEntryFiles(root, [{ file, text: renderMemoryEntry(kept) }]);
     const index = await writeMemoryIndex(root, await viewEntries(view));
     return { status: before ? "updated" : "created", name: kept.name, index, ...essentialNotice(root, kept, index) };
@@ -749,6 +767,22 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
   });
 }
 
+/** Los estados de un trabajo que terminó salen del manual (ME7, 1.8.2): siguen en la memoria y se encuentran al buscarlos. */
+export async function closeStatusMemory(root, ids, at = new Date().toISOString()) {
+  const done = new Set(ids);
+  return withMemoryLock(root, async () => {
+    const existing = await memoryCatalog.open(root, { persist: true });
+    const written = (await existing.all()).filter((entry) => entry.class === "status" && !entry.closed && done.has(entry.work)).sort(byName);
+    const files = [];
+    for (const { file } of written) {
+      const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, file), "utf8"), file);
+      files.push({ file, text: renderMemoryEntry({ ...entry, type: entry.type ?? "project", closed: at.slice(0, 10) }) });
+    }
+    if (files.length) await writeMemoryIndex(root, await viewEntries(await writeEntryFiles(root, files, existing)));
+    return written.map((entry) => entry.name);
+  });
+}
+
 /** Una ruta completa escrita en un texto: de Windows, o de una carpeta de primer nivel de Linux o macOS. */
 const ABSOLUTE_PATH = /(?<![\w./\\:-])(?:[A-Za-z]:[\\/]|\/(?:etc|home|media|mnt|opt|private|root|srv|usr|var|Users|Volumes)\/)[^\s"'`<>()[\]{}|,;]*/g;
 
@@ -785,6 +819,20 @@ export async function markMovedMemory(root, { from, machine = null }, at = new D
 }
 
 /**
+ * Cuántas notas esperan su ficha en un proyecto que ya las usa (ME7, 1.8.2), desde `CARDS_DUE`. La primera vez la decide el
+ * propietario, porque gasta su cuenta, y la que ya se rechazó no se vuelve a pedir sola.
+ */
+const CARDS_DUE = 5;
+async function cardsDue(root, entries) {
+  if (!entries.some((entry) => entry.card_state === "valid")) return 0;
+  const waiting = entries.filter((entry) => !entry.withheld && !entry.closed && entry.card_state !== "valid");
+  if (waiting.length < CARDS_DUE) return 0;
+  const state = await readFile(join(harnessPaths(root).runtime, "memory-maintenance", "cards", "state.json"), "utf8").then(JSON.parse).catch((error) => { if (error.code === "ENOENT") return {}; throw error; });
+  const due = waiting.filter((entry) => !state.rejected?.[entry.file]).length;
+  return due >= CARDS_DUE ? due : 0;
+}
+
+/**
  * Lo que `next` propone de la memoria: refrescar las obsoletas y, si el núcleo
  * no cabe entero en la vista, consolidarlo (MEM2: el tamaño de la memoria no es
  * un fallo; un núcleo que no se entrega entero, sí). `null` si no hay nada que hacer. También comprueba fuentes modificadas fuera del flujo de
@@ -798,15 +846,17 @@ export async function memoryCuration(root, { scanChanged = true, readOnly = fals
   const budget = indexBudget(entries);
   const coreOmitted = budget.omitted.core;
   const withheld = entries.filter((entry) => entry.withheld).map((entry) => entry.file);
-  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted && !withheld.length) return null;
+  const cards = await cardsDue(root, entries);
+  if (!stale.length && !changed.length && !scan?.unchecked && !coreOmitted && !withheld.length && !cards) return null;
   const work = [
     ...(withheld.length ? [t`quitar el secreto que llevan ${withheld.map((file) => `${MEMORY_DIRECTORY}/${file}`).join(", ")}: no se entregan hasta entonces; la memoria dice dónde está un secreto, nunca su valor`] : []),
     ...(stale.length ? [t`verificar contra el código y reescribir con nilo memory:add --name NOMBRE las obsoletas (${stale.join(", ")})`] : []),
     ...(changed.length ? [t`verificar las fuentes cambiadas fuera del flujo y actualizar sus entradas (${changed.map((entry) => entry.name).join(", ")})`] : []),
     ...(scan?.unchecked ? [t`quedaron ${scan.unchecked} fuentes sin comprobar por el presupuesto de la pasada`] : []),
     ...(coreOmitted ? [t`consolidar el núcleo (preferencias, lo del propietario y lo fijado con --core): ${coreOmitted} de sus ${budget.core.total} entradas no caben en la vista que recibe cada sesión; junta las que dicen lo mismo y reescribe con --topic las que son de un tema`] : []),
+    ...(cards ? [t`escribir con nilo memory:cards:write las fichas de ${cards} notas nuevas o cambiadas, que hasta entonces llegan sólo con su título`] : []),
   ];
-  return { ...(withheld.length ? { withheld } : {}), ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}),
+  return { ...(withheld.length ? { withheld } : {}), ...(stale.length ? { stale } : {}), ...(changed.length ? { changed } : {}), ...(scan?.unchecked ? { sources_unchecked: scan.unchecked } : {}), ...(coreOmitted ? { core_omitted: coreOmitted } : {}), ...(cards ? { cards_due: cards } : {}),
     command: "nilo memory:list",
     step: { do: t("Poner al día la memoria del proyecto"), command: "nilo memory:list",
       why: t`la memoria es lo que cada sesión carga del proyecto, y una entrada vieja enseña algo falso: ${work.join("; ")}` } };

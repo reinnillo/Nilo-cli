@@ -756,7 +756,28 @@ export async function runCli(args) {
   if (command === "memory:add") {
     const { writeMemory } = await import("#knowledge/memory");
     printJson(await writeMemory({ project: options.project, name: options.name, description: options.description,
-      type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null, core: Boolean(options.core) }));
+      type: options.type, body: options.body, paths: options.paths, topic: options.topic ?? null, core: Boolean(options.core),
+      card: options.card, signals: options.signals, class: options.class, work: options.work }));
+    return;
+  }
+  if (command === "memory:page") {
+    const { memoryPage } = await import("#knowledge/memory-pages");
+    printJson(await memoryPage({ project: options.project, name: options.positional }));
+    return;
+  }
+  if (command === "memory:cards") {
+    const { memoryCards } = await import("#agents/memory-writer");
+    printJson(await memoryCards({ project: options.project }));
+    return;
+  }
+  if (command === "memory:cards:write") {
+    const { writeMemoryCards } = await import("#agents/memory-writer");
+    printJson(await writeMemoryCards({ project: options.project, max: options.max, retry: Boolean(options.retry) }));
+    return;
+  }
+  if (command === "memory:cards:undo") {
+    const { undoMemoryCards } = await import("#agents/memory-writer");
+    printJson(await undoMemoryCards({ project: options.project, id: options.id }));
     return;
   }
   if (command === "memory:list") {

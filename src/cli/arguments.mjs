@@ -18,14 +18,14 @@ export const BOOLEAN_FLAGS = Object.freeze({
   "--help": "help", "-h": "help",
   "--json-errors": "jsonErrors", "--compact": "compact", "--full": "full", "--json": "json", "--no-open": "noOpen", "--stop": "stop", "--foreground": "foreground",
   "--on": "on", "--off": "off", "--remove": "remove", "--write": "write", "--background": "background", "--wait": "wait", "--compact-memory": "compactMemory", "--pin": "pin", "--probe": "probe", "--clear": "clear", "--local": "local", "--decline": "decline", "--already": "already", "--later": "later", "--send": "send", "--authorize": "authorize",
-  "--stdin": "stdin", "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--secrets": "secrets", "--no-secrets": "noSecrets", "--deny": "deny", "--brief": "brief", "--terminals": "terminals",
+  "--stdin": "stdin", "--change": "change", "--check": "check", "--save": "save", "--resolved": "resolved", "--discarded": "discarded", "--all": "all", "--folder": "folder", "--allow": "allow", "--secrets": "secrets", "--no-secrets": "noSecrets", "--deny": "deny", "--brief": "brief", "--terminals": "terminals", "--retry": "retry",
 });
 
 /**
  * Comandos que reciben un argumento sin flag: el tema de la guía. En el resto,
  * un argumento suelto sigue siendo un error.
  */
-const POSITIONAL_COMMANDS = new Set(["help", "language", "guide", "work:interface", "memory:search", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "chat:connect", "chat:disconnect", "chat:open", "view:revoke", "completion"]);
+const POSITIONAL_COMMANDS = new Set(["help", "language", "guide", "work:interface", "memory:search", "memory:page", "note:search", "note:close", "note:reopen", "session:purpose", "account:connect", "account:offer", "account:use", "account:remove", "chat:connect", "chat:disconnect", "chat:open", "view:revoke", "completion"]);
 
 /** Los argumentos antiguos se conservan para informar de su retirada. */
 const MULTI_POSITIONAL_COMMANDS = new Set(["autonomy:on", "autonomy:setup", "memory:show", "note:show", "account:share"]);
@@ -342,6 +342,10 @@ export function parseArgs(args) {
     else if (arg === "--summary") options.summary = args[++index];
     else if (arg === "--causality") options.causality = args[++index];
     else if (arg === "--path") options.paths.push(args[++index]);
+    else if (arg === "--card") options.card = args[++index];
+    else if (arg === "--signal") options.signals = [...(options.signals ?? []), args[++index]];
+    else if (arg === "--class") options.class = args[++index];
+    else if (arg === "--work") options.work = args[++index];
     else if (arg === "--target-id") options.targetId = args[++index];
     else if (arg === "--security-mode") options.securityMode = args[++index];
     else if (arg === "--security-phase") options.securityPhase = args[++index];

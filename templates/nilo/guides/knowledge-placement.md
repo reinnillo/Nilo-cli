@@ -21,6 +21,17 @@
   frontmatter. Nilo checks it (secrets, duplicates, format), adds its line to `MEMORY.md` and says so; do not edit
   `MEMORY.md`. Use `memory:add` when the note has sources to cite, and always in Codex, where the gate denies writing
   there by hand. Do not save in any other memory folder: nobody reads it.
+- **The card of an entry:** the description says what an entry is about; its card says what to do with it. When you save
+  one, add `--card` (up to 350 characters: what to do, its exceptions and, if the steps do not fit, before what the
+  entry must be opened), up to four `--signal` (literal pieces of the command or path that mean it will be needed) and
+  `--class rule|procedure|decision|fact|status`. A `status` says how some work was going on a date: with `--work ID` (its
+  unit or block) it leaves the manual when that closes. A card is used once another model has compared it with the entry
+  (`nilo memory:cards:write`), and stops being used if the entry changes. Entries are grouped in pages by topic:
+  `nilo memory:page TOPIC` gives one, and `nilo memory:cards` says how they all are.
+- **Writing the cards of the entries that have none:** `nilo memory:cards:write` spends the owner's account, so the first
+  time ask them. One model writes them and another checks them; no entry changes what it says. It returns the
+  `rejected` ones with their reason, and `memory:cards:undo --id ID` undoes a pass. If a page does not fit whole, merge
+  the entries that say the same thing or spread them with `--topic`.
 - **Searching memory:** `nilo memory:search "query" [--topic TOPIC] [--type TYPE]` finds entries by name, description,
   topic, cited paths, and body, ignoring case and accents, and says how many there are per topic; if what you are
   looking for does not come up, rephrase with the project's words or filter by topic. `nilo memory:show NAME` gives the

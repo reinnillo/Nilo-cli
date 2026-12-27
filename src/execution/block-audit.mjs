@@ -13,7 +13,7 @@ import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-aut
 import { scmFor } from "#core/scm";
 import { settleDelegation } from "#agents/delegation-store";
 import { deployAfterPass } from "#execution/deploy";
-import { markStaleMemory } from "#knowledge/memory";
+import { closeStatusMemory, markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
@@ -532,6 +532,8 @@ async function recordUnits({ root, state, units, runs, judge, judged, joint, sui
   // La memoria que cita lo commiteado y ya no dice lo que hay queda obsoleta (M3, 17.0.0).
   const committedPaths = [...commits.values()].filter((entry) => entry.sha).flatMap((entry) => entry.paths);
   const memoryStale = await markStaleMemory(root, committedPaths, at);
+  // Y el estado de un trabajo que se acaba de cerrar sale del manual (ME7, 1.8.2).
+  await closeStatusMemory(root, [...recorded.filter((entry) => entry.result === "PASS" && !entry.held).map((entry) => entry.unit), ...(verdict === "PASS" ? [state.block] : [])], at);
   // Y las notas abiertas que citan lo commiteado y ya no lo dicen quedan por comprobar (NT3, 1.4.0).
   const notesStale = await markStaleNotes(root, committedPaths, at);
   // Las notas abiertas que el bloque puede haber resuelto (NT2, 1.4.0): el agente las comprueba; las que citan sus units se resuelven solas.

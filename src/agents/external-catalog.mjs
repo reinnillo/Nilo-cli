@@ -98,6 +98,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
       settings: Object.freeze({ autoMemoryEnabled: false }),
       args: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", session, "--settings", settings],
       resume: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--resume", session, "--settings", settings] }),
+    // Una pregunta suelta de Nilo, sin proyecto ni sesión que guardar (ME7, 1.8.2).
+    question: Object.freeze({ args: ({ model }) => ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence", ...model] }),
     // Contrastado en 2.1.355: contesta la CLI, con 0 turnos y 0 tokens, y no guarda la sesión.
     usage: Object.freeze({ args: Object.freeze(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]), since: "2.1.355" }),
     // Contrastado en 2.1.322: `claude auth status` imprime un JSON con loggedIn.
@@ -119,6 +121,8 @@ export const EXTERNAL_AGENTS = Object.freeze({
       read: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", `sandbox_mode=${paths.sandbox}`, "-o", paths.lastMessage, paths.session, "-"],
       write: (paths) => ["exec", "resume", "--skip-git-repo-check", "--json", "-c", `sandbox_mode=${paths.sandbox}`, "-o", paths.lastMessage, paths.session, "-"],
     }),
+    // Una pregunta suelta de Nilo, sin proyecto y sin poder escribir (ME7, 1.8.2).
+    question: Object.freeze({ args: ({ model }) => ["exec", "--skip-git-repo-check", "--color", "never", "--json", "--sandbox", "read-only", ...model, "-"] }),
     // Sin aislamiento (K5, 21.3.0): sólo con la autorización del propietario para esa initiative. Contrastado en 0.159.0 (--sandbox).
     unconfined: Object.freeze({ sandbox: "danger-full-access", verified: "0.159.0" }),
     // Contrastado en 0.159.0: eventos JSONL (thread.started con thread_id, item.completed, turn.completed; error y turn.failed con su mensaje).

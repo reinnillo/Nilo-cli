@@ -269,6 +269,11 @@ const FORMS = Object.freeze({
       { table: { columns: [t("nota"), t("tema"), t("estado"), t("título")], rows: notes } }, value.repeated_hint ? { status: "warn", text: `${value.repeated_hint}: ${value.repeated_ids.map((entry) => entry.id).join(", ")}` } : null,
       notes.length ? { next: `nilo note:show ${notes[0][0]}`, text: t("Para leer una entera:") } : null];
   },
+  "memory:cards": (value) => !value.cards ? [] : [{ title: t`${value.cards.valid} de ${plural(value.entries, t("nota"))} con su ficha comprobada` },
+    { table: { columns: [t("página"), t("notas"), t("caracteres")], rows: value.pages.map((page) => [page.page, page.entries, page.chars]) } },
+    ...value.pages.filter((page) => page.over).map((page) => ({ status: "warn", text: t`${page.page}: ${page.not_shown} notas no caben y sólo se nombran` })),
+    value.split ? { status: "warn", text: value.split } : null, value.hint ? { status: "info", text: value.hint } : null],
+  "memory:page": (value) => [value.text ?? null],
   "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, t("entrada en la memoria"), t("entradas en la memoria")) } : { status: "info", text: t("La memoria del proyecto está vacía") },
     { table: { columns: [t("nombre"), t("tema"), t("qué dice")], rows: (value.entries ?? []).map((entry) => [entry.name, entry.topic, entry.description]) } },
     ...(value.entries ?? []).filter((entry) => entry.stale || entry.changed).map((entry) => ({ status: "warn", text: `${entry.name}: ${entry.stale ? t("obsoleta") : t`cambió lo que cita (${entry.changed.map((source) => source.path ?? source).join(", ")})`}` })),
