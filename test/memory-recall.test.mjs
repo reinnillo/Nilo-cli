@@ -42,7 +42,7 @@ test("MEM3: un mensaje llega con lo que la memoria sabe de él, una vez por sesi
     // Hasta 1.3.0 el contexto del mensaje no traía nada de la memoria.
     const first = context(await prompt(root, sessionId, "despliega facturas"));
     assert.match(first, /^Memoria relacionada con tu mensaje/m, host);
-    assert.match(first, /\[despliegue-facturas\]\(despliegue-facturas\.md\)/);
+    assert.match(first, /^- despliegue-facturas — /m);
     assert.match(first, /> La app facturas se despliega en Fly/);
     assert.ok(Buffer.byteLength(first, "utf8") <= MEMORY_RECALL.bytes);
     assert.doesNotMatch(first, /dato-\d{3}/, "lo que no tiene relación no viene");
@@ -88,6 +88,6 @@ test("MEM3: el encargo de un rol trae lo que cita lo que va a escribir y lo rela
     agentId: "recuerdo-developer", objective: "Despliega facturas con la nueva región." });
   assert.match(delegation.launch_prompt, /Memoria relacionada con tu encargo/);
   const recalled = delegation.launch_prompt.split("Memoria relacionada con tu encargo")[1];
-  assert.ok(recalled.indexOf("[region-fly]") < recalled.indexOf("[despliegue-facturas]"), "primero lo que cita lo que se escribe");
+  assert.ok(recalled.indexOf("\n- region-fly ") >= 0 && recalled.indexOf("\n- region-fly ") < recalled.indexOf("\n- despliegue-facturas "), "primero lo que cita lo que se escribe");
   assert.deepEqual(delegation.memory_delivery.recalled, ["region-fly", "despliegue-facturas"]);
 });

@@ -26,18 +26,19 @@ const pairKey = (names) => [...names].sort().join("\0");
  * Candidatos de una revisión por vecindad (MEM4, 1.4.0). Se examinan primero las
  * entradas cuyo fichero cambió desde `since` (reloj real) y después las demás, por nombre, desde
  * `cursor`: de cada una, sus vecinas (`neighbors(entry)`, del índice de
- * búsqueda). Un par sale una vez, y no vuelve si ya se juzgó (`judged`) y
+ * búsqueda). La vuelta empieza por lo esencial (`essential(entry)`; ME3, 1.8.2), que es
+ * lo que se paga en todas las sesiones. Un par sale una vez, y no vuelve si ya se juzgó (`judged`) y
  * ninguna de las dos cambió, ni una fuente que citan (`sourcesChanged`, por
  * nombre: también se examinan primero). Se para en `maxEntries` examinadas o `maxPairs`
  * pares; el cursor avanza sólo por lo examinado, así la vuelta cubre toda la
  * memoria. Selección económica: sólo un revisor juzga el significado.
  */
-export async function memoryReviewCandidates(entries, { neighbors, maxEntries = 200, maxPairs = 40, cursor = 0, since = null, judged = {}, sourcesChanged = [] } = {}) {
+export async function memoryReviewCandidates(entries, { neighbors, maxEntries = 200, maxPairs = 40, cursor = 0, since = null, judged = {}, sourcesChanged = [], essential = () => false } = {}) {
   if (typeof neighbors !== "function" || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Number.isSafeInteger(maxPairs) || maxPairs < 1
     || !Number.isSafeInteger(cursor) || cursor < 0) {
     throw new RangeError(t("Los presupuestos de revisión deben ser enteros positivos"));
   }
-  const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...entries].sort((a, b) => Number(essential(b)) - Number(essential(a)) || a.name.localeCompare(b.name));
   const byName = new Map(sorted.map((entry) => [entry.name, entry]));
   const start = sorted.length ? cursor % sorted.length : 0;
   const changedSince = Date.parse(since ?? "");

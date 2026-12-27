@@ -272,7 +272,7 @@ const FORMS = Object.freeze({
   "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, t("entrada en la memoria"), t("entradas en la memoria")) } : { status: "info", text: t("La memoria del proyecto está vacía") },
     { table: { columns: [t("nombre"), t("tema"), t("qué dice")], rows: (value.entries ?? []).map((entry) => [entry.name, entry.topic, entry.description]) } },
     ...(value.entries ?? []).filter((entry) => entry.stale || entry.changed).map((entry) => ({ status: "warn", text: `${entry.name}: ${entry.stale ? t("obsoleta") : t`cambió lo que cita (${entry.changed.map((source) => source.path ?? source).join(", ")})`}` })),
-    value.budget?.state === "core-omitted" ? { status: "warn", text: value.budget.means } : null,
+    ["core-omitted", "nearly-full"].includes(value.budget?.state) ? { status: "warn", text: value.budget.means } : null,
     some(value.duplicates) ? { status: "warn", text: t`Entradas que se repiten: ${value.duplicates.map((group) => (Array.isArray(group) ? group.join(t(" y ")) : sentence(group))).join("; ")}` } : null],
   validate: (value) => [{ status: value.ok ? "ok" : "fail", text: value.ok ? t`El proyecto es válido${value.counts?.work_items ? `: ${plural(value.counts.work_items, "unit")}` : ""}` : t`El proyecto tiene ${plural(value.errors?.length ?? 0, "error", t("errores"))}` }],
   // Sus fallos y avisos están en los propios checks.

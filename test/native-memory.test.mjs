@@ -63,7 +63,7 @@ test("una nota que Claude guarda con Write queda en la memoria de Nilo, buscable
   assert.match(saved.after ?? saved.denied, /la nota despliegue-viernes quedó en la memoria/);
   assert.equal((await searchMemory({ project: data.root, query: "viernes despliega" })).results[0].name, "despliegue-viernes");
   const index = await readFile(memory(data.root, "MEMORY.md"), "utf8");
-  assert.equal(index.split("despliegue-viernes.md").length - 1, 1, "una sola línea");
+  assert.equal(index.split("\n- despliegue-viernes — ").length - 1, 1, "una sola línea");
   // Reescribirla conserva lo que la entrada sabía y él no repitió.
   await writeFile(join(data.root, "deploy.md"), "# Despliegue\n");
   await writeMemory({ project: data.root, name: "despliegue-viernes", description: "Los viernes no se despliega", type: "feedback", body: "El hecho.", paths: ["deploy.md"], core: true });
@@ -101,7 +101,7 @@ test("lo que memory:add rechaza se le rechaza a Claude, con lo que le falta, y n
 
 test("una nota con un secreto que llega por Bash no se entrega de ninguna forma hasta que se le quita", async (t) => {
   const data = await fixture(t);
-  await writeMemory({ project: data.root, name: "servidor", description: "El servidor de pruebas está en Fly", body: "Sí." });
+  await writeMemory({ project: data.root, name: "servidor", type: "feedback", description: "El servidor de pruebas está en Fly", body: "Sí." });
   await writeFile(memory(data.root, "acceso-fly.md"), nota({ name: "acceso-fly", description: "Acceso al servidor de Fly", type: "feedback", body: `Token ${SECRET}` }));
   const opened = await sessionHook({ project: data.root, host: "codex", env: data.env, checkUpdates: () => {}, input: { session_id: "S-BASH" } });
   assert.match(opened.hookSpecificOutput.additionalContext, /servidor/);

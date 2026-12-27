@@ -38,20 +38,19 @@ test("MEM2: la memoria guarda mil entradas sin tope y cada sesión recibe el nú
 
   const view = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
   assert.ok(view.split("\n").length - 1 <= MEMORY_INDEX_BUDGET.lines);
-  assert.ok(Buffer.byteLength(view, "utf8") <= MEMORY_INDEX_BUDGET.bytes);
-  assert.match(view, /^1003 entradas en 1 tema\./m);
-  const core = view.split("## Núcleo")[1].split("## Temas")[0].split("\n").filter((line) => line.startsWith("- ["));
+  assert.ok(view.length <= MEMORY_INDEX_BUDGET.chars);
+  assert.match(view, /^1003 entradas en 1 tema, /m);
+  const core = view.split("## Núcleo")[1].split("## Temas")[0].split("\n").filter((line) => line.startsWith("- "));
   // Lo fijado con --core va primero; las dos preferencias son del mismo día, así que van por nombre.
-  assert.deepEqual(core.map((line) => /\[([^\]]+)\]/.exec(line)[1]), ["fijada", "antigua", "preferencia"]);
+  assert.deepEqual(core.map((line) => /^- (\S+) — /.exec(line)[1]), ["fijada", "antigua", "preferencia"]);
   assert.match(view, /^- general: 1003 entradas$/m);
-  assert.match(view, /^Fuera de esta vista: \d+ entradas más\. Búscalas con `nilo memory:search "consulta"`\.$/m);
-  assert.doesNotMatch(view, /\[hecho-0777\]/, "una entrada que no es del núcleo y no cabe no va en la vista");
+  assert.doesNotMatch(view, /hecho-\d|Fuera de esta vista/, "una entrada que no es del núcleo no va en la vista, y no es algo que falte");
   assert.deepEqual((await searchMemory({ project: root, query: "puerto panel" })).results.map((entry) => entry.name), ["hecho-0777"]);
   assert.match(await memoryContext(root), /Memoria del proyecto/);
   assert.equal(await memoryCuration(root, { scanChanged: false }), null, "el tamaño no es trabajo pendiente");
 });
 
-test("MEM2: el núcleo va fijadas, preferencias y propietario, las más recientes primero; upgrade rehace la vista con esta forma", async (t) => {
+test("MEM2 y ME3: el núcleo va fijadas, propietario y preferencias, las más recientes primero; upgrade rehace la vista con esta forma", async (t) => {
   const root = await fixture(t);
   const day = (date) => () => new Date(`${date}T12:00:00Z`);
   await writeMemory({ project: root, name: "usuario", description: "Quién es el propietario", type: "user", body: "x", now: day("2026-12-03") });
@@ -60,9 +59,9 @@ test("MEM2: el núcleo va fijadas, preferencias y propietario, las más reciente
   await writeMemory({ project: root, name: "fijada", description: "Fijada al núcleo", type: "reference", body: "x", core: true, now: day("2026-11-01") });
   await writeMemory({ project: root, name: "suelta", description: "Un dato del proyecto", type: "project", body: "x", now: day("2026-12-05") });
   const view = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
-  const names = (section) => view.split(`## ${section}`)[1].split("## ")[0].split("\n").filter((line) => line.startsWith("- [")).map((line) => /\[([^\]]+)\]/.exec(line)[1]);
-  assert.deepEqual(names("Núcleo"), ["fijada", "pref-nueva", "pref-vieja", "usuario"]);
-  assert.deepEqual(names("Otras entradas"), ["suelta"]);
+  const names = (section) => view.split(`## ${section}`)[1].split("## ")[0].split("\n").filter((line) => line.startsWith("- ")).map((line) => /^- (\S+) — /.exec(line)[1]);
+  assert.deepEqual(names("Núcleo"), ["fijada", "usuario", "pref-nueva", "pref-vieja"]);
+  assert.doesNotMatch(view, /suelta/);
   assert.match(await readFile(join(memoryDir(root), "fijada.md"), "utf8"), /\n {2}core: true\n(?:[\s\S]*\n)? {2}updated: "2026-11-01"\n---/);
 
   // Una instalación de 1.3.0 tenía MEMORY.md con una línea por entrada: upgrade la rehace con la vista.

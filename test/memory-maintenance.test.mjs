@@ -54,7 +54,7 @@ test("el informe mide el índice real incluso si difiere de la vista derivada", 
   const result = await prepareMemoryReview({ project: root });
   assert.equal(result.index_before.bytes, Buffer.byteLength("editado\n"));
   assert.equal(result.index_before.lines, 1);
-  assert.notEqual(result.index_budget_before.bytes, result.index_before.bytes);
+  assert.notEqual(result.index_budget_before.chars, result.index_before.bytes);
 });
 
 test("una memoria demasiado grande se informa como no revisada en lugar de enviar un contexto truncado", async (t) => {
@@ -181,8 +181,8 @@ test("no aplica un juicio basado en un original cambiado desde la preparación",
 
 test("una equivalencia revisada conserva las dos memorias y produce un índice coherente", async (t) => {
   const root = await fixture(t);
-  await writeMemory({ project: root, name: "primero", description: "Destino del servicio", body: "El servicio se despliega en Fly." });
-  await writeMemory({ project: root, name: "segundo", description: "Servicio desplegado", body: "El servicio se despliega en Fly, tras las pruebas." });
+  await writeMemory({ project: root, name: "primero", core: true, description: "Destino del servicio", body: "El servicio se despliega en Fly." });
+  await writeMemory({ project: root, name: "segundo", core: true, description: "Servicio desplegado", body: "El servicio se despliega en Fly, tras las pruebas." });
   const review = await prepareMemoryReview({ project: root });
   const result = await finishMemoryReview({ project: root, response: { review_id: review.id, reviews: [{ names: review.candidates[0].names,
     decision: "merge", reason: "Ambas describen el mismo destino; conservo la condición de las pruebas" }] } });
@@ -272,8 +272,8 @@ test("el formato de proveedor se lee pero no se pierde ningún metadato no inter
 
 test("una muestra mixta informa fusiones, contradicciones, medidas reales y tokens desconocidos", async (t) => {
   const root = await fixture(t);
-  await writeMemory({ project: root, name: "despliegue-a", description: "Destino plataforma despliegue", body: "La plataforma despliega producción en Fly." });
-  await writeMemory({ project: root, name: "despliegue-b", description: "Plataforma de producción", body: "La plataforma despliega producción en Fly.\n\nRequiere pruebas aprobadas." });
+  await writeMemory({ project: root, name: "despliegue-a", core: true, description: "Destino plataforma despliegue", body: "La plataforma despliega producción en Fly." });
+  await writeMemory({ project: root, name: "despliegue-b", core: true, description: "Plataforma de producción", body: "La plataforma despliega producción en Fly.\n\nRequiere pruebas aprobadas." });
   await writeMemory({ project: root, name: "pagos-a", description: "Frecuencia facturación", type: "feedback", body: "La facturación semanal está habilitada." });
   await writeMemory({ project: root, name: "pagos-b", description: "Facturación y frecuencia", type: "feedback", body: "La facturación semanal está deshabilitada." });
   const review = await prepareMemoryReview({ project: root });
@@ -356,8 +356,8 @@ test("una interrupción entre una salida y el índice termina ambas sin borrar l
   const first = await readFile(join(directory, "primero.md"), "utf8");
   const plan = { id: "test-parcial", inputs: [{ file: "primero.md", sha256: sha256(first) }], output: { file: "primero.md", text: first.replace("Fly", "Render") } };
   await assert.rejects(applyMemoryTransaction(root, plan, { afterInstall: () => { throw new Error("interrupción"); }, rollbackOnError: false }), /interrupción/);
-  const snapshot = await memorySnapshot(root);
-  assert.match(snapshot.context, /primero/);
+  assert.match((await memorySnapshot(root)).context, /^1 entrada /m);
+  assert.deepEqual((await readMemory(root)).map((entry) => entry.name), ["primero"]);
   assert.match(await readFile(join(directory, "primero.md"), "utf8"), /Render/);
 });
 
@@ -463,7 +463,8 @@ test("un original cambiado antes de instalar salidas se recupera y actualiza el 
     }
   } }), /interrupción/);
   assert.equal(await readFile(join(directory, "primero.md"), "utf8"), "escritura retenida\n");
-  assert.match((await memorySnapshot(root)).context, /escritura retenida/);
+  await memorySnapshot(root);
+  assert.match(JSON.stringify(await readMemory(root)), /escritura retenida/);
 });
 
 test("una escritura de Nilo concurrente espera la transacción y conserva ambos cambios", async (t) => {
@@ -480,8 +481,7 @@ test("una escritura de Nilo concurrente espera la transacción y conserva ambos 
   const concurrent = writeMemory({ project: root, name: "segundo", description: "Pruebas", body: "node --test" });
   release();
   await Promise.all([transaction, concurrent]);
-  const snapshot = await memorySnapshot(root);
-  assert.match(snapshot.context, /primero/);
-  assert.match(snapshot.context, /segundo/);
+  assert.match((await memorySnapshot(root)).context, /^2 entradas /m);
+  assert.deepEqual((await readMemory(root)).map((entry) => entry.name), ["primero", "segundo"]);
   assert.match(await readFile(join(directory, "primero.md"), "utf8"), /Render/);
 });

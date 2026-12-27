@@ -68,27 +68,27 @@ test("la revisión de fuentes respeta el presupuesto y declara lo que no alcanz�
 test("memory:add escribe un hecho por fichero con sus fuentes y su hash, y una línea por entrada en MEMORY.md", async (t) => {
   const root = await fixture(t);
   const written = await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega: fly desde src/deploy.mjs",
-    type: "project", body: "El servicio se despliega en Fly con `npm run deploy`.", paths: ["src/deploy.mjs", "./package.json"] });
+    type: "project", core: true, body: "El servicio se despliega en Fly con `npm run deploy`.", paths: ["src/deploy.mjs", "./package.json"] });
   assert.equal(written.status, "created");
   assert.deepEqual(written.entry.sources, [{ path: "src/deploy.mjs", sha256: hash("export const target = 'fly';\n") },
     { path: "package.json", sha256: hash("{\"name\":\"memoria\"}\n") }]);
 
   const text = await readFile(join(memoryDir(root), "despliegue.md"), "utf8");
-  assert.match(text, /^---\nname: despliegue\ndescription: "Cómo se despliega: fly desde src\/deploy\.mjs"\nmetadata:\n {2}type: project\n {2}sources:\n/);
+  assert.match(text, /^---\nname: despliegue\ndescription: "Cómo se despliega: fly desde src\/deploy\.mjs"\nmetadata:\n {2}type: project\n {2}core: true\n {2}sources:\n/);
   const [entry] = await readMemory(root);
   assert.deepEqual({ name: entry.name, type: entry.type, sources: entry.sources, stale: entry.stale },
     { name: "despliegue", type: "project", sources: written.entry.sources, stale: null });
   assert.equal(renderMemoryEntry(entry), text, "leer y volver a escribir no cambia el fichero");
 
   const index = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
-  assert.match(index, /^- \[despliegue\]\(despliegue\.md\) — Cómo se despliega: fly desde src\/deploy\.mjs$/m);
-  assert.equal(index.split("\n").filter((line) => line.startsWith("- [")).length, 1);
+  assert.match(index, /^- despliegue — Cómo se despliega: fly desde src\/deploy\.mjs$/m);
+  assert.equal(index.split("\n").filter((line) => line.startsWith("- despliegue — ")).length, 1);
 
   // Reescribirla con el mismo nombre la actualiza: un solo fichero, una sola línea.
-  const again = await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega el servicio", body: "Con Fly.", paths: [] });
+  const again = await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega el servicio", core: true, body: "Con Fly.", paths: [] });
   assert.equal(again.status, "updated");
   assert.deepEqual((await readdir(memoryDir(root))).sort(), ["MEMORY.md", "despliegue.md"]);
-  assert.equal((await readFile(join(memoryDir(root), "MEMORY.md"), "utf8")).split("\n").filter((line) => line.startsWith("- [")).length, 1);
+  assert.equal((await readFile(join(memoryDir(root), "MEMORY.md"), "utf8")).split("\n").filter((line) => line.startsWith("- despliegue — ")).length, 1);
 });
 
 test("una entrada escrita por el proveedor, sin fuentes ni frontmatter de Nilo, se lee igual y entra en el índice", async (t) => {
@@ -103,8 +103,8 @@ test("una entrada escrita por el proveedor, sin fuentes ni frontmatter de Nilo, 
     ["pruebas", "project", "Las pruebas corren con node --test"],
     ["suelta", null, "Notas sin frontmatter"]]);
   const index = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
-  assert.match(index, /\[preferencias\]\(preferencias\.md\)/);
-  assert.match(index, /\[suelta\]\(suelta\.md\) — Notas sin frontmatter/);
+  assert.match(index, /^- preferencias — /m);
+  assert.match(index, /^3 entradas /m);
 });
 
 test("el frontmatter se lee con listas bajo metadata y bajo la raíz", () => {
@@ -139,22 +139,21 @@ test("memory:add rechaza secretos, fuentes sensibles o ajenas y descripciones re
   const status = await memoryStatus({ project: root });
   assert.equal(status.entries.length, MEMORY_INDEX_BUDGET.lines + 51);
   assert.equal(status.budget.within, true);
-  assert.ok(status.budget.lines <= MEMORY_INDEX_BUDGET.lines && status.budget.bytes <= MEMORY_INDEX_BUDGET.bytes);
-  assert.ok(status.budget.omitted.entries > 0, "lo que no cabe se cuenta, no se pierde");
-  // LM1 (1.8.0): llena es lo normal, y el dato lo dice en vez de parecer una cuota al límite.
-  assert.deepEqual([status.budget.state, /es lo normal.*No hay que hacer nada/.test(status.budget.means)], ["full", true]);
-  assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /Fuera de esta vista: \d+ entradas más/);
+  assert.ok(status.budget.lines <= MEMORY_INDEX_BUDGET.lines && status.budget.chars <= MEMORY_INDEX_BUDGET.chars);
+  // LM1 (1.8.0): una memoria grande es lo normal, y el dato lo dice en vez de parecer una cuota al límite.
+  assert.deepEqual([status.budget.state, /llega entero.*se busca/.test(status.budget.means)], ["fits", true]);
 });
 
-test("LM1: la medida de la vista dice si cabe entera, si está llena o si el núcleo no cabe, y sólo lo último pide algo", () => {
+test("LM1 y ME3: la medida de la vista dice si lo esencial cabe, si está a punto de no caber o si no cabe, y sólo entonces pide algo", () => {
   const entries = (count, core) => Array.from({ length: count }, (_, index) => ({ name: `e-${index}`, file: `e-${index}.md`, topic: "tema", type: core ? "feedback" : "project",
     description: `Entrada ${index} ${"x".repeat(120)}`, sources: [], core }));
-  for (const [list, state, means] of [[entries(3, false), "whole", /lleva la memoria entera/], [entries(300, false), "full", /es lo normal/], [entries(300, true), "core-omitted", /\d+ de las 300 entradas del núcleo.*junta o reescribe/]]) {
+  for (const [list, state, means] of [[entries(3, false), "fits", /llega entero/], [entries(300, false), "fits", /llega entero/], [entries(45, true), "nearly-full", /ocupa ya \d+ de los \d+.*--topic/],
+    [entries(300, true), "core-omitted", /\d+ de las 300 entradas del núcleo.*--topic/]]) {
     const budget = indexBudget(list);
     assert.equal(budget.state, state);
     assert.match(budget.means, means);
     assert.equal(budget.within, true, "por esto no bastaba: es verdad en los tres");
-    assert.equal(/junta o reescribe/.test(budget.means), state === "core-omitted");
+    assert.equal(/junta/.test(budget.means), state !== "fits");
   }
 });
 
@@ -181,7 +180,7 @@ test("memory:list dice qué fuentes cambiaron, las entradas duplicadas y el pres
 test("markStaleMemory marca sólo las entradas cuyas fuentes del commit cambiaron, en su fichero y en el índice", async (t) => {
   const root = await fixture(t);
   await writeFile(join(root, "src", "otro.mjs"), "export const x = 1;\n", "utf8");
-  await writeMemory({ project: root, name: "despliegue", description: "Cómo se despliega", body: "Fly", paths: ["src/deploy.mjs", "package.json"] });
+  await writeMemory({ project: root, name: "despliegue", core: true, description: "Cómo se despliega", body: "Fly", paths: ["src/deploy.mjs", "package.json"] });
   await writeMemory({ project: root, name: "paquete", description: "El nombre del paquete", body: "memoria", paths: ["package.json"] });
   await writeMemory({ project: root, name: "otro", description: "Lo que exporta otro", body: "x", paths: ["src/otro.mjs"] });
   await writeFile(join(root, "src", "deploy.mjs"), "export const target = 'render';\n", "utf8");
@@ -195,8 +194,8 @@ test("markStaleMemory marca sólo las entradas cuyas fuentes del commit cambiaro
   assert.equal(entries.paquete.stale, null);
   assert.equal(entries.otro.stale, null, "lo que no commiteó el flujo no lo marca el curador; memory:list lo dice como changed");
   const index = await readFile(join(memoryDir(root), "MEMORY.md"), "utf8");
-  assert.match(index, /^- \[despliegue\]\(despliegue\.md\) — Cómo se despliega · OBSOLETA/m);
-  assert.doesNotMatch(index, /\[paquete\][^\n]*OBSOLETA/);
+  assert.match(index, /^- despliegue — Cómo se despliega · OBSOLETA/m);
+  assert.doesNotMatch(index, /paquete[^\n]*OBSOLETA/);
   assert.deepEqual(await markStaleMemory(root, []), [], "sin rutas no lee nada");
 
   const curation = await memoryCuration(root);
@@ -219,7 +218,7 @@ test("descripciones iguales se revisan sin asumir equivalencia; memory:remove si
   assert.equal((await memoryMaintenanceStatus(root)).step.command, "nilo memory:review");
   const removed = await removeMemory({ project: root, name: "dos" });
   assert.equal(removed.status, "removed");
-  assert.doesNotMatch(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /\[dos\]/);
+  assert.doesNotMatch(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /^2 entradas/m);
   assert.equal(await memoryCuration(root), null);
   await assert.rejects(removeMemory({ project: root, name: "dos" }), /MEMORY-NOT-FOUND/);
 

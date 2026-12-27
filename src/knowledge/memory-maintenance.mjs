@@ -1,5 +1,5 @@
 import { t } from "#core/texts";
-import { scanChangedSources } from "#knowledge/entry-files";
+import { TOPIC, scanChangedSources } from "#knowledge/entry-files";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -7,7 +7,7 @@ import { sha256, writeJsonAtomic } from "#core/json";
 import { withLock } from "#core/lock";
 import { containsSensitiveMaterial, SENSITIVE_NAMES } from "#core/untrusted-text";
 import { harnessPaths, resolveProject } from "#core/paths";
-import { MEMORY_TYPES, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, withMemoryNeighbors } from "#knowledge/memory";
+import { EVERYWHERE, MEMORY_TYPES, essentialMemory, indexBudget, memoryEntries, memoryPaths, parseMemoryEntry, renderMemoryEntry, withMemoryNeighbors } from "#knowledge/memory";
 import { memoryReviewCandidates, memoryReviewFingerprint, rememberJudged } from "#knowledge/memory-review";
 import { applyMemoryTransaction, recoverMemoryTransaction } from "#knowledge/memory-transaction";
 import { maintenanceDir, pendingMemoryReview, readOptional, reviewPath, statePath } from "#knowledge/memory-maintenance-status";
@@ -43,6 +43,23 @@ export function memoryReviewBrief(review) {
   return { ...review, originals: (review.originals ?? []).map(({ body: _body, ...original }) => original) };
 }
 
+const essentialSize = (budget) => (budget?.core ? { entries: budget.core.total, chars: budget.core.chars ?? null } : null);
+
+/** Desde qué parte de su sitio ocupada se pregunta por el tema de las reglas, y cuántas por revisión (ME3, 1.8.2). */
+const RULES_FROM = 0.5;
+const MAX_RULES = 20;
+/**
+ * Las reglas que llegan a toda sesión y quizá sólo valgan en un tema: se propone el que dicen sus fuentes, y decide quien revisa.
+ * Una vez por contenido, y sólo si lo esencial empieza a pesar: en una memoria pequeña no hay nada que ganar.
+ */
+function rulesToPlace(entries, budget, judged = {}) {
+  if (budget.core.chars < budget.core.max_chars * RULES_FROM) return [];
+  return entries.filter((entry) => essentialMemory(entry) && entry.type === "feedback" && !entry.core && judged[entry.name] !== entry.sha256)
+    .map((entry) => ({ name: entry.name, description: entry.description, file: entry.file, sha256: entry.sha256,
+      suggested_topic: EVERYWHERE.includes(entry.topic) ? null : entry.topic }))
+    .sort((left, right) => Number(right.suggested_topic !== null) - Number(left.suggested_topic !== null)).slice(0, MAX_RULES);
+}
+
 function reviewSummary(review) {
   return { entries_examined: review.coverage.entries_examined,
     entries_judged: new Set((review.judgments ?? []).flatMap((item) => item.names)).size,
@@ -50,7 +67,10 @@ function reviewSummary(review) {
     sources_changed: new Set(review.coverage.sources.changed.flatMap((entry) => entry.sources)).size, source_references_unchecked: review.coverage.sources.unchecked,
     sources_changed_during_review: new Set((review.source_verification?.changed ?? []).flatMap((entry) => entry.sources)).size,
     source_references_unchecked_during_review: review.source_verification?.unchecked ?? 0,
-    recovery_command: review.merges?.length ? `nilo memory:review:restore --id ${review.id}` : null };
+    topics_set: review.topics?.length ?? 0,
+    // Lo que se paga en cada sesión, antes y después (ME3, 1.8.2): una revisión que no lo reduce no sirvió.
+    essential: { before: essentialSize(review.index_budget_before), after: essentialSize(review.index_budget_after ?? review.index_budget_before) },
+    recovery_command: review.merges?.length || review.topics?.length ? `nilo memory:review:restore --id ${review.id}` : null };
 }
 
 export async function memoryReviewHistory({ project = "." } = {}) {
@@ -141,7 +161,7 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     const observed = sourceObservations(previous?.source_observed, scan);
     // Una entrada con una fuente cambiada se vuelve a juzgar con sus vecinas hasta que una revisión termine.
     const sourcesChanged = [...new Set([...(previous?.source_changed_names ?? []), ...observed.names])];
-    const candidates = await withMemoryNeighbors(root, (neighbors) => memoryReviewCandidates(entries, { neighbors, sourcesChanged,
+    const candidates = await withMemoryNeighbors(root, (neighbors) => memoryReviewCandidates(entries, { neighbors, sourcesChanged, essential: essentialMemory,
       cursor: previous?.candidate_cursor ?? 0, since: previous?.candidates_since ?? null, judged: previous?.judged ?? {} }));
     const round = roundCoverage(previous?.round, candidates, now());
     const byName = new Map(entries.map((entry) => [entry.name, entry]));
@@ -177,14 +197,16 @@ export async function prepareMemoryReview({ project = ".", now = () => new Date(
     }
     const originals = [...originalsByName.values()];
     const id = randomUUID();
-    const completed = selectedPairs.length === 0;
+    const budgetBefore = indexBudget(entries);
+    const rules = rulesToPlace(entries, budgetBefore, previous?.topics_judged);
+    const completed = selectedPairs.length === 0 && rules.length === 0;
     const indexBefore = await measureMemoryIndex(root);
     const review = { id, status: completed ? "completed" : "awaiting_review", started_at: now().toISOString(),
-      fingerprint: memoryReviewFingerprint(entries), entries_total: entries.length, candidates: selectedPairs,
+      fingerprint: memoryReviewFingerprint(entries), entries_total: entries.length, candidates: selectedPairs, ...(rules.length ? { rules } : {}),
       coverage: { entries_examined: candidates.entries_examined, entries_changed: candidates.entries_changed, round,
         truncated: candidates.truncated || skippedPairs > 0, skipped_pairs: skippedPairs, skipped_reasons: skippedReasons,
         candidate_bytes: selectedBytes, sources: scan }, originals,
-      index_before: indexBefore, index_budget_before: indexBudget(entries), index_after: completed ? indexBefore : null,
+      index_before: indexBefore, index_budget_before: budgetBefore, index_after: completed ? indexBefore : null,
       usage: { processing_ms: Date.now() - started, elapsed_ms: Date.now() - started, tokens: null, cost: null },
       ...(completed ? { completed_at: now().toISOString(), fingerprint_after: memoryReviewFingerprint(entries), merges: [], doubts: [] } : {}) };
     if (completed) review.summary = reviewSummary(review);
@@ -229,6 +251,17 @@ function validateResponse(review, response) {
   return response.reviews;
 }
 
+/** El tema de cada regla propuesta, o `null` si vale para todo el proyecto: una respuesta por regla. */
+function validateTopics(review, response) {
+  const rules = review.rules ?? [];
+  const topics = response.topics ?? [];
+  if (!Array.isArray(topics) || topics.length !== rules.length || new Set(topics.map((item) => item?.name)).size !== rules.length
+    || topics.some((item) => !rules.some((rule) => rule.name === item?.name) || (item.topic !== null && (typeof item.topic !== "string" || !TOPIC.test(item.topic))))) {
+    throw new Error(t("MEMORY-REVIEW-RESPONSE: `topics` lleva una respuesta por cada regla de `rules`: su tema en minúsculas, o null si vale para todo el proyecto"));
+  }
+  return topics.filter((item) => item.topic !== null && !EVERYWHERE.includes(item.topic));
+}
+
 function mergedEntry(originals) {
   const [first] = originals;
   const description = [...new Set(originals.map((entry) => entry.description))].join("; ");
@@ -265,6 +298,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
     const review = await pendingMemoryReview(root);
     if (!review) throw new Error(t("MEMORY-REVIEW-NOT-PENDING: no hay revisión pendiente"));
     let judgments = validateResponse(review, response);
+    const chosenTopics = validateTopics(review, response);
     await recoverMemoryTransaction(root);
     const receipt = review.transaction_id ? await readOptional(join(maintenanceDir(root), "transactions", review.transaction_id, "committed.json")) : null;
     if (receipt) judgments = review.judgments;
@@ -278,6 +312,7 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
       }
     }
     let merges = receipt ? review.planned_merges : [];
+    let topics = receipt ? review.planned_topics ?? [] : [];
     let extraDoubts = receipt ? review.extra_doubts : [];
     let verification = receipt ? review.source_verification : null;
     if (!receipt) {
@@ -301,15 +336,25 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
         outputs.push({ file: pair[0].file, text });
         merges.push({ names: judgment.names, file: pair[0].file, sha256: sha256(text), reason: judgment.reason });
       }
+      for (const { name, topic } of chosenTopics) {
+        const rule = review.rules.find((item) => item.name === name);
+        if (used.has(name)) continue; // Se unió con otra en esta misma revisión: la siguiente pregunta por la que queda.
+        const text = await readFile(join(memoryPaths(root).directory, rule.file), "utf8").catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+        if (text === null || sha256(text) !== rule.sha256) throw new Error(t`MEMORY-REVIEW-CHANGED: ${rule.file} cambió durante la revisión; no se aplicó`);
+        const placed = renderMemoryEntry({ ...parseMemoryEntry(text, rule.file), topic });
+        inputs.push({ file: rule.file, sha256: rule.sha256 });
+        outputs.push({ file: rule.file, text: placed });
+        topics.push({ name, topic, file: rule.file, sha256: sha256(placed), original: text });
+      }
       if (inputs.length) {
         const transactionId = randomUUID();
-        Object.assign(review, { status: "applying", transaction_id: transactionId, planned_merges: merges, extra_doubts: extraDoubts, source_verification: verification, judgments });
+        Object.assign(review, { status: "applying", transaction_id: transactionId, planned_merges: merges, planned_topics: topics, extra_doubts: extraDoubts, source_verification: verification, judgments });
         await writeJsonAtomic(reviewPath(root, review.id), review);
         await applyMemoryTransaction(root, { id: transactionId, inputs, outputs });
       }
     }
     const entries = await memoryEntries(root);
-    const result = { ...review, status: "completed", completed_at: now().toISOString(), merges,
+    const result = { ...review, status: "completed", completed_at: now().toISOString(), merges, ...(topics.length ? { topics } : {}),
       doubts: [...judgments.filter((judgment) => judgment.decision !== "merge" && judgment.decision !== "distinct"), ...extraDoubts],
       index_after: await measureMemoryIndex(root), index_budget_after: indexBudget(entries), fingerprint_after: memoryReviewFingerprint(entries), source_verification: verification, judgments,
       usage: { ...review.usage, processing_ms: (review.usage.processing_ms ?? 0) + Date.now() - processingStarted,
@@ -323,7 +368,8 @@ export async function finishMemoryReview({ project = ".", response, now = () => 
       .map((judgment) => { const names = [...judgment.names].sort((a, b) => a.localeCompare(b)); return { names, sha256: names.map((name) => hashes.get(name)) }; });
     const { pair_cursor: _retired, ...kept } = state ?? {};
     await writeJsonAtomic(statePath(root), { ...kept, pending: null, source_pending: false, source_changed_names: [], reviewed_at: result.completed_at,
-      fingerprint: memoryReviewFingerprint(entries), last_review: review.id, judged: rememberJudged(state?.judged, judged) });
+      fingerprint: memoryReviewFingerprint(entries), last_review: review.id, judged: rememberJudged(state?.judged, judged),
+      topics_judged: { ...(state?.topics_judged ?? {}), ...Object.fromEntries((review.rules ?? []).filter((rule) => !merged.has(rule.name)).map((rule) => [rule.name, rule.sha256])) } });
     return publicReview(result);
   });
 }
@@ -353,7 +399,7 @@ export async function restoreMemoryReview({ project = ".", id, now = () => new D
     const review = await readOptional(reviewPath(root, id));
     if (!review || !["completed", "restored"].includes(review.status)) throw new Error(t("MEMORY-REVIEW-NOT-FOUND: no hay revisión terminada con ese identificador"));
     if (review.status === "restored") return publicReview(review);
-    if (!review.merges?.length) throw new Error(t("MEMORY-REVIEW-NO-MERGES: la revisión no fusionó memorias"));
+    if (!review.merges?.length && !review.topics?.length) throw new Error(t("MEMORY-REVIEW-NO-MERGES: la revisión no cambió ninguna memoria"));
     for (const original of review.originals) verifyOriginal(original);
     if (await pendingMemoryReview(root)) throw new Error(t("MEMORY-REVIEW-PENDING: termina la revisión pendiente antes de restaurar"));
     await recoverMemoryTransaction(root);
@@ -368,6 +414,10 @@ export async function restoreMemoryReview({ project = ".", id, now = () => new D
           inputs.push({ file: original.file, sha256: original.file === merge.file ? merge.sha256 : null });
           outputs.push({ file: original.file, text: original.text });
         }
+      }
+      for (const placed of review.topics ?? []) {
+        inputs.push({ file: placed.file, sha256: placed.sha256 });
+        outputs.push({ file: placed.file, text: placed.original });
       }
       const transactionId = `restore-${randomUUID()}`;
       review.restore_transaction_id = transactionId;

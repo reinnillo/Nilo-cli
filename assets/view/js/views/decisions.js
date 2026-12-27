@@ -130,12 +130,11 @@ function memorySection(memory) {
         <p class="small">${esc(item.description)}</p>
         <div class="row muted small">${plural(item.sources, t("fuente"), t("fuentes"))}<span class="spacer"></span>${sourceLink(item.file)}</div>
       </article>`).join("")}</div></div>`).join("");
-  const use = percent(budget.lines, budget.max_lines);
   return `<section class="card section" data-section="memory">
     <div class="card-head"><h2>${t("Lo que Nilo recuerda")}</h2><span class="badge soft">${entries.length}</span><span class="spacer"></span>
-      <span class="small ${budget.within ? "muted" : "over"}" title="${esc(t`${budget.bytes} de ${budget.max_bytes} bytes`)}">${t`índice: ${budget.lines} de ${budget.max_lines} líneas`}</span></div>
-    ${stackedBar([{ value: budget.lines, cls: budget.within ? "seg-active" : "seg-blocked", label: t("Líneas del índice") }], Math.max(budget.max_lines, budget.lines), { size: "thin" })}
-    ${use >= 80 ? t('<p class="muted small">El índice se acerca a su tope: toca consolidar memorias.</p>') : ""}
+      <span class="small ${budget.omitted.core ? "over" : "muted"}" title="${esc(budget.means)}">${t`lo que recibe toda sesión: ${budget.core.chars} de ${budget.core.max_chars} caracteres`}</span></div>
+    ${stackedBar([{ value: budget.core.chars, cls: budget.omitted.core ? "seg-blocked" : "seg-active", label: t("Lo que recibe toda sesión") }], budget.core.max_chars, { size: "thin" })}
+    ${budget.state === "fits" ? "" : `<p class="muted small">${esc(budget.means)}</p>`}
     ${cards || t('<div class="empty section">Nilo todavía no guardó memorias</div>')}
   </section>`;
 }

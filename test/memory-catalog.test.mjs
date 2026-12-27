@@ -49,7 +49,7 @@ async function entryReads(root, operation) {
 
 test("next, memory:add y markStaleMemory no abren los ficheros de entrada que no necesitan", async (t) => {
   const root = await fixture(t, 150);
-  await writeMemory({ project: root, name: "despliegue", description: "Destino del despliegue", body: "Se despliega en Fly.", paths: ["src/deploy.mjs"] });
+  await writeMemory({ project: root, name: "despliegue", core: true, description: "Destino del despliegue", body: "Se despliega en Fly.", paths: ["src/deploy.mjs"] });
   await memoryEntries(root);
 
   assert.deepEqual(await entryReads(root, () => nextAction({ project: root })), []);
@@ -60,7 +60,7 @@ test("next, memory:add y markStaleMemory no abren los ficheros de entrada que no
   const opened = await entryReads(root, async () => { marked = await markStaleMemory(root, ["src/deploy.mjs"]); });
   assert.deepEqual(marked, ["despliegue"]);
   assert.deepEqual([...new Set(opened)], ["despliegue.md"]);
-  assert.match((await memorySnapshot(root)).context, /despliegue\.md\) — Destino del despliegue · OBSOLETA/);
+  assert.match((await memorySnapshot(root)).context, /^- despliegue — Destino del despliegue · OBSOLETA/m);
 });
 
 test("lo que cambia fuera de Nilo se ve en la siguiente lectura, y un catálogo perdido o roto se rehace", async (t) => {
@@ -148,6 +148,6 @@ test("AL1: un catálogo cortado a medias se rehace, y lo que cambia fuera de Nil
   const seen = async () => (await memoryEntries(root)).find((entry) => entry.name === "hecho-300").description === "Editado a mano";
   const now = Date.now; const start = now();
   try { let found = false; for (let step = 0; step < total && !found; step += 1) { Date.now = () => start + step * 1000; found = await seen(); } assert.ok(found); } finally { Date.now = now; }
-  assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /hecho-\d{3}/);
-  assert.match((await memorySnapshot(root)).context, /## Núcleo\n\n- \[hecho-300\]\(hecho-300\.md\) — Editado a mano/);
+  assert.match(await readFile(join(memoryDir(root), "MEMORY.md"), "utf8"), /^600 entradas /m);
+  assert.match((await memorySnapshot(root)).context, /## Núcleo\n\n- hecho-300 — Editado a mano/);
 });

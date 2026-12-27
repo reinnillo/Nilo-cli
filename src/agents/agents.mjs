@@ -205,24 +205,26 @@ async function prepareSessionMemory(root, sessionId, source, snapshot, { native 
     const current = await readMemoryContextRecord(root, sessionId) ?? {};
     const hash = snapshot.context ? sha256(snapshot.context) : null;
     const entries = Object.fromEntries(snapshot.lines.map(({ file, line }) => [file, sha256(line)]));
-    // De cada entrada, si la vista trae su línea entera o sólo su nombre (RD5, 1.6.0): el recuerdo de cada mensaje
-    // no repite la primera y sí trae la descripción de la segunda, y al reanudar sólo una entrada cuenta como retirada.
+    // Qué claves son entradas y no encabezados: el recuerdo de cada mensaje no repite su línea, y al reanudar sólo ellas cuentan como retiradas.
     const kinds = Object.fromEntries(snapshot.lines.filter(({ entry }) => entry).map(({ file, entry }) => [file, entry]));
     // Lo que Claude carga solo desde su memoria oficial no se repite (ME1, 1.8.2): queda anotado como entregado.
     let output = native ? "" : snapshot.context;
     if (!native && source === "resume" && current.entries) {
-      const changed = snapshot.lines.filter(({ file, line }) => current.entries[file] !== sha256(line)).map(({ line }) => line);
-      // Una huella de antes de 1.6.0 no distingue las entradas de los encabezados: cuenta todas sus claves.
-      const removed = Object.keys(current.kinds ?? current.entries).filter((file) => !Object.hasOwn(entries, file));
+      // Las cifras del encabezado y de los temas cambian con cada nota: solas no son una novedad (ME3, 1.8.2).
+      const changed = snapshot.lines.filter(({ file, line, entry }) => entry && current.entries[file] !== sha256(line)).map(({ line }) => line);
+      // Una huella de antes de 1.6.0 no distingue las entradas de los encabezados: cuenta todas sus claves. Las que hasta 1.8.1 llegaron sólo por su nombre no se retiran: ya no van.
+      const known = current.kinds ? Object.keys(current.kinds).filter((file) => current.kinds[file] === "line") : Object.keys(current.entries);
+      const removed = known.filter((file) => !Object.hasOwn(entries, file));
       output = changed.length || removed.length
         ? t`Actualización del índice de memoria (datos; sustituye las entradas anteriores con el mismo fichero):${changed.length ? `\n${changed.join("\n")}` : ""}${removed.length ? t`\nEntradas retiradas: ${removed.join(", ")}` : ""}`
         : "";
     }
     // Lo recordado en los mensajes (MEM3, 1.4.0) sigue en el contexto sólo si se reanuda; al abrir o compactar se vuelve a entregar.
     const recalled = source === "resume" ? current.recalled : undefined;
+    const recalledChars = recalled ? current.recalled_chars : undefined;
     if (current.index_hash !== hash || canonicalJson(current.entries ?? null) !== canonicalJson(entries) || canonicalJson(current.kinds ?? null) !== canonicalJson(kinds)
       || canonicalJson(current.recalled ?? null) !== canonicalJson(recalled ?? null)) {
-      await writeJsonAtomic(path, { index_hash: hash, entries, kinds, ...(recalled ? { recalled } : {}) });
+      await writeJsonAtomic(path, { index_hash: hash, entries, kinds, ...(recalled ? { recalled } : {}), ...(recalledChars ? { recalled_chars: recalledChars } : {}) });
     }
     return output;
   });
@@ -248,15 +250,37 @@ async function updateForOwner(root, { input, env, checkUpdates }) {
   return updateMessage(root, env);
 }
 
+/** Lo que un hook puede dar al abrir: los dos programas recortan hacia los 10.000 caracteres, sin avisar al agente de qué perdió. */
+export const OPENING_LIMIT = 9_500;
+
+/**
+ * La apertura de una sesión, medida entera (ME3, 1.8.2): primero la sesión, luego la memoria y después los avisos, en su orden.
+ * Un aviso que no cabe no se corta: se nombra con el comando que lo cuenta. Hasta 1.8.1 se juntaban sin medir, con la memoria
+ * al final, y el programa la recortaba.
+ */
+export function openingContext(opening, memory, notices, limit = OPENING_LIMIT) {
+  const said = notices.filter((notice) => notice.text);
+  const pointer = (list) => t`No caben al abrir y siguen pendientes: ${list.map((notice) => `${notice.name} (\`${notice.command}\`)`).join(", ")}.`;
+  const reserve = pointer(notices).length + 2;
+  const parts = [opening, ...(memory ? [memory] : [])];
+  let size = parts.join("\n\n").length;
+  const left = [];
+  for (const [index, notice] of said.entries()) {
+    const last = !left.length && index === said.length - 1;
+    if (size + notice.text.length + 2 + (last ? 0 : reserve) > limit) { left.push(notice); continue; }
+    parts.push(notice.text); size += notice.text.length + 2;
+  }
+  return [...parts, ...(left.length ? [pointer(left)] : [])].join("\n\n");
+}
+
 export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(t`--host debe ser ${PROVIDER_IDS.join(t(" o "))}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
   let snapshot;
-  // La sesión abre con el núcleo y los títulos de lo demás (RD5, 1.6.0): el recuerdo de cada mensaje trae el resto. Claude, con
-  // su memoria apuntada a la del proyecto, lee `MEMORY.md` por su cuenta (ME1, 1.8.2).
+  // Claude, con su memoria apuntada a la del proyecto, lee `MEMORY.md` por su cuenta (ME1, 1.8.2).
   const native = host === "claude" && (await claudeMemory(root, env)).active;
-  try { snapshot = await memorySnapshot(root, { titles: !native }); }
+  try { snapshot = await memorySnapshot(root); }
   catch (error) { return memoryDeliveryFailure(error); }
   const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
   // La desatendida toma al abrirse la initiative que `wake` le dio (AU4, 1.3.0); la del chat la toma al trabajarla, en su fin de turno.
@@ -297,7 +321,13 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : t(p`Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `,
         p`(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`);
   return { ...(update ? { systemMessage: update } : {}), hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: `${opening}${protection ? `\n\n${protection}` : ""}${limit ? `\n\n${limit}` : ""}${accounts ? `\n\n${accounts}` : ""}${dockerNote ? `\n\n${dockerNote}` : ""}${leftovers ? `\n\n${leftovers}` : ""}${hub ? `\n\n${hub}` : ""}${memory ? `\n\n${memory}` : ""}` } };
+    additionalContext: openingContext(opening, memory, [
+      { name: t("un aviso de protección"), command: "nilo doctor", text: protection },
+      { name: t("el límite de uso"), command: "nilo account:list", text: limit },
+      { name: t("tus cuentas"), command: "nilo account:list", text: accounts },
+      { name: t("el Docker del proyecto"), command: "nilo docker:status", text: dockerNote },
+      { name: t("lo que dejaron abierto otras sesiones"), command: "nilo processes:list", text: leftovers },
+      { name: t("las demás máquinas"), command: "nilo hub:show", text: hub }]) } };
 }
 
 export async function listAgentSessions(project = ".") {

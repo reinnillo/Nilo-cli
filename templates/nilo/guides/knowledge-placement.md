@@ -12,7 +12,10 @@
   written with `nilo memory:add --name SLUG --description TEXT --body TEXT --path PATH`: one fact per entry, the
   description is its line in `MEMORY.md` (the memory index), and each `--path` is a file that backs it, saved with its
   hash. The owner's preferences go with `--type feedback`. Each entry has a topic: the repo under the root that
-  contains its sources, or the one you give with `--topic`. Delete with `memory:remove`.
+  contains its sources, or the one you give with `--topic`. A preference that only applies to one topic (an app, an
+  area) goes with `--topic`: it arrives when a message, an assignment, or a path touches that topic, instead of
+  being paid for in every session. When in doubt, leave it without one: it applies to everything. Delete with
+  `memory:remove`.
 - **The provider's own memory is this one.** Claude Code's automatic memory points at `.Nilo/memory/`: saving a note
   there with Write or Edit is fine, one fact per file, with `name`, `description` and `metadata.type` in the
   frontmatter. Nilo checks it (secrets, duplicates, format), adds its line to `MEMORY.md` and says so; do not edit
@@ -23,7 +26,8 @@
   looking for does not come up, rephrase with the project's words or filter by topic. `nilo memory:show NAME` gives the
   whole entry. Each of your messages and each role assignment arrive with "Related memory": what memory knows about
   them, a few entries with an excerpt, without repeating what was already received in the session; it is not everything
-  there is, so if you need more, search. Before saving something, search for it: if an entry already says it, update
+  there is, so if you need more, search. In a long session, past a cap, only names arrive: read them with
+  `memory:show`. Before saving something, search for it: if an entry already says it, update
   that one. On save, `memory:add` returns the most similar entries in `similar`: if one says the same thing, rewrite
   that one under its name and delete the new one with `memory:remove`; if they are only alike, leave them.
 - **What is left for later** (an idea, an improvement, or a bug that is not a priority, or what you researched to
@@ -57,14 +61,15 @@
 - **Bringing memory up to date** (`nilo memory:list`): an `OBSOLETA` entry cites a file that changed since it was
   written. Verify it against the code and rewrite it with `memory:add` and the same name, which renews its hashes. If
   two entries have the same description, compare their content and sources before considering them equivalent.
-  Memory has no cap. `MEMORY.md` is its view, and it always fits in 200 lines and 25,000 bytes: the core (what was
-  pinned with `memory:add --core`, the `feedback` preferences, and the `user` items about the owner), the topic map,
-  and, if there is room, the other entries; what does not fit is counted at the end and can be searched. Being full is
-  normal: in your report say what `means` says, not the percentage. The session opens with the core and only the names
-  of the rest, and each role's assignment carries the entries that cite what it is going to write and names the others;
-  the whole view in each assignment is `nilo profile:set --launch-memory full`.
-  Pin with `--core` only what every session must know without searching for it. If `next` proposes consolidating the
-  core, merge or rewrite the preferences that repeat. `nilo memory:sync` rebuilds the view, catalog, and search.
+  Memory has no cap. `MEMORY.md` is its view, never over 8,000 characters however much memory grows: the core (what
+  was pinned with `memory:add --core`, the `user` items about the owner, and the `feedback` preferences without a
+  topic) and the topic map. Everything else arrives when it is touched, or can be searched. Every session receives that
+  view, in Claude and in Codex; each role's assignment carries the entries that cite what it is going to write and
+  names the rest of the view, and the whole view in each assignment is `nilo profile:set --launch-memory full`.
+  Pin with `--core` only what every session must know without searching for it. If `memory:add` returns `essential`,
+  the entry was saved but the core no longer fits whole: do what its `hint` says (merge it with another, or give it
+  its topic). The same if `next` or `doctor` say so; in your report use what `means` says, not the percentage.
+  Rewriting an entry without `--topic` keeps the one it had; `--topic general` removes it. `nilo memory:sync` rebuilds the view, catalog, and search.
   If `doctor` flags an unreadable session fingerprint, `nilo memory:reset-context --session-id ID` discards only that
   fingerprint; on resume, the full index is sent again.
 - **What Claude had saved on its own** (before its memory was the project's): `nilo memory:import` brings it in, and
@@ -105,8 +110,14 @@ contradict, are not understood, or lack evidence, do not merge them. Write in
 review gives:
 
 ```json
-{"review_id":"REVIEW-ID","reviews":[{"names":["first","second"],"decision":"uncertain","reason":"Not enough evidence"}]}
+{"review_id":"REVIEW-ID","reviews":[{"names":["first","second"],"decision":"uncertain","reason":"Not enough evidence"}],
+ "topics":[{"name":"a-rule","topic":"invoices"},{"name":"another-rule","topic":null}]}
 ```
+
+The round starts with the core, which is what every session pays for. When the core takes more than half of its room,
+the review also brings `rules`: preferences that reach every session and may belong to one topic, with the one their
+sources suggest. Answer each one in `topics`: its topic, or `null` if it applies to the whole project; when in doubt,
+`null`. Each rule is asked once unless it changes. `summary.essential` says how much the core took before and after.
 
 `decision` is `merge`, `distinct`, `contradiction`, or `uncertain`; `reason` explains the judgment. To apply the result
 use `nilo memory:review:finish --response .Nilo/runtime/planning/memory-review-response.json`. Nilo only merges

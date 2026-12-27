@@ -52,7 +52,7 @@ test("MEM1: la memoria se busca por lo que dice su cuerpo, por app y sin mayúsc
   const filtered = await searchMemory({ project: root, query: "zanahoria", topic: "facturas" });
   assert.deepEqual(filtered.results.map((entry) => entry.name), ["despliegue-facturas"]);
   assert.equal(filtered.results[0].topic, "facturas");
-  assert.match(filtered.results[0].line, /^- \[despliegue-facturas\]\(despliegue-facturas\.md\) — Cómo se publica$/);
+  assert.match(filtered.results[0].line, /^- despliegue-facturas — Cómo se publica$/);
   assert.deepEqual((await searchMemory({ project: root, query: "zanahoria", type: "reference" })).results.map((entry) => entry.name), ["zanahoria-nominas"]);
   assert.deepEqual((await searchMemory({ project: root, query: "nóminas" })).topics, { nominas: 61 });
   assert.equal((await searchMemory({ project: root, query: "inexistente" })).total, 0);

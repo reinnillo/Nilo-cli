@@ -129,9 +129,10 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
       ? { id: "agent-integration", status: "PASS", detail: t("hooks, statusline y perfiles como los genera esta versión") }
       : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
     // El tamaño de la memoria no es un fallo (MEM2, 1.4.0): se informa de él y de lo que la vista deja fuera.
-    let memoryIssue; let size = "";
+    let memoryIssue; let size = ""; let essential = null;
     try {
       const view = indexBudget(await memoryEntries(root, { readOnly: true }));
+      essential = view.state;
       size = t`la memoria tiene ${view.entries} entradas en ${view.topics} temas; ${view.means}`;
       // Lo que se sabe es si está puesto; que Claude lo obedezca depende de que la carpeta sea de confianza (ME1, 1.8.2).
       const native = await claudeMemory(root);
@@ -153,7 +154,8 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
       checks.push({ id: "memory-delivery", status: "WARN", detail: t`${size}; pero ${evidenceDetail}`,
         ...(evidenceRemedy ? { command: evidenceRemedy } : {}) });
     } else {
-      checks.push({ id: "memory-delivery", status: "INFO", detail: `${size}; ${evidenceDetail}`, ...evidence });
+      // Lo esencial que no cabe, o está a punto de no caber, sí pide algo (ME3, 1.8.2).
+      checks.push({ id: "memory-delivery", ...(essential === "fits" ? { status: "INFO" } : { status: "WARN", command: "nilo memory:review" }), detail: `${size}; ${evidenceDetail}`, ...evidence });
     }
     // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
     const trust = await observeHookTrust(root, "codex");

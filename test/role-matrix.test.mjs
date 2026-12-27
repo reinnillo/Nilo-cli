@@ -96,10 +96,9 @@ test("una reanudación no repite el índice idéntico y una limpieza sí vuelve 
     assert.equal(session.memory_context_entries, undefined, "las huellas no inflan el registro público de la sesión");
     assert.doesNotMatch((await run("resume")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
     assert.match((await run("clear")).hookSpecificOutput.additionalContext, /Marca común sin duplicar/);
-    await writeMemory({ project: data.root, name: `nueva-${host}`, description: `Nueva entrada ${host}`, body: "Detalle." });
+    await writeMemory({ project: data.root, name: `nueva-${host}`, type: "feedback", description: `Nueva entrada ${host}`, body: "Detalle." });
     const changed = (await run("resume")).hookSpecificOutput.additionalContext;
-    // Lo que no es del núcleo llega por su nombre al abrir (RD5, 1.6.0).
-    assert.match(changed, new RegExp(`^- nueva-${host}$`, "m"));
+    assert.match(changed, new RegExp(`^- nueva-${host} — `, "m"));
     assert.doesNotMatch(changed, /Marca común sin duplicar/, "una entrada sin cambios no se repite");
     await writeMemory({ project: data.root, name: "regla-general", description: "Regla actualizada", body: "Detalle.", core: true });
     const updated = (await run("resume")).hookSpecificOutput.additionalContext;
@@ -215,7 +214,7 @@ test("doctor informa del tamaño de la memoria y distingue la entrega no observa
   await writeFile(memoryPaths(data.root).index, "# Desactualizado\n");
   check = (await doctor(data.root)).checks.find((item) => item.id === "memory-delivery");
   assert.equal(check.status, "INFO");
-  assert.match(check.detail, /la memoria tiene 1 entradas en 1 temas; la vista que recibe cada sesión lleva la memoria entera/);
+  assert.match(check.detail, /la memoria tiene 1 entradas en 1 temas; lo que toda sesión debe recordar \(\d+ entradas?\) llega entero a Claude y a Codex/);
   assert.equal(check.combinations.length, 4);
 });
 

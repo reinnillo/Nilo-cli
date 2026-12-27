@@ -86,7 +86,7 @@ export async function memoryHook({ project = ".", input = {} } = {}) {
     // La herramienta falló, o el fichero ya no está: no hay nota que guardar.
     if (!(await exists(note.absolute))) return {};
     const kept = await adoptProviderNote(root, note.file);
-    return say(t`la nota ${kept.name} quedó en la memoria del proyecto, con su línea en ${MEMORY_INDEX}: no hace falta que la añadas.`);
+    return say(kept.essential ? t`la nota ${kept.name}: ${kept.essential.hint}.` : t`la nota ${kept.name} quedó en la memoria del proyecto y Nilo rehízo ${MEMORY_INDEX}: no hace falta que le añadas su línea.`);
   } catch (error) {
     if (!problem(error)) throw error;
     return say(`${error.message}. ${SHAPE}`);

@@ -860,12 +860,11 @@ que se quita, y `next` lo pide. Si el propietario apagó la memoria automática
 (`autoMemoryEnabled: false` o `CLAUDE_CODE_DISABLE_AUTO_MEMORY`) se respeta.
 Nilo entrega la vista en la apertura de sesión donde Claude no la carga solo
 (Codex, y Claude con la memoria apagada) y en el lanzamiento de cada rol, que
-corre con la automática apagada. La vista cabe siempre en 200 líneas y 25.000 bytes:
+corre con la automática apagada. La vista cabe siempre en 8.000 caracteres:
 una cabecera con el total de entradas y temas y cómo buscar, el núcleo (lo
-fijado con `memory:add --core`, luego las preferencias `feedback` y lo del
-propietario `user`, las más recientes primero), el mapa de temas y, si sobra
-sitio, las demás entradas; lo que no cabe se cuenta al final con el comando que
-lo encuentra, y ninguna línea se corta. Depende sólo del contenido de las
+fijado con `memory:add --core`, luego lo del propietario `user` y las preferencias
+`feedback` sin tema, las más recientes primero) y el mapa de temas; lo que no cabe
+se cuenta al final, y ninguna línea se corta. Depende sólo del contenido de las
 entradas; si falta o no cuadra, Nilo la rehace al entregarla. Hasta 1.3.0 el
 índice listaba cada entrada, `memory:add` rechazaba lo que no cabía
 (`MEMORY-INDEX-FULL`) y un índice que no cabía detenía la sesión. Al reanudar
@@ -971,7 +970,9 @@ Nilo gestiona la memoria común:
   tres), hasta 5 entradas y 3 KB, con su línea y un extracto del cuerpo; de las
   que ya trae la vista sale el nombre, sin repetir la línea. Lo recordado en
   una sesión queda en su huella (`recalled`) y no se repite hasta que la
-  entrada cambie o la sesión se abra de nuevo o compacte. No construye el
+  entrada cambie o la sesión se abra de nuevo o compacte. Lo de una sesión tiene
+  techo (1.8.2): pasados 12.000 caracteres llegan sólo los nombres, y 2.000 después,
+  nada. No construye el
   índice ni espera más de un segundo a la memoria: si no puede, el mensaje
   sigue y se dice por qué. Hasta 1.3.0 la memoria sólo llegaba por la vista y
   por lo que el agente decidiera buscar.
@@ -982,11 +983,16 @@ Nilo gestiona la memoria común:
   que el rol lee con `memory:show` (`launchMemory`). `profile:set
   --launch-memory full` vuelve a la vista entera, y `delegation:add
   --compact-memory` la acota en una delegación aunque el perfil diga `full`.
-  La sesión abre con el núcleo entero y sólo el nombre de las demás entradas
-  (`memorySnapshot` con `titles`); `MEMORY.md` sigue siendo la vista entera. La delegación registra
-  `memory_delivery.mode` y `omitted`, y la huella es la de lo entregado; `doctor`
-  cuenta las compactas. Con una vista de 25 KB, el encargo pasa de 25 617 a unos
-  3 000 bytes.
+  La delegación registra `memory_delivery.mode` y `omitted`, y la huella es la de lo
+  entregado; `doctor` cuenta las compactas.
+- **Un tope que no crece** (1.8.2). `MEMORY.md` no pasa de 8.000 caracteres, con cien
+  notas o con cinco mil: lleva el núcleo (lo fijado, lo del propietario y las reglas sin
+  tema) y el mapa de temas. Una regla con tema llega cuando el mensaje, el encargo o la
+  ruta lo tocan (`touchedTopic`). `sessionHook` mide la apertura entera
+  (`openingContext`): la memoria va antes que los avisos, y el aviso que no cabe se
+  nombra con su comando, porque los dos programas recortan hacia los 10.000 caracteres
+  sin decir qué falta. Si el núcleo no cabe, `memory:add` lo dice al guardar,
+  `doctor` avisa desde el 85 % y la revisión propone tema a las reglas.
 - **Briefs.** No repiten el índice entregado al agente. La ronda del developer
   sigue priorizando la lectura de fuentes relacionadas con las rutas de la unit.
 

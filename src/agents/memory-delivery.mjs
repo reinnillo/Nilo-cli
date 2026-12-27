@@ -19,10 +19,10 @@ const notesUnavailable = (reason) => t`Notas relacionadas: no se buscaron (${rea
  * registra como recibido: los ficheros de memoria por su nombre y las notas por
  * su ruta, `.Nilo/notes/<fichero>`.
  */
-async function recallRelated(root, { text, cited = null, exclude = {}, inView = new Set(), label }) {
-  const notes = await recallNotes(root, { text, cited, exclude });
+async function recallRelated(root, { text, cited = null, paths = [], exclude = {}, inView = new Set(), label, budget = MEMORY_RECALL.bytes, namesOnly = false }) {
+  const notes = namesOnly ? { status: "empty", entries: [], context: "" } : await recallNotes(root, { text, cited, exclude });
   const used = notes.context ? Buffer.byteLength(notes.context, "utf8") + 2 : 0;
-  const memory = await recallMemory(root, { text, cited, exclude, inView, label, budget: MEMORY_RECALL.bytes - used });
+  const memory = await recallMemory(root, { text, cited, paths, exclude, inView, label, budget: budget - used, namesOnly });
   const context = [notes.status === "unavailable" ? notesUnavailable(notes.reason) : notes.context,
     memory.status === "unavailable" ? unavailable(memory.reason) : memory.context].filter(Boolean).join("\n\n");
   const delivered = { ...Object.fromEntries(memory.entries.map((entry) => [entry.file, entry.sha256])),
@@ -31,9 +31,9 @@ async function recallRelated(root, { text, cited = null, exclude = {}, inView = 
 }
 
 /**
- * Las entradas cuya línea entera trae la vista que recibió la sesión: las de su
- * nombre sólo (RD5, 1.6.0) no cuentan. Una huella de antes de 1.6.0 se escribió
- * con la vista entera, así que todas sus claves son líneas enteras.
+ * Las entradas cuya línea entera trae la vista que recibió la sesión. Una huella de
+ * 1.6.0 a 1.8.1 tiene también las que llegaron sólo por su nombre, que no cuentan; en
+ * una anterior, todas sus claves son líneas enteras.
  */
 const fullLinesInView = (record) => new Set(record?.kinds
   ? Object.entries(record.kinds).filter(([, kind]) => kind === "line").map(([file]) => file)
@@ -44,15 +44,18 @@ const fullLinesInView = (record) => new Set(record?.kinds
  * y lo que la memoria sabe de él que la sesión no ha recibido ya. Lo entregado
  * queda en la huella de la sesión (`recalled`: clave → sha256), que se vacía al
  * abrirla de nuevo o compactar; una entrada o una nota que cambia se vuelve a
- * entregar. Sin sesión, sin registro.
+ * entregar. Sin sesión, sin registro. Lo que suman los de una sesión tiene tope
+ * (ME3, 1.8.2): pasado `MEMORY_RECALL.session`, llegan los nombres.
  */
 export async function recallForPrompt(root, sessionId, prompt) {
   const record = sessionId ? await readMemoryContextRecord(root, sessionId).catch(() => null) : null;
-  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: t("tu mensaje") });
+  const used = record?.recalled_chars ?? 0;
+  if (used >= MEMORY_RECALL.session + MEMORY_RECALL.names) return "";
+  const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), label: t("tu mensaje"), namesOnly: used >= MEMORY_RECALL.session });
   if (sessionId && Object.keys(recall.delivered).length) {
     await withLock(harnessPaths(root).locks, "control", async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };
-      await writeJsonAtomic(memoryContextPath(root, sessionId), { ...current, recalled: { ...(current.recalled ?? {}), ...recall.delivered } });
+      await writeJsonAtomic(memoryContextPath(root, sessionId), { ...current, recalled: { ...(current.recalled ?? {}), ...recall.delivered }, recalled_chars: (current.recalled_chars ?? 0) + recall.context.length });
     });
   }
   return recall.context;
@@ -66,7 +69,7 @@ export async function recallForPrompt(root, sessionId, prompt) {
  */
 export async function recallForLaunch(root, { objective = "", titles = [], writePaths = [], inView = new Set() } = {}) {
   const cited = writePaths.length ? (path) => writePaths.some((pattern) => pathMatchesPattern(path, pattern)) : null;
-  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, inView, label: t("tu encargo") });
+  const recall = await recallRelated(root, { text: [objective, ...titles].join("\n"), cited, paths: writePaths, inView, label: t("tu encargo") });
   return { context: recall.context, entries: recall.memory, notes: recall.notes };
 }
 
