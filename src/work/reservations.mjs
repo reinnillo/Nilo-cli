@@ -393,12 +393,18 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
     reason: t`${path} no está en ninguna reserva viva: se suma a la reserva de ${own.unit_id}; di en tu entrega por qué lo tocaste` };
 }
 
+/** Los repos de la reserva, o de `paths`, de los que `base` no sabe nada (RN1, 1.8.2): uno con todo ya guardado no aparece en `paths`. */
+export const reservedWithoutBefore = (scm, reservation, base, paths) => scm.withoutBefore(base)
+  .filter((prefix) => reservationCovers(reservation, `${prefix}/x`) || paths.some((path) => path.startsWith(`${prefix}/`)));
+
 /**
  * Lo que la unit cambió frente a `base`, la base de su candidato: lo que el árbol
  * tiene distinto de ese commit, lo haya commiteado o no, dentro de su reserva.
  * Devolver una ruta a su contenido en la base la saca del candidato (#65).
  * `uncommitted` es la parte que sigue sin commitear. Lo de `.Nilo/` es estado
  * del arnés, no candidato, y `excluded` son los documentos que la CLI leyó.
+ * `without_before` son los repos de la reserva de los que la base no sabe nada
+ * (RN1, 1.8.2): se miden desde su propia historia, y quien juzga tiene que saberlo.
  */
 export async function reservedChanges(root, reservation, base = null, { excluded = [], untrackedBase = {} } = {}) {
   const skip = new Set(excluded);
@@ -409,10 +415,13 @@ export async function reservedChanges(root, reservation, base = null, { excluded
   const current = new Map(Object.keys(untrackedBase).map((path) => [path, scm.hashWorkingFile(path)]));
   const changed = (path) => !current.has(path) || current.get(path) !== untrackedBase[path];
   const paths = (await scm.changedSince(base ?? head)).filter((path) => own(path) && changed(path));
-  // Borrar lo que estaba es cambiarlo, aunque git no lo vea: cuenta en la medida y no hay nada que congelar.
-  const removed = [...current].filter(([path, hash]) => hash === null && own(path)).map(([path]) => path);
+  // Borrar lo que estaba es cambiarlo, aunque git no lo vea: cuenta en la medida y no hay nada que congelar. Y cambiarlo,
+  // también si un repo creado después ya lo guardó en su historia (RN1, 1.8.2).
+  const listed = new Set(paths);
+  const removed = [...current].filter(([path, hash]) => own(path) && !listed.has(path) && (hash === null || (changed(path) && !scm.isIgnored(path)))).map(([path]) => path);
   const uncommitted = base === head ? [...paths].sort() : (await scm.changedSince(head)).filter((path) => own(path) && changed(path)).sort();
-  return { base: base ?? head, head, paths: [...new Set([...paths, ...removed])].sort(), uncommitted };
+  const unknown = reservedWithoutBefore(scm, reservation, base ?? head, paths);
+  return { base: base ?? head, head, paths: [...new Set([...paths, ...removed])].sort(), uncommitted, ...(unknown.length ? { without_before: unknown } : {}) };
 }
 
 /**

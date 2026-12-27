@@ -78,7 +78,6 @@
  "; PREEXISTENTE: el mismo comando falla también sobre la base": "; PREEXISTING: the same command also fails on the base",
  "; hereda la base {0} del run anterior, que no quedó aprobado": "; inherits base {0} from the previous run, which wasn't approved",
  "; run anterior archivado en archive/{0}": "; previous run archived in archive/{0}",
- "ACCEPTANCE-BASE-UNAVAILABLE: la base {0} no guarda el contenido de {1}; la aceptación no se puede comparar sobre ella": "ACCEPTANCE-BASE-UNAVAILABLE: base {0} doesn't keep the content of {1}; the acceptance can't be compared on it",
  "AUTHORIZED-COMMAND-PATH: la autorización necesita la ruta de su objeto de config": "AUTHORIZED-COMMAND-PATH: the authorization needs the path of its config object",
  "BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque {0} no se puede juzgar; instala con {1} y vuelve a auditar": "BLOCK-AWAITS-INSTALL: what's installed isn't what the lockfile pins and block {0} can't be judged; install with {1} and audit again",
  "BLOCK-COMMIT-FAILED: git no tiene identidad para commitear el bloque {0} ({1}); no se registró ningún veredicto. Configura user.name y user.email y repite nilo code:block:audit --block {2}": "BLOCK-COMMIT-FAILED: git has no identity to commit block {0} ({1}); no verdict was recorded. Configure user.name and user.email and run nilo code:block:audit --block {2} again",
@@ -379,7 +378,6 @@
  "la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; si la prueba es nueva, va en una unit change, no en la reorganización": "the acceptance has to pass before reorganizing: if the base is broken, fix it in a prior change unit; if the test is new, it goes in a change unit, not in the reorganization",
  "la base de datos de {0} está parada": "the database of {0} is stopped",
  "la base de {0} no contesta: {1}": "the database of {0} isn't responding: {1}",
- "la base {0} no guarda el contenido de {1}; no se compara el fallo con ella": "base {0} doesn't store the content of {1}; the failure isn't compared against it",
  "la base {0} no se pudo copiar: {1}": "database {0} couldn't be copied: {1}",
  "la comprobación conjunta del bloque falló y espera el diagnóstico del debugger": "the block's joint check failed and is waiting for the debugger's diagnosis",
  "la corrección ya no cabe en el write-set: ampliar el alcance es decisión de planificación": "the fix no longer fits in the write-set: widening the scope is a planning decision",
@@ -616,5 +614,9 @@
  "CODE-RUN-ACTOR-CLAIM-INACTIVE: no tienes {0}; tómala con nilo claim {1} --owner {2} --role {3} y repite esta orden con su claim_id": "CODE-RUN-ACTOR-CLAIM-INACTIVE: you do not hold {0}; take it with nilo claim {1} --owner {2} --role {3} and repeat this command with its claim_id",
  "CODE-RUN-ACTOR-CLAIM-MISMATCH: {0} la tiene ahora {1} ({2}): esta orden es suya; termina tu turno y dilo": "CODE-RUN-ACTOR-CLAIM-MISMATCH: {0} is now held by {1} ({2}): this command is theirs; end your turn and say so",
  "CODE-RUN-ACTOR-CLAIM-MISMATCH: tomaste {0} como {1} y esta orden es de {2}": "CODE-RUN-ACTOR-CLAIM-MISMATCH: you took {0} as {1} and this command belongs to {2}",
- "CODE-RUN-ACTOR-CLAIM-MISMATCH: ese claim_id no es el que tienes de {0}: usa el que te devolvió tu último nilo claim": "CODE-RUN-ACTOR-CLAIM-MISMATCH: that claim_id is not the one you hold for {0}: use the one your last nilo claim returned"
+ "CODE-RUN-ACTOR-CLAIM-MISMATCH: ese claim_id no es el que tienes de {0}: usa el que te devolvió tu último nilo claim": "CODE-RUN-ACTOR-CLAIM-MISMATCH: that claim_id is not the one you hold for {0}: use the one your last nilo claim returned",
+ "la base {0} no dice qué había en {1}, un repositorio que entonces no tenía historia o no existía": "base {0} does not say what was in {1}, a repository that had no history or did not exist then",
+ "la base {0} no guarda el contenido de {1}": "base {0} does not keep the content of {1}",
+ "ACCEPTANCE-BASE-UNAVAILABLE: {0}; la aceptación no se puede comparar sobre ella": "ACCEPTANCE-BASE-UNAVAILABLE: {0}; acceptance cannot be compared against it",
+ "{0}; no se compara el fallo con ella": "{0}; the failure is not compared with it"
 }

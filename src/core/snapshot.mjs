@@ -138,6 +138,11 @@ export function snapshotFiles(root, snapshot) {
   return Object.fromEntries(Object.entries(snapshot?.files ?? {}).filter(([path]) => !excluded(path)));
 }
 
+/** Lo que `snapshot` guardaba de una carpeta que ahora es otro repo (RN1, 1.8.2): ya no es de la raíz, pero es el «antes» de ese repo. */
+export function snapshotFilesUnder(snapshot, prefix) {
+  return new Map(Object.entries(snapshot?.files ?? {}).filter(([path]) => path.startsWith(`${prefix}/`)));
+}
+
 /** El sha256 de `path` en `snapshot` visto desde el límite de ahora, o null. */
 export function snapshotDigest(root, snapshot, path) {
   const digest = snapshot?.files?.[path];

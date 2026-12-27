@@ -94,7 +94,9 @@ async function auditorSections(root, item, run, scope) {
   const changed = round?.developer?.diff?.changed_paths ?? [];
   const sections = {
     round: run.round,
-    candidate: { changed_paths: changed, stat: round?.developer?.diff?.stat ?? null },
+    candidate: { changed_paths: changed, stat: round?.developer?.diff?.stat ?? null,
+      // De esos repos la base no sabe nada: se midieron desde su propia historia (RN1, 1.8.2).
+      ...(round?.developer?.diff?.without_before ? { without_before: round.developer.diff.without_before } : {}) },
     // Lo que la unit escribió fuera de su write-set y por qué (L1, 9.0.0): se juzga con la entrega.
     extensions: [...new Map([...(run.rounds ?? []).map((entry) => entry.developer), ...(run.debug_rounds ?? [])]
       .flatMap((delivery) => delivery?.extensions ?? []).map((entry) => [entry.path, entry])).values()],

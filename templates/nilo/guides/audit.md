@@ -62,8 +62,10 @@ separate closing.
   fails; `INESTABLE` (the candidate changes result) leaves the unit open, without using a round. `next` asks to
   stabilize the test or its environment before judging again; it does not delegate another diagnosis. The verdict
   clarifies that the command may cover more than the write-set: it does not attribute individual tests from their
-  text. An independent finding by the auditor still fails it. Without an isolated tree it does not compare with the
-  base and keeps the failure, noting the limitation.
+  text. An independent finding by the auditor still fails it. When there is nothing reliable to compare with, it does
+  not compare and keeps the failure: `UNAVAILABLE` with its reason (no isolated tree, a base that does not keep the
+  content, or a repository created during the unit whose previous content nobody kept). `without_before` in the
+  candidate names those repositories: they were measured from their own history, so read them whole.
 - A `refactor` unit (a reorganization) runs its acceptance on the base and on the candidate: if it does not pass on the
   base, it fails with `REFACTOR-BASE-RED`, because it cannot prove that it preserves behavior.
 - If an app the block touches has an architecture contract, its `check` runs once in the block's acceptance. A new

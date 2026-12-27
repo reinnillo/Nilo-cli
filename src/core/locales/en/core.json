@@ -108,5 +108,6 @@
  "{0}: la escritura de {1} no dice qué comando la hace": "{0}: the write of {1} doesn't say which command makes it",
  "{0}: {1} cambió fuera de sus comandos: {2}": "{0}: {1} changed outside its commands: {2}",
  "{0}{1}, desde las {2}": "{0}{1}, since {2}",
- "«{0}» ({1})": "\"{0}\" ({1})"
+ "«{0}» ({1})": "\"{0}\" ({1})",
+ "git ls-tree en {0} devolvió más de lo que se puede leer": "git ls-tree in {0} returned more than can be read"
 }

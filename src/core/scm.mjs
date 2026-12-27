@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
-import { blobAt, candidate, changedPaths, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTreePaths } from "#core/git";
-import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles,
+import { blobAt, candidate, changedPaths, changedUnder, filesUnder, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTree, workingTreePaths } from "#core/git";
+import { assertSnapshotStore, commitSnapshot, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles, snapshotFilesUnder,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 import { p, t } from "#core/texts";
 
@@ -76,10 +76,11 @@ function gitProvider(root, { known = false } = {}) {
     /**
      * Lo que el árbol de trabajo tiene distinto de `revision`, fichero a fichero:
      * lo trackeado que difiere (también lo borrado) y lo nuevo sin trackear. Sin
-     * revisión (un repositorio sin historia) todo lo que hay es nuevo.
+     * revisión (un repositorio sin historia) todo lo que hay es nuevo, esté o no en el índice.
      */
     changedSince: async (revision) => {
-      const tracked = revision ? await gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true }) : [];
+      const tracked = revision ? await gitPaths(root, ["diff", "--name-only", "--no-renames", revision], { optional: true })
+        : (await gitPaths(root, ["ls-files"], { optional: true })).filter((path) => existsSync(join(root, path)));
       return [...new Set([...tracked, ...await untrackedPaths(root)])];
     },
     /**
@@ -114,6 +115,18 @@ function gitProvider(root, { known = false } = {}) {
     },
     /** Lo sucio del árbol, fichero a fichero (una promesa: varios repos se leen a la vez). */
     workingTreePaths: async () => workingTreePaths(root),
+    /** `{ head, paths }`: lo sucio y la revisión de HEAD, en una lectura. */
+    workingTree: async () => workingTree(root),
+    /**
+     * Lo que `revision` guarda de la carpeta `prefix`, que ahora es otro repo (RN1, 1.8.2), con rutas relativas a este:
+     * es el «antes» de ese repo. null si no guarda nada. `mount` no hace nada: el worktree ya lo trae.
+     */
+    heldUnder: (revision, prefix) => {
+      const files = filesUnder(root, revision, prefix);
+      return files.size ? { files, blobAt: (path) => (files.has(path) ? blobAt(root, revision, path) : null), changed: () => changedUnder(root, revision, prefix), mount: () => {} } : null;
+    },
+    /** Cada ruta que guarda `revision` con la identidad de su contenido. */
+    filesAt: (revision) => filesUnder(root, revision),
     hashWorkingFile: (path) => hashWorkingFile(root, path),
     isAncestor: async (ancestor, descendant) => isAncestor(root, ancestor, descendant),
     blobAt: (revision, path) => blobAt(root, revision, path),
@@ -191,6 +204,21 @@ function noneProvider(root) {
   // Lo guardado se lee con el límite de ahora (#93): sólo `snapshotFiles` y `snapshotDigest` miran `files`.
   const filesAt = (revision) => (revision ? snapshotFiles(root, snapshot(revision)) : {});
   // `persist`: guardar la caché de fechas de esta medida (RD2, 1.6.0); leer, sin más, no escribe.
+  /** Escribe en `directory` el contenido guardado de `files` (`[[ruta, sha256]]`); si falta alguno, falla nombrándolo. */
+  const writeFiles = (id, files, directory, skip) => {
+    const missing = [];
+    for (const [path, digest] of files) {
+      if (skip(path)) continue;
+      const bytes = storedContent(root, path, digest);
+      if (bytes === null) { missing.push(path); continue; }
+      mkdirSync(dirname(join(directory, path)), { recursive: true });
+      writeFileSync(join(directory, path), bytes);
+    }
+    if (missing.length) {
+      throw new Error(t(p`SCM-REVISION-CONTENT-MISSING: la instantánea ${id.slice(0, 12)} no guarda el contenido de `,
+        p`${missing.slice(0, 10).join(", ")}${missing.length > 10 ? t` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`));
+    }
+  };
   const changedSince = async (revision, { persist = false } = {}) => manifestChanges(filesAt(revision), workingManifest(root, { persist })).map((change) => change.path);
   return {
     name: "none",
@@ -218,19 +246,16 @@ function noneProvider(root) {
      */
     materialize: async (revision, directory, { skip = () => false } = {}) => {
       const found = snapshot(revision);
-      const missing = [];
-      for (const [path, digest] of Object.entries(snapshotFiles(root, found))) {
-        if (skip(path)) continue;
-        const bytes = storedContent(root, path, digest);
-        if (bytes === null) { missing.push(path); continue; }
-        mkdirSync(dirname(join(directory, path)), { recursive: true });
-        writeFileSync(join(directory, path), bytes);
-      }
-      if (missing.length) {
-        throw new Error(t(p`SCM-REVISION-CONTENT-MISSING: la instantánea ${found.id.slice(0, 12)} no guarda el contenido de `,
-          p`${missing.slice(0, 10).join(", ")}${missing.length > 10 ? t` y ${missing.length - 10} más` : ""}: cambió después y nadie lo congeló`));
-      }
+      writeFiles(found.id, Object.entries(snapshotFiles(root, found)), directory, skip);
     },
+    heldUnder: (revision, prefix) => {
+      const found = resolveSnapshot(root, revision);
+      const files = snapshotFilesUnder(found, prefix);
+      return files.size ? { files, blobAt: (path) => storedContent(root, path, files.get(path)),
+        changed: async () => [...files].filter(([path, digest]) => workingHash(root, path) !== digest).map(([path]) => path),
+        mount: (directory, skip) => writeFiles(found.id, files, directory, skip) } : null;
+    },
+    filesAt: (revision) => new Map(Object.entries(filesAt(revision))),
     dematerialize: async (directory) => rmSync(directory, { recursive: true, force: true }),
     /** Lo instalado que la instantánea no mide: dependencias, builds, cachés y credenciales. */
     environmentPaths: async () => snapshotEnvironment(root),
@@ -242,6 +267,7 @@ function noneProvider(root) {
       }).join("\n");
     },
     workingTreePaths: async ({ persist = false } = {}) => changedSince(headId(root), { persist }),
+    workingTree: async ({ persist = false } = {}) => ({ head: headId(root), paths: await changedSince(headId(root), { persist }) }),
     hashWorkingFile: (path) => workingHash(root, path),
     isAncestor: async (ancestor, descendant) => {
       const older = resolveSnapshot(root, ancestor);
@@ -379,13 +405,41 @@ function workspaceProvider(root, repositories) {
     return !repository.prefix || revision === "HEAD" ? revision : null;
   };
   /**
-   * La revisión de `repository` que existe (#96): la de `revisionOf` (o
-   * `fallback` si no tiene), salvo HEAD en un repo sin historia, que no apunta
-   * a nada. Una sola regla para el candidato y para montar.
+   * La revisión de `repository` que existe (#96): la de `revisionOf`, salvo HEAD
+   * en un repo sin historia, que no apunta a nada. Una sola regla para el
+   * candidato y para montar.
    */
-  const presentRevisionOf = async (revision, repository, { fallback = null } = {}) => {
-    const id = revisionOf(revision, repository) ?? fallback;
+  const presentRevisionOf = async (revision, repository) => {
+    const id = revisionOf(revision, repository);
     return id === "HEAD" && await repository.provider.unborn() ? null : id;
+  };
+  /**
+   * El «antes» de un repo que `revision` no nombra (RN1, 1.8.2): apareció después, o entonces no tenía historia. Es lo que
+   * guardaba en su carpeta el repo que lo contiene, el más cercano que guarde algo: `{ owner, id, held }`. null si nadie
+   * guardaba nada: entonces no se sabe qué había, que no es lo mismo que saber que no había nada. Una sola regla para medir,
+   * montar y comparar; hasta 1.8.1 cada uno tenía la suya, y al comparar se tomaba por «no existía».
+   */
+  const origins = new Map();
+  const originOf = (revision, repository) => {
+    if (single || !repository.prefix || typeof revision !== "string") return null;
+    const key = `${repository.prefix} ${revision}`;
+    // «HEAD» se mueve: lo que guarda se vuelve a mirar.
+    if (revision !== "HEAD" && origins.has(key)) return origins.get(key);
+    let found = null;
+    for (const owner of deepest) {
+      if (owner === repository || (owner.prefix && !repository.prefix.startsWith(`${owner.prefix}/`))) continue;
+      const id = revisionOf(revision, owner);
+      const held = id ? owner.provider.heldUnder(id, inner(owner, repository.prefix)) : null;
+      if (held) { found = { owner, id, held }; break; }
+    }
+    if (revision !== "HEAD") origins.set(key, found);
+    return found;
+  };
+  /** Lo que `repository` tiene distinto de su `origin`: lo cambiado, lo borrado y lo que `origin` no guardaba. */
+  const changedFrom = async ({ owner, held }, repository) => {
+    const local = (path) => inner(repository, outer(owner, path));
+    const present = await repository.provider.changedSince(null);
+    return [...new Set([...(await held.changed()).map(local), ...present.filter((path) => !held.files.has(inner(owner, outer(repository, path))))])];
   };
   const compose = (ids) => {
     if (single) return ids[0] ?? null;
@@ -396,10 +450,12 @@ function workspaceProvider(root, repositories) {
     const repository = repositoryOf(path);
     return operation(repository, inner(repository, path));
   };
-  /** Una operación sobre una revisión y una ruta: sin revisión en ese repo, `fallback`. */
-  const routedAt = (revision, path, operation, fallback = null) => routed(path, (repository, local) => {
+  /** Una operación sobre una revisión y una ruta: sin revisión en ese repo, `before` sobre su «antes», o null si no lo tiene. */
+  const routedAt = (revision, path, operation, before) => routed(path, (repository, local) => {
     const id = revisionOf(revision, repository);
-    return single || id ? operation(repository.provider, id, local) : fallback;
+    if (single || id) return operation(repository.provider, id, local);
+    const origin = originOf(revision, repository);
+    return origin ? before(origin.held, inner(origin.owner, path)) : null;
   });
   /** `operation` en cada repo, varios a la vez con tope (M1, 1.8.0), y los resultados en el orden de los repos. */
   const each = (operation, among = repositories) => mapLimited(among, operation);
@@ -444,24 +500,53 @@ function workspaceProvider(root, repositories) {
     changedPaths: async (base, head = "HEAD") => (await each(async (repository) => {
       const from = revisionOf(base, repository);
       const to = revisionOf(head, repository);
-      if (!single && (!from || !to)) return [];
+      if (!single && !to) return [];
+      if (!single && !from) {
+        const before = originOf(base, repository);
+        // Nadie guardaba nada: no se sabe qué es nuevo, y `withoutBefore` lo nombra.
+        if (!before) return [];
+        const after = repository.provider.filesAt(to);
+        const old = new Map([...before.held.files].map(([path, id]) => [inner(repository, outer(before.owner, path)), id]));
+        return [...new Set([...old.keys(), ...after.keys()])].filter((path) => old.get(path) !== after.get(path)).sort()
+          .map((path) => ({ status: !old.has(path) ? "A" : after.has(path) ? "M" : "D", path: outer(repository, path) })).filter(({ path }) => owns(repository, path));
+      }
       return (await repository.provider.changedPaths(from, to)).map(({ status, path }) => ({ status, path: outer(repository, path) }))
         .filter(({ path }) => owns(repository, path));
     })).flat(),
-    changedSince: async (revision) => listedByEach((repository) => repository.provider.changedSince(revisionOf(revision, repository))),
+    changedSince: async (revision) => listedByEach(async (repository) => {
+      const id = revisionOf(revision, repository);
+      if (single || id) return repository.provider.changedSince(id);
+      const origin = originOf(revision, repository);
+      // Sin «antes», desde su propia historia; sin historia, todo lo que hay es nuevo.
+      return origin ? changedFrom(origin, repository) : repository.provider.changedSince(await repository.provider.headId());
+    }),
+    /**
+     * Los repos que `revision` no nombra y de los que nadie guardaba nada (RN1, 1.8.2): se miden desde su propia historia, y
+     * de lo suyo no se sabe si ya existía. Quien compara con esa revisión no puede hacerlo con ellos.
+     */
+    withoutBefore: (revision) => (single || typeof revision !== "string" ? [] : repositories
+      .filter((repository) => !revisionOf(revision, repository) && !originOf(revision, repository)).map(label)),
     untrackedPaths: async () => listedByEach(({ provider }) => provider.untrackedPaths()),
     trackedPaths: async () => listedByEach(({ provider }) => provider.trackedPaths()),
     /**
      * Cada repo en su prefijo, primero los de fuera; se quitan en orden inverso para
-     * que el de fuera no borre al anidado. Un repo sin revisión que montar deja su
-     * carpeta vacía: no tiene contenido congelado.
+     * que el de fuera no borre al anidado. Un repo sin revisión que montar deja lo que
+     * guardaba el que lo contiene o, si nada, su carpeta vacía: no tiene contenido congelado.
+     * Lo que el de fuera guarda donde ahora hay otro con su revisión no se escribe.
      */
     materialize: async (revision, directory, { skip = () => false } = {}) => {
       for (const level of levels) {
         await each(async (repository) => {
           const target = join(directory, repository.prefix);
-          const id = await presentRevisionOf(revision, repository, { fallback: "HEAD" });
-          if (!id) { mkdirSync(target, { recursive: true }); return; }
+          const named = await presentRevisionOf(revision, repository);
+          const origin = named ? null : originOf(revision, repository);
+          const id = named ?? (origin ? null : await presentRevisionOf("HEAD", repository));
+          if (!id) {
+            mkdirSync(target, { recursive: true });
+            if (origin) origin.held.mount(join(directory, origin.owner.prefix), (path) => skip(outer(origin.owner, path)));
+            return;
+          }
+          if (repository.prefix) rmSync(target, { recursive: true, force: true });
           await repository.provider.materialize(id, target, { skip: (path) => skip(outer(repository, path)) });
         }, level);
       }
@@ -471,10 +556,20 @@ function workspaceProvider(root, repositories) {
     },
     environmentPaths: async () => listedByEach(({ provider }) => provider.environmentPaths()),
     diffStat: async (base, paths) => (await each(async ([repository, local]) => {
-      const stat = await repository.provider.diffStat(revisionOf(base, repository), local);
+      const id = revisionOf(base, repository);
+      const origin = single || id ? null : originOf(base, repository);
+      const stat = origin ? local.map((path) => {
+        const existed = origin.held.files.has(inner(origin.owner, outer(repository, path)));
+        return ` ${path} | ${!existed ? t("nuevo") : existsSync(join(repository.provider.root, path)) ? t("cambiado") : t("borrado")}`;
+      }).join("\n") : await repository.provider.diffStat(single || id ? id : await repository.provider.headId(), local);
       return stat && repository.prefix ? `${repository.prefix}/:\n${stat}` : stat;
     }, grouped(paths))).filter(Boolean).join("\n"),
-    workingTreePaths: async (options = {}) => listedByEach(({ provider }) => provider.workingTreePaths(options)),
+    workingTreePaths: async (options = {}) => listedByEach(async (repository) => {
+      if (single) return repository.provider.workingTreePaths(options);
+      const { head, paths } = await repository.provider.workingTree(options);
+      const origin = head ? null : originOf("HEAD", repository);
+      return origin ? changedFrom(origin, repository) : paths;
+    }),
     hashWorkingFile: (path) => routed(path, (repository, local) => repository.provider.hashWorkingFile(local)),
     isAncestor: async (ancestor, descendant) => {
       if (single) return own.provider.isAncestor(ancestor, descendant);
@@ -485,8 +580,8 @@ function workspaceProvider(root, repositories) {
         return !older || (Boolean(newer) && await repository.provider.isAncestor(older, newer));
       })).every(Boolean);
     },
-    blobAt: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.blobAt(id, local)),
-    contentId: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.contentId(id, local)),
+    blobAt: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.blobAt(id, local), (held, path) => held.blobAt(path)),
+    contentId: (revision, path) => routedAt(revision, path, (provider, id, local) => provider.contentId(id, local), (held, path) => held.files.get(path) ?? null),
     revisionDate: async (revision) => {
       if (single) return own.provider.revisionDate(revision);
       const dates = await each((repository) => revisionOf(revision, repository) && repository.provider.revisionDate(revisionOf(revision, repository)));
@@ -538,17 +633,26 @@ function workspaceProvider(root, repositories) {
       if (single) return own.provider.commitPaths(paths, messages);
       return (async () => {
         const commits = [];
-        for (const [repository, local] of grouped(paths)) {
+        for (const [repository, asked] of grouped(paths)) {
+          // Lo borrado que este repo nunca guardó (era del que lo contiene) no tiene nada que congelar en él (RN1, 1.8.2).
+          const local = asked.filter((path) => existsSync(join(repository.provider.root, path)) || repository.provider.isTracked(path) || repository.provider.contentId("HEAD", path) !== null);
+          if (!local.length) continue;
           const result = await repository.provider.commitPaths(local, messages);
           if (result.exit_code !== 0) return { ...result, sha: null, repository: label(repository), commits };
           commits.push({ repository: label(repository), sha: result.sha, paths: local.map((path) => outer(repository, path)) });
         }
+        if (!commits.length) return { exit_code: 1, stdout: "", stderr: "", sha: null, command: "git commit", empty: true, commits };
         const shas = new Map(commits.map((commit) => [commit.repository, commit.sha]));
         return { exit_code: 0, stdout: "", stderr: "", sha: compose(repositories.map((repository) => shas.get(label(repository)))), commits };
       })();
     },
     branch: () => own.provider.branch(),
     restoreHint: (path, base = null) => routed(path, (repository, local) => {
+      const origin = single || revisionOf(base, repository) ? null : originOf(base, repository);
+      if (origin) {
+        const hint = origin.owner.provider.restoreHint(inner(origin.owner, path), origin.id);
+        return origin.owner.prefix ? t`en ${origin.owner.prefix}: ${hint}` : hint;
+      }
       const hint = repository.provider.restoreHint(local, revisionOf(base, repository));
       return repository.prefix ? t`en ${repository.prefix}: ${hint}` : hint;
     }),

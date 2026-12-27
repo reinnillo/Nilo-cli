@@ -1,4 +1,7 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { infrastructureError } from "#core/error-class";
 import { scopedPeek, scopedRead } from "#core/read-scope";
 import { p, t } from "#core/texts";
@@ -159,6 +162,12 @@ export async function workingTreePaths(root) {
   return [...(await repositoryStatus(root)).paths];
 }
 
+/** Lo mismo con la revisión de HEAD (null sin historia), en el mismo proceso: `{ head, paths }`. */
+export async function workingTree(root) {
+  const { head, paths } = await repositoryStatus(root);
+  return { head, paths: [...paths] };
+}
+
 /** Antes de la ruta de una entrada de `status --porcelain=v2`, tantos campos separados por espacio. */
 const V2_FIELDS = { 1: 8, 2: 9, u: 10, "?": 1 };
 
@@ -206,6 +215,36 @@ export async function headOf(root) {
  */
 export function hashWorkingFile(root, path) {
   return git(root, ["hash-object", "--", path], { optional: true });
+}
+
+/** Lo que `revision` guarda bajo `prefix` ("" todo): cada ruta, relativa a `root`, con la identidad de su contenido. Vacío si no guarda nada ahí o no la conoce. */
+export function filesUnder(root, revision, prefix = "") {
+  assertRepositoryRoot(root);
+  const listed = spawnSync("git", ["ls-tree", "-r", "-z", revision, ...(prefix ? ["--", `${prefix}/`] : [])],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  if (listed.error?.code === "ENOBUFS") throw infrastructureError(t`git ls-tree en ${root} devolvió más de lo que se puede leer`);
+  return new Map(nulFields(listed.status === 0 ? listed.stdout : "").map((line) => {
+    const tab = line.indexOf("\t");
+    const [, type, id] = line.slice(0, tab).split(" ");
+    return type === "blob" ? [line.slice(tab + 1), id] : null;
+  }).filter(Boolean));
+}
+
+/**
+ * Lo que `revision` guarda bajo `prefix` y el disco tiene distinto o ya no tiene, relativo a `root`. Con un índice aparte: el del
+ * repositorio puede haber soltado ya esa carpeta (RN1, 1.8.2). Compara git, con sus filtros y sus enlaces, como siempre.
+ */
+export async function changedUnder(root, revision, prefix) {
+  assertRepositoryRoot(root);
+  const directory = await mkdtemp(join(tmpdir(), "nilo-index-"));
+  const run = (args) => new Promise((resolve, reject) => {
+    execFile("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_INDEX_FILE: join(directory, "index") } },
+      (error, stdout, stderr) => (error ? reject(infrastructureError(t`git ${args.join(" ")} fallo: ${String(stderr ?? "").trim() || error.message}`)) : resolve(stdout)));
+  });
+  try {
+    await run(["read-tree", `--prefix=${prefix}/`, `${revision}:${prefix}`]);
+    return nulFields(await run(["-c", "diff.autoRefreshIndex=true", "diff", "--name-only", "--no-renames", "-z"]));
+  } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 /**

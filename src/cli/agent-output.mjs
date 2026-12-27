@@ -56,6 +56,7 @@ function roundSummary(round, deliveredPathsOf) {
   return {
     round: round.round,
     ...(developer ? { developer: { changed_paths: deliveredPathsOf(developer), scope_ok: developer.scope_verification?.ok,
+      ...(developer.diff?.without_before ? { without_before: developer.diff.without_before } : {}),
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,
       ...(audit.classification ? { class: audit.classification.class } : {}),

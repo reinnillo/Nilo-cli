@@ -11,7 +11,7 @@ import { p, t } from "#core/texts";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
-import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation } from "#work/reservations";
+import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reservedWithoutBefore } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { recordStage, recordStages } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -1043,6 +1043,7 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
     changed_paths: changes.paths,
     excluded_cli_input_paths: excluded.filter((path) => reservationCovers(reservation, path)),
     stat: measured.stat,
+    ...(changes.without_before ? { without_before: changes.without_before } : {}),
   };
   // El peso de la entrega (T1, 22.8.0): lo que pesaba y pesa cada ruta, y si un archivo pesado creció.
   const settings = await readStructureSettings(root);
@@ -1528,18 +1529,25 @@ async function placeContent(target, bytes) {
  * base no guarda el contenido de algo que cambió (una instantánea sin git que
  * sólo guarda su hash), no se puede probar sobre ella y se dice.
  */
-/** La primera ruta cambiada cuyo contenido en la base no se guarda (existía, pero sólo con su hash), o null. */
-function unavailableBasePath(root, base, paths) {
+/**
+ * Por qué no se puede volver a la base de `paths`, o null (BA1; RN1, 1.8.2): no guarda el contenido de algo que existía, o no
+ * se sabe si existía. Tomar lo segundo por «no existía» quitaba los ficheros, la prueba fallaba porque no estaban y un
+ * defecto de la entrega pasaba por anterior a ella.
+ */
+function baseGap({ root, base, paths, untracked, reservation }) {
   const scm = scmFor(root);
-  return paths.find((path) => Boolean(base) && scm.contentId(base, path) !== null && scm.blobAt(base, path) === null) ?? null;
+  if (!base) return null;
+  const [unknown] = reservedWithoutBefore(scm, reservation, base, paths);
+  if (unknown) return t`la base ${String(base).slice(0, 12)} no dice qué había en ${unknown}, un repositorio que entonces no tenía historia o no existía`;
+  const missing = paths.find((path) => path in untracked || (scm.contentId(base, path) !== null && scm.blobAt(base, path) === null));
+  return missing ? t`la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}` : null;
 }
 
-async function onBaseContent({ root, tree, base, paths, run }) {
+async function onBaseContent({ tree, run, ...asked }) {
+  const { root, base, paths } = asked;
   const scm = scmFor(root);
-  const missing = unavailableBasePath(root, base, paths);
-  if (missing) {
-    throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}; la aceptación no se puede comparar sobre ella`);
-  }
+  const gap = baseGap(asked);
+  if (gap) throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: ${gap}; la aceptación no se puede comparar sobre ella`);
   const restored = [];
   for (const path of paths) {
     const existed = Boolean(base) && scm.contentId(base, path) !== null;
@@ -1816,15 +1824,16 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   const refactor = unit.intent === "refactor" && Boolean(tree);
   const accept = async () => {
     const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...options });
-    const base = () => onBaseContent({ root, tree, base: changes.base, paths: changes.paths,
+    const against = { root, base: changes.base, paths: changes.paths, untracked: candidateUntrackedBase(document), reservation };
+    const base = () => onBaseContent({ ...against, tree,
       run: () => run({ label: "acceptance:base", against: "base" }) });
     let onBase = refactor ? await base() : null;
     const candidate = await run();
     // Sin el contenido de la base (una instantánea que sólo guarda hashes) no hay con qué comparar: el fallo cuenta
     // como siempre y se dice. Una reorganización sí lo necesita, y su base ya lo exigió arriba.
-    const missing = candidate.exit_code !== 0 && tree && !onBase ? unavailableBasePath(root, changes.base, changes.paths) : null;
-    if (missing) {
-      acceptanceComparison = { status: "UNAVAILABLE", reason: t`la base ${String(changes.base).slice(0, 12)} no guarda el contenido de ${missing}; no se compara el fallo con ella` };
+    const gap = candidate.exit_code !== 0 && tree && !onBase ? baseGap(against) : null;
+    if (gap) {
+      acceptanceComparison = { status: "UNAVAILABLE", reason: t`${gap}; no se compara el fallo con ella` };
       return [candidate];
     }
     // Uno que no termina no se repite dos veces más: costaría otras tantas esperas enteras, y ya dice qué pasa (RC1, 1.8.0).
