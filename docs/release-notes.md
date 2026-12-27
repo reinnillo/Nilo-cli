@@ -1,5 +1,45 @@
 # Notas de release
 
+## 1.8.2
+
+Tu proyecto tiene una sola memoria, que llega entera y viaja con él, y los agentes entregan sin quedarse atascados.
+
+**La memoria**
+
+- **Claude y Nilo usan la misma.** Lo que Claude había guardado por su cuenta se copia a ella, y sus originales se quedan donde
+  estaban. Sólo te pregunta por lo que se contradice, y `nilo memory:import:restore` lo deshace.
+- **Lo que toda sesión debe recordar llega entero,** aunque el proyecto acumule cientos de notas.
+- **Se guarda como un manual con páginas,** y al agente le llega la que su tarea necesita cuando va a usar una orden o un
+  fichero de ese tema.
+- **Aprende de lo que los agentes tuvieron que buscar.** Prueba cada mejora antes de adoptarla. `nilo memory:learn` te la
+  enseña y `nilo memory:learn:off` lo apaga.
+- **Si mueves el proyecto de carpeta o de equipo,** Nilo lo nota, rehace sus conexiones y conserva la memoria.
+
+**Las entregas**
+
+- **Un agente puede entregar desde que toma su tarea,** y la conserva si hace una pausa.
+- **Varios agentes prueban y entregan a la vez,** sin esperarse.
+- **Nada se aprueba sin prueba,** tampoco en un repositorio creado a mitad de una tarea.
+- **Una prueba inestable vuelve a su agente** para que la arregle, sin gastarle un intento, como mucho dos veces.
+- **Lo que un agente cambió de más** entra en su entrega si lo declara, o se rechaza y le dice por qué.
+- **La salida de una prueba que falla se lee entera,** con las claves tapadas.
+- **Un encargo olvidado ya no cuenta como un agente trabajando,** así que no impide actualizar el proyecto.
+
+**Al actualizar**
+
+- **Los `.env.example` se guardan como los demás ficheros,** así que los que ya tenías pueden salir como cambios por guardar.
+  Si uno lleva una clave de verdad, no se guarda y Nilo avisa.
+- **Codex te pedirá aprobar un hook nuevo** en `/hooks`.
+- **Si tu proyecto no usa git en su carpeta principal,** actualizar ya no deja la primera entrega sin poder revisarse. Si te pasó
+  antes con el error `SCM-REVISION-CONTENT-MISSING` sobre `AGENTS.md`, `nilo upgrade --apply` lo repara.
+- **Las notas que ya tenías se leen igual.** Prepararlas para el manual gasta tu cuenta una vez, y sólo ocurre si lo pides con
+  `nilo memory:cards:write`.
+
+**In English:** Claude and Nilo now share one project memory. What every session must remember arrives in full, agents get the
+page their task needs, and the memory moves with the project. Agents can deliver as soon as they take a task, keep it through
+a pause and test in parallel; nothing is approved without a test, and an unstable test goes back to its agent. After updating,
+existing `.env.example` files may show up as changes to save, and Codex will ask you to approve a new hook in `/hooks`.
+
 ## 1.8.1
 
 Lo que Nilo guardó en un idioma se lee en cualquiera, una pregunta ya no deja a medias un trabajo cerrado, y tus terminales
