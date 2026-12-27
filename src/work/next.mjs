@@ -68,7 +68,8 @@ import { highestRisk } from "#work/unit-definition";
 import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } from "#governance/owner-profile";
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
-import { agentIntegrationStatus } from "#agents/hooks";
+import { agentIntegrationStatus, readAgentIntegration } from "#agents/hooks";
+import { relocationNotice } from "#agents/relocation";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
 import { externalRunSummary, listExternalRuns, markRunsAnnounced, markStaleRuns, staleRuns, unannouncedFinishedRuns, undelivered } from "#agents/external-runs";
@@ -1757,6 +1758,8 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   if (notesImport) effects.notesImport = true;
   const memoryImport = orchestrator && !orchestrator.unattended && !agentId ? await memoryImportNotice(root) : null;
   if (memoryImport) effects.memoryImport = true;
+  // Mientras nadie abra una sesión con los hooks de aquí, la que llega por AGENTS.md no los tiene (ME4, 1.8.2).
+  const moved = !agentId ? (await readAgentIntegration(root).catch(() => null))?.moved ?? null : null;
   // Explorar se le propone al propietario una vez, al acabar lo que pidió, o antes de un plan grande (EI1, 1.8.0).
   const offerReason = orchestrator && !orchestrator.unattended && !agentId ? explorationOfferReason(exploration,
     { finished: !open.length && await workFinished(root, items), largePlans: await largePlans(root, planGate, open, initiativeOf) }) : null;
@@ -1768,7 +1771,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
     // La frase para el propietario se pone aquí, donde se decide el paso (EI3, 1.8.0): quien la enseña no la deduce.
     active, next: guided.step ? { ...guided.step, for_owner: ownerStep(guided.step, active) } : guided.step, blockers: guided.blockers,
     ...(notesImport ? { notes_import: notesImport } : {}),
-    ...(memoryImport ? { memory_import: memoryImport } : {}),
+    ...(memoryImport ? { memory_import: memoryImport } : {}), ...(moved ? { moved: relocationNotice(moved) } : {}),
     ...(offerReason ? { exploration_offer: explorationOfferPayload(offerReason, orchestrator.session_id) } : {}),
     ...(streamNotice ? { stream_grouping: { message: t("Propón cómo agrupar las initiatives anteriores por pedido y pide confirmación al propietario antes de usar stream:assign."), command: "nilo stream:list" } } : {}),
     open_units: open.length, blocked_dependencies: Object.fromEntries(blockedDependencies),

@@ -985,6 +985,15 @@ Nilo gestiona la memoria común:
   --compact-memory` la acota en una delegación aunque el perfil diga `full`.
   La delegación registra `memory_delivery.mode` y `omitted`, y la huella es la de lo
   entregado; `doctor` cuenta las compactas.
+- **Un proyecto que se muda** (1.8.2). Lo que une la memoria a Claude y a Codex son rutas
+  completas, así que `integration.json` guarda para qué carpeta y máquina se escribieron
+  (`root`, `machine`). Cada orden lo compara antes de hacer nada
+  (`reconnectMovedProject`) y, si no coincide, reescribe la integración, marca las notas
+  que citan rutas de antes (`markMovedMemory`) y deja `moved` en el registro hasta que una
+  sesión abra con los hooks nuevos. Los handlers trabajan para la carpeta donde se abrió
+  la sesión si lleva su propio registro: una copia cuyos ajustes aún citan la original no
+  escribe en ella. No se mira dentro del encierro del chat ni en el WSL de un Nilo de
+  Windows, donde la carpeta es la misma con otro nombre.
 - **Un tope que no crece** (1.8.2). `MEMORY.md` no pasa de 8.000 caracteres, con cien
   notas o con cinco mil: lleva el núcleo (lo fijado, lo del propietario y las reglas sin
   tema) y el mapa de temas. Una regla con tema llega cuando el mensaje, el encargo o la

@@ -12,6 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -130,7 +131,7 @@ const raw = await readStdin();
 const input = JSON.parse(raw || "{}");
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
-const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const ROOT = {{NILO_ROOT}};
 const event = input.hook_event_name || "SessionStart";
 // Eventos que sólo reciben lo que cambió: cada turno y cada subagente que devuelve (S2, 9.0.0).
 const DELTA_EVENTS = new Set(["UserPromptSubmit", "PostToolUse"]);

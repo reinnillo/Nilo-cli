@@ -32,5 +32,18 @@ project folder is moved inside or knowingly left behind with `--leave`.
    compose, neither Nilo nor internet, and it checks every piece of data again. It touches nothing that already exists.
 4. When it works, point the domain. The old computer is shut down afterward, not before.
 
+## Taking Nilo and its memory along
+
+`project:pack` takes what the project publishes, not `.Nilo/`. To keep working on it with the same memory, copy the
+whole folder, hidden ones included (`.Nilo/`, `.claude/`, `.codex/`, `.git/`), with its sessions closed. The first
+Nilo command in the new place notices, rebuilds the connections to Claude and Codex and says so (`moved` in `next`):
+
+- Ask the owner to close the session and open it again: the one that is open still has the old connections.
+- Tell them what `moved` says is missing on this computer. Signing in, keys, accounts and approving the hooks are
+  theirs.
+- Memory entries that cite old paths are left `OBSOLETA`: check them here and rewrite them (guide
+  `knowledge-placement`).
+- If the old folder is still in use, they are two memories from then on. Do not copy one over the other.
+
 `nilo project:rehearse --package CARPETA` repeats the rehearsal of a package. Room for about three copies of the
 project is needed.

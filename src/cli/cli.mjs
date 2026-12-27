@@ -167,6 +167,21 @@ function printInstall(plan, result, environment, ready, { chat = false } = {}) {
   for (const entry of missing) console.log(`  ! ${entry.tool} (${entry.state === "unsupported" ? t("versión no soportada") : entry.state === "broken" ? t("no arranca") : t("no está")}): ${entry.why}; ${entry.remedy}`);
 }
 
+/** Rehace la integración si el proyecto se mudó y lo dice por stderr, que la salida es de cada orden. Si no puede, la orden sigue y `next` y `doctor` dicen qué falta. */
+async function reconnect(project, command) {
+  const root = await containingProject(project).catch(() => null);
+  if (!root) return null;
+  const { reconnectMovedProject } = await import("#agents/hooks");
+  try {
+    const moved = await reconnectMovedProject(root);
+    if (moved && !/:hook$|:gate$/.test(command)) console.error((await import("#agents/relocation")).relocationNotice(moved));
+    return moved;
+  } catch (error) {
+    console.error(t`Este proyecto se mudó y Nilo no pudo rehacer sus conexiones: ${error.message}. Repítelo con nilo agents:integration --apply.`);
+    return null;
+  }
+}
+
 export async function runCli(args) {
   if (args.length === 1 && args[0] === "--version") {
     console.log(`Nilo ${VERSION}`);
@@ -209,6 +224,10 @@ export async function runCli(args) {
     options.givenProject = options.project;
     options.project = await commandProject(command, options.project);
     const { EXTERNAL_ENV } = await import("#agents/roles");
+    // Un proyecto copiado o cambiado de carpeta se reconecta antes de hacer nada (ME4, 1.8.2). Estas tres ya rehacen o quitan la integración.
+    if (options.project && !process.env[EXTERNAL_ENV] && !["agents:integration", "agents:hooks:sync", "upgrade", "uninstall"].includes(command)) {
+      options.reconnected = await reconnect(options.project, command);
+    }
     if (process.env[EXTERNAL_ENV]) {
       const { PROTECTION_COMMANDS, protectionOrderProblem } = await import("#governance/host-protection");
       if (PROTECTION_COMMANDS.includes(command)) throw new Error(protectionOrderProblem(command));
@@ -298,7 +317,7 @@ export async function runCli(args) {
     const { sessionHook } = await import("#agents/agents");
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    process.stdout.write(JSON.stringify(await sessionHook({ project: options.project, host: options.host, input: JSON.parse(raw || "{}") })));
+    process.stdout.write(JSON.stringify(await sessionHook({ project: options.project, host: options.host, reconnected: options.reconnected, input: JSON.parse(raw || "{}") })));
     return;
   }
   if (command === "session:capability") {

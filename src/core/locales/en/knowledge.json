@@ -4,7 +4,7 @@
  " Pedido: {0}.": " Request: {0}.",
  " Si se hace: {0}.": " If done: {0}.",
  " y {0} más (lo que cambió desde esa revisión)": " and {0} more (what changed since that revision)",
- " · OBSOLETA: sus fuentes cambiaron; verifícala antes de usarla": " · OUTDATED: its sources changed; verify it before using it",
+ " · OBSOLETA: lo que cita cambió; verifícala antes de usarla": " · OUTDATED: what it cites changed; verify it before using it",
  " · tema {0}": " · topic {0}",
  "# Exploración del proyecto": "# Project exploration",
  "# Memoria del proyecto": "# Project memory",

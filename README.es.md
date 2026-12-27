@@ -164,6 +164,7 @@ de seguridad completa.
 
 - [Arquitectura y límites](https://unpkg.com/nilo-cli@latest/docs/product-architecture.md)
 - [Integración y delegación de agentes](https://unpkg.com/nilo-cli@latest/docs/agent-delegation.md)
+- [Mover un proyecto con su Nilo](https://unpkg.com/nilo-cli@latest/docs/mover-el-proyecto.md)
 - [Notas de versiones](https://unpkg.com/nilo-cli@latest/docs/release-notes.md)
 - [Referencia histórica del README](https://unpkg.com/nilo-cli@latest/docs/referencia-historica.md)
 

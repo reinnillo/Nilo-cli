@@ -29,6 +29,7 @@
 // por stdout, SIEMPRE exit 0. Un gate que falla no puede bloquear la sesión.
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +64,7 @@ const raw = await readStdin();
 const input = JSON.parse(raw || "{}");
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
-const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const ROOT = {{NILO_ROOT}};
 const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
 
 // Sin ruta que evaluar no hay nada que decidir, y callar dejaría pasar el edit

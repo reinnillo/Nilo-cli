@@ -162,6 +162,7 @@ that the included files match those checksums; it is not a full security audit.
 
 - [Architecture and limits](https://unpkg.com/nilo-cli@latest/docs/product-architecture.md)
 - [Agent integration and delegation](https://unpkg.com/nilo-cli@latest/docs/agent-delegation.md)
+- [Moving a project with its Nilo](https://unpkg.com/nilo-cli@latest/docs/mover-el-proyecto.md) (Spanish)
 - [Release notes](https://unpkg.com/nilo-cli@latest/docs/release-notes.md)
 
 Questions, bugs and ideas are welcome in the [issues](https://github.com/reinnillo/Nilo-cli/issues), in English or Spanish.

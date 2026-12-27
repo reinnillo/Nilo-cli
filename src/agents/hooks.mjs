@@ -7,11 +7,13 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { cliEntry } from "#core/cli-entry";
 import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
+import { withLock } from "#core/lock";
 import { VERSION } from "#core/version";
 import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
 import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
-import { MEMORY_DIRECTORY, MEMORY_INDEX } from "#knowledge/memory";
+import { MEMORY_DIRECTORY, MEMORY_INDEX, markMovedMemory } from "#knowledge/memory";
+import { HOOKS_FROM_ENV, originalAlive, relocatedFrom, thisMachine } from "#agents/relocation";
 import { memorySettings, pointsToProjectMemory } from "#agents/native-memory";
 import { projectModelProfile } from "#agents/model-profile";
 import { REMOTE_SHELL_DENY } from "#autonomy/machine";
@@ -530,6 +532,14 @@ function hookDocument(base, provider, handlers) {
 const readOptional = async (path) => ((await exists(path)) ? readJson(path) : null);
 
 /**
+ * De qué proyecto es la sesión que corre un handler: el de su carpeta, `<proyecto>/.Nilo/hooks`, y no el del cwd, que sigue a
+ * cada `cd` del agente (P2, 12.2.0). Salvo que la sesión se abriera en una copia del proyecto cuyos ajustes aún citan éste
+ * (ME4, 1.8.2): entonces es el de la copia, que lleva su propio registro de la integración (un worktree de git, no).
+ */
+const SESSION_ROOT = `((own, open) => (open && open !== own && existsSync(\`\${open}/.Nilo/runtime/agents/integration.json\`) ? open : own))(
+  dirname(dirname(dirname(fileURLToPath(import.meta.url)))), process.env.CLAUDE_PROJECT_DIR ?? input.workspace?.project_dir)`;
+
+/**
  * Cada handler tal como lo escribe `agents:hooks:sync`: su ruta en `.Nilo/hooks`
  * y su contenido, desde su plantilla y el CLI de esta máquina. Es el único
  * generador: el sync lo escribe y el estado de la integración compara lo
@@ -541,9 +551,9 @@ async function renderHandlers(root) {
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
-      content: template.replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
+      content: template.replaceAll("{{NILO_ROOT}}", () => SESSION_ROOT).replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
-        .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV) };
+        .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV).replaceAll("{{NILO_HOOKS_FROM}}", HOOKS_FROM_ENV) };
   }
   return handlers;
 }
@@ -596,6 +606,8 @@ export async function agentIntegrationStatus(project = ".") {
   if (!record || !hooked) {
     return { status: "missing", detail: t("la integración de agente (hooks, statusline, memoria) no está instalada en .claude/settings.local.json"), command: fix };
   }
+  const moved = await relocatedFrom(root, record, local);
+  if (moved) return { status: "stale", code: "PROJECT-MOVED", detail: t`el proyecto se mudó: sus conexiones con Claude y Codex son las de ${moved.from}`, command: fix };
   // La memoria del proyecto (M1, 17.0.0; ME1, 1.8.2): una ruta de esta máquina que deja de valer si la instalación se mueve.
   if (!(await pointsToProjectMemory(root, local.autoMemoryDirectory))) {
     return { status: "stale", detail: t`la memoria de Claude Code no apunta a ${MEMORY_DIRECTORY}: guardaría en una carpeta suya que Nilo no ve`, command: fix };
@@ -679,6 +691,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
   // De quién es cada clave con valor lo dice el registro de lo que Nilo escribió (A1, 22.4.1).
   const modelProfile = await projectModelProfile(root);
   const record = seededIntegrationRecord(await readOptional(paths.record), { local, codexConfig: codexText, root, modelProfile });
+  const relocated = await relocatedFrom(root, record, local);
   const written = { claude: record?.written?.claude ?? {}, codex: record?.written?.codex ?? {} };
   const writes = { claude: claudeWrites(root, modelProfile), codex: codexWrites() };
   const saved = savedSettings(await readOptional(paths.previousSession));
@@ -736,8 +749,11 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
       settings: CODEX_SETTINGS.map(({ table, key, value }) => `[${table}] ${key} = ${value}`), trust: CODEX_TRUST },
     shared_settings: shared ? { path: ".claude/settings.json", nilo_entries_removed: JSON.stringify(cleanedShared) !== JSON.stringify(shared) } : null,
     mcp_server_removed: Boolean(mcp),
-    native_profiles: profiles };
+    native_profiles: profiles, ...(relocated ? { moved: relocated } : {}) };
   if (!apply) return result;
+  // Lo que dejó de valer con la mudanza queda dicho en el registro hasta que una sesión abra con los hooks de aquí (ME4, 1.8.2).
+  if (relocated) result.moved = { ...relocated, at: new Date().toISOString(), notes: (await markMovedMemory(root, relocated)).length, ...(originalAlive(relocated) ? { original: true } : {}) };
+  const pending = result.moved ?? record?.moved;
   await changingProtection(root, async () => {
     if (mcp) await writeMcpWithoutNilo(paths.mcp, mcp);
     await syncNativeProfiles(root, { apply: true });
@@ -762,9 +778,32 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     }
     // Lleva rutas de esta máquina: nunca va al repositorio.
     await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
-    await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, settings: result.settings, written: writes, written_at: new Date().toISOString() });
+    await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, root, machine: await thisMachine(), settings: result.settings, written: writes, written_at: new Date().toISOString(), ...(pending ? { moved: pending } : {}) });
   });
   return result;
+}
+
+/**
+ * Lo primero de cada orden de Nilo en un proyecto (ME4, 1.8.2): si se mudó, rehace la integración antes de leer o escribir nada
+ * más. Sólo toca lo que escribió Nilo. Devuelve lo que pasó, o `null` si sigue en su sitio o nunca se integró.
+ */
+export async function reconnectMovedProject(root) {
+  const paths = integrationPaths(root);
+  const read = () => Promise.all([paths.record, paths.local].map((path) => readOptional(path).catch(() => null)));
+  if (!await relocatedFrom(root, ...await read())) return null;
+  // Al abrir una sesión corren varios hooks a la vez: uno lo rehace y los demás lo encuentran hecho.
+  return withLock(harnessPaths(root).locks, "integration", async () => {
+    const [record, local] = await read();
+    if (!await relocatedFrom(root, record, local)) return record?.moved ?? null;
+    return (await syncAgentIntegration({ project: root, apply: true })).moved;
+  });
+}
+
+/** Una sesión abrió ya con los hooks de aquí: la mudanza deja de contarse. */
+export async function settleRelocation(root) {
+  const { record: path } = integrationPaths(root);
+  const { moved, ...record } = await readJson(path);
+  if (moved) await writeJsonAtomic(path, record);
 }
 
 /**

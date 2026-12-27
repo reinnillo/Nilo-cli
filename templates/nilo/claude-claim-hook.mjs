@@ -11,6 +11,7 @@
 // fallo no bloquea la sesión; queda en .Nilo/runtime/hooks/errors.log.
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,7 @@ try { input = JSON.parse(raw || "{}"); } catch { process.exit(0); }
 if (!CLAIM_COMMAND.test(String(input.tool_input?.command ?? ""))) process.exit(0);
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
-const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const ROOT = {{NILO_ROOT}};
 
 const result = await new Promise((resolve) => {
   const child = spawn(process.execPath, [String.raw`{{NILO_CLI}}`, "claim:hook", "--project", ROOT],

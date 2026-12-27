@@ -214,7 +214,7 @@ async function writeEntryFiles(root, files, view = null) {
 /** La línea del índice: el nombre, que es el de su fichero (si no, se dice cuál), de qué trata y si sus fuentes cambiaron. */
 function indexLine(entry) {
   const description = entry.description.replace(/\s+/g, " ").trim();
-  return `- ${entry.name}${entry.file === `${entry.name}.md` ? "" : ` (${entry.file})`} — ${description}${entry.stale ? t(" · OBSOLETA: sus fuentes cambiaron; verifícala antes de usarla") : ""}`;
+  return `- ${entry.name}${entry.file === `${entry.name}.md` ? "" : ` (${entry.file})`} — ${description}${entry.stale ? t(" · OBSOLETA: lo que cita cambió; verifícala antes de usarla") : ""}`;
 }
 
 /**
@@ -741,6 +741,41 @@ export async function markStaleMemory(root, paths, at = new Date().toISOString()
       // Sólo se abre el fichero de la entrada que se marca: su cuerpo se reescribe igual.
       const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
       entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...changed])].sort() };
+      written.push({ file: entry.file, text: renderMemoryEntry({ ...entry, type: entry.type ?? "project" }) });
+      marked.push(entry.name);
+    }
+    if (written.length) await writeMemoryIndex(root, await viewEntries(await writeEntryFiles(root, written, existing)));
+    return marked;
+  });
+}
+
+/** Una ruta completa escrita en un texto: de Windows, o de una carpeta de primer nivel de Linux o macOS. */
+const ABSOLUTE_PATH = /(?<![\w./\\:-])(?:[A-Za-z]:[\\/]|\/(?:etc|home|media|mnt|opt|private|root|srv|usr|var|Users|Volumes)\/)[^\s"'`<>()[\]{}|,;]*/g;
+
+/**
+ * Las entradas que citan rutas del sitio del que vino el proyecto quedan por comprobar, sin tocar lo que dicen (ME4, 1.8.2):
+ * las de su carpeta de antes y, si venía de otro equipo (`machine`), las demás rutas completas que aquí no existen. Se quitan la
+ * marca al reescribirlas. Devuelve sus nombres.
+ */
+export async function markMovedMemory(root, { from, machine = null }, at = new Date().toISOString()) {
+  const plain = (path) => path.replaceAll("\\", "/").replace(/[/.:]+$/, "").toLowerCase();
+  const before = plain(from);
+  const here = plain(root);
+  const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+  return withMemoryLock(root, async () => {
+    const existing = await memoryCatalog.open(root, { persist: true });
+    const marked = []; const written = [];
+    for (const listed of (await existing.all()).sort(byName)) {
+      if (listed.withheld) continue;
+      const entry = parseMemoryEntry(await readFile(join(memoryPaths(root).directory, listed.file), "utf8"), listed.file);
+      const cited = [...new Set(`${entry.description}\n${entry.body}`.match(ABSOLUTE_PATH) ?? [])].map((path) => path.replace(/[.:]+$/, ""));
+      const gone = [];
+      for (const path of cited) {
+        if (before !== here && within(plain(path), before) && !within(plain(path), here)) gone.push(path);
+        else if (machine && !within(plain(path), here) && !(await exists(path))) gone.push(path);
+      }
+      if (!gone.length) continue;
+      entry.stale = { since: entry.stale?.since ?? at, sources: [...new Set([...(entry.stale?.sources ?? []), ...gone])].sort() };
       written.push({ file: entry.file, text: renderMemoryEntry({ ...entry, type: entry.type ?? "project" }) });
       marked.push(entry.name);
     }

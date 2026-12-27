@@ -24,7 +24,8 @@ import { updateMessage } from "#runtime/update-record";
 import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming, settledAgents } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
-import { providerGuarantees } from "#agents/hooks";
+import { providerGuarantees, readAgentIntegration, settleRelocation } from "#agents/hooks";
+import { HOOKS_FROM_ENV, relocationNotice } from "#agents/relocation";
 import { claudeMemory } from "#agents/native-memory";
 import { readHarnessConfig } from "#install/install";
 import { gitIdentityBlockers } from "#install/git-identity";
@@ -273,13 +274,16 @@ export function openingContext(opening, memory, notices, limit = OPENING_LIMIT) 
   return [...parts, ...(left.length ? [pointer(left)] : [])].join("\n\n");
 }
 
-export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null } = {}) {
+export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null, reconnected = null } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(t`--host debe ser ${PROVIDER_IDS.join(t(" o "))}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
   let snapshot;
   // Claude, con su memoria apuntada a la del proyecto, lee `MEMORY.md` por su cuenta (ME1, 1.8.2).
-  const native = host === "claude" && (await claudeMemory(root, env)).active;
+  // Salvo la que abrió con las conexiones de otra carpeta (ME4, 1.8.2): cargó la memoria de allí, o ninguna.
+  const moved = reconnected ?? (await readAgentIntegration(root).catch(() => null))?.moved ?? null;
+  const elsewhere = Boolean(reconnected) || Boolean(env[HOOKS_FROM_ENV]);
+  const native = host === "claude" && !elsewhere && (await claudeMemory(root, env)).active;
   try { snapshot = await memorySnapshot(root); }
   catch (error) { return memoryDeliveryFailure(error); }
   const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
@@ -314,6 +318,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   try { memory = await prepareSessionMemory(root, session.session_id, input.source, snapshot, { native }); }
   catch (error) { return memoryDeliveryFailure(error); }
   const purpose = await purposeOf(root, session);
+  if (moved && !elsewhere && !env[EXTERNAL_ENV]) await settleRelocation(root);
   const update = await toOwner(() => updateForOwner(root, { input, env, checkUpdates }));
   // Sin propósito o en consulta, la sesión no recibe trabajo (SES1, 1.4.0): lo dice al abrir, igual en Claude y en Codex.
   const opening = purpose === "work" ? t`Nilo abrió tu sesión de orchestrator: --session-id ${session.session_id} (delegation:add la usa).`
@@ -321,7 +326,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       : t(p`Nilo abrió tu sesión: --session-id ${session.session_id}. Aún no dice a qué viene: con el primer mensaje del propietario fija si trabaja la cola `,
         p`(nilo session:purpose work --session-id ${session.session_id} [--stream FRENTE]) o consulta (consult); si dudas, pregúntale. Hasta entonces no recibe trabajo.`);
   return { ...(update ? { systemMessage: update } : {}), hookSpecificOutput: { hookEventName: "SessionStart",
-    additionalContext: openingContext(opening, memory, [
+    additionalContext: openingContext(moved ? `${opening}\n\n${relocationNotice(moved, { opened: !elsewhere })}` : opening, memory, [
       { name: t("un aviso de protección"), command: "nilo doctor", text: protection },
       { name: t("el límite de uso"), command: "nilo account:list", text: limit },
       { name: t("tus cuentas"), command: "nilo account:list", text: accounts },

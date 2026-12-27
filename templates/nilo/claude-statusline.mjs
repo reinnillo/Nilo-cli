@@ -7,12 +7,10 @@
 // src/agents/statusline.mjs del CLI que lo generó, que es el dueño de la
 // traducción y del render. Nunca falla: si el módulo no carga, pinta `Nilo`.
 
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Este fichero vive en <proyecto>/.Nilo/hooks: el estado es del mismo arnés,
-// no del cwd de la sesión.
-const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -28,6 +26,8 @@ function readStdin() {
 let line = "Nilo";
 try {
   const input = JSON.parse((await readStdin()) || "{}");
+  // Este fichero vive en <proyecto>/.Nilo/hooks: el estado es del mismo arnés, no del cwd de la sesión.
+  const ROOT = {{NILO_ROOT}};
   const module = new URL("../src/agents/statusline.mjs", pathToFileURL(String.raw`{{NILO_CLI}}`));
   const { paintStatusline } = await import(module.href);
   line = await paintStatusline({ root: ROOT, input, env: process.env });
