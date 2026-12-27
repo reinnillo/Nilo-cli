@@ -7,8 +7,9 @@ reported_available --runtime RUNTIME --evidence TEXT`. It is your own report, no
 
 Launching a unit is one command and one call. `delegation:add` opens its code cycle if missing (`code_run`) and returns
 `PREPARED` and `launch`: it does not yet prove that an agent was born. Call that surface's tool with its arguments,
-without changing the prompt: in Claude Code, Nilo records the start on its own through the `delegation_id` it carries.
-On another host, or if `next` asks to resolve the preparation, record the real id with
+without changing the prompt: Nilo records the start on its own when the agent takes its claim and, in Claude Code, also
+through the `delegation_id` it carries; it works the same launched in the foreground, in the background or with a message
+to an agent that already exists. If `next` asks to resolve the preparation, record the real id with
 `nilo delegation:started --session-id ID --delegation-id ID --runtime-agent-id ID`. If it fails, close the preparation
 with `delegation:complete --outcome BLOCKED`. In `collaboration` the first message asks the agent to wait; after
 recording the id, send the `followup` call the record returns. The wait depends on the subagent obeying: it is not a

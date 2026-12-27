@@ -609,5 +609,9 @@
  "¿Autorizas que Nilo publique cada cambio aprobado por el revisor, con la forma de publicar que tiene configurada este proyecto?": "Do you authorize Nilo to publish each change approved by the reviewer, using the publishing method configured for this project?",
  "¿Autorizas que, después de cada publicación, Nilo pruebe tu sistema real como un usuario, con la prueba que tiene configurada este proyecto?": "Do you authorize Nilo to test your real system as a user after each publish, with the test configured for this project?",
  "últimas líneas de la salida: {0}": "last lines of the output: {0}",
- "— {0} (código {1}):\n{2}": "— {0} (code {1}):\n{2}"
+ "— {0} (código {1}):\n{2}": "— {0} (code {1}):\n{2}",
+ "no hay ninguna delegación {0}: la sesión la crea con {1}": "there is no delegation {0}: the session creates it with {1}",
+ "la delegación {0} está preparada y no consta que su agente arrancara: la sesión lo anota con nilo delegation:started --session-id {1} --delegation-id {2} --runtime-agent-id ID": "delegation {0} is prepared and its agent is not known to have started: the session records it with nilo delegation:started --session-id {1} --delegation-id {2} --runtime-agent-id ID",
+ "la delegación {0} terminó {1}: la sesión crea otra con {2}": "delegation {0} ended {1}: the session creates another with {2}",
+ "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}": "CODE-RUN-ACTOR-DELEGATION-INACTIVE: {0}"
 }

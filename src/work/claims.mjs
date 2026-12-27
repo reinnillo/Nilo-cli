@@ -24,7 +24,7 @@ import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } 
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
-import { listDelegations, markHolderDelegationsEnded, readAgentSession } from "#agents/delegation-store";
+import { confirmFromClaim, listDelegations, markHolderDelegationsEnded, readAgentSession } from "#agents/delegation-store";
 import { carryInitiative } from "#agents/session-carry";
 import { delegationCovers } from "#agents/delegation-scope";
 import { expiredClaimNotice, isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
@@ -165,6 +165,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest });
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
     await writeClaim(root, paths, claim, admitted.item);
+    await confirmFromClaim(root, { owner, role, units: [id] });
     return withReleased(claim, released);
   });
 }
@@ -236,6 +237,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const claimId = randomUUID();
     const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, ...entry }));
     for (const [index, claim] of claims.entries()) await writeClaim(root, paths, claim, admitted[index].item);
+    await confirmFromClaim(root, { owner, role, units, block: block.ref });
     return withReleased({ schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, role, work_item_ids: units, expires_at: claims[0].expires_at }, released);
   });
 }
@@ -504,13 +506,17 @@ export async function bindClaim({ project = ".", claimId, agentId }) {
   const paths = harnessPaths(root);
   return withLock(paths.locks, "control", async () => {
     const bound = [];
+    let held = null;
     for (const name of (await exists(paths.claims)) ? (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json")) : []) {
       const path = join(paths.claims, name);
       const claim = await readJson(path).catch(() => null);
       if (claim?.claim_id !== claimId || (claim.agent_id && claim.agent_id !== agentId)) continue;
       if (!claim.agent_id) await writeJsonAtomic(path, { ...claim, agent_id: agentId, bound_at: new Date().toISOString() });
       bound.push(claim.work_item_id ?? claim.planning_context);
+      held = claim;
     }
+    // Ya se sabe qué agente del host es: su delegación también (DG1, 1.8.2).
+    if (held?.work_item_id) await confirmFromClaim(root, { owner: held.owner, role: held.role, units: bound, block: held.block ?? null, runtimeAgentId: agentId });
     return { claim_id: claimId, agent_id: agentId, bound };
   });
 }

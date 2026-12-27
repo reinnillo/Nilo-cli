@@ -69,7 +69,7 @@
     "agent_ended_at": { "type": "string", "format": "date-time", "description": "The holder ended without closing its assignment; DISPATCHED is kept for later rounds and next shows it stopped." },
     "relaunched_at": { "type": "string", "format": "date-time", "description": "since 1.7.0: when the agent that relieved one that ended without delivering started." },
     "code_run": { "type": "string", "minLength": 1, "description": "since 1.7.0: the code cycle this delegation opened." },
-    "launch_evidence": { "type": "object", "description": "source: host_hook (the host's hook), caller_report (delegation:started) or nilo-run (a Nilo run)." },
+    "launch_evidence": { "type": "object", "description": "source: host_hook (the host's hook), caller_report (delegation:started), claim (its agent took the claim) or nilo-run (a Nilo run)." },
     "evidence": { "type": "array", "items": { "type": "string" } },
     "dispatched_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": "string", "format": "date-time" }

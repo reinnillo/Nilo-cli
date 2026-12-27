@@ -317,6 +317,16 @@ async function persistTimedRun(root, path, document, previousCount = 0) {
   await recordStages(root, stages);
 }
 
+/** Por qué una delegación no sirve para trabajar, y la orden que lo resuelve (DG1, 1.8.2). */
+function inactiveDelegation(delegation, delegationId, unitId, role, agentId) {
+  const session = delegation?.session_id ?? "SESSION";
+  const target = delegation?.block ? `--block ${delegation.block}` : `--id ${unitId}`;
+  const again = `nilo delegation:add --session-id ${session} ${target} --role ${role} --agent-id ${agentId}`;
+  return new Error(t`CODE-RUN-ACTOR-DELEGATION-INACTIVE: ${!delegation ? t`no hay ninguna delegación ${delegationId}: la sesión la crea con ${again}`
+    : delegation.status === "PREPARED" ? t`la delegación ${delegationId} está preparada y no consta que su agente arrancara: la sesión lo anota con nilo delegation:started --session-id ${session} --delegation-id ${delegationId} --runtime-agent-id ID`
+      : t`la delegación ${delegationId} terminó ${delegation.status}: la sesión crea otra con ${again}`}`);
+}
+
 /**
  * Una ronda no se atribuye sólo al texto que el agente declara. El claim
  * prueba que el actor conserva la responsabilidad de la unit y la delegación
@@ -350,7 +360,7 @@ export async function requireRoundActor(paths, { unitId, agentId, role, claimId,
     throw new Error(`CODE-RUN-ACTOR-CLAIM-MISMATCH${recovery}`);
   }
   const delegation = await readJson(join(paths.runtime, "agents", "delegations", `${delegationId}.json`)).catch(() => null);
-  if (!delegation || delegation.status !== "DISPATCHED") throw new Error("CODE-RUN-ACTOR-DELEGATION-INACTIVE");
+  if (delegation?.status !== "DISPATCHED") throw inactiveDelegation(delegation, delegationId, unitId, role, agentId);
   // La delegación de un bloque cubre cada unit que nombra (8.1.0).
   if (delegation.delegation_id !== delegationId || !delegationCovers(delegation, unitId)
     || delegation.agent_id !== agentId || delegation.to_role !== role) {

@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createDelegation } from "#agents/agents";
 import { syncAgentIntegration } from "#agents/hooks";
-import { confirmDelegationLaunch, launchHook, listDelegations, markHolderDelegationsEnded } from "#agents/delegation-store";
-import { claimWorkItem } from "#work/claims";
-import { escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun } from "#execution/code-run";
+import { confirmDelegationLaunch, launchHook, listDelegations, markHolderDelegationsEnded, settleDelegation } from "#agents/delegation-store";
+import { bindClaim, claimBlock, claimWorkItem, releaseAgentClaims } from "#work/claims";
+import { escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun, recordDeveloperRound } from "#execution/code-run";
 import { debugOutcomes } from "#execution/code-run-status";
+import { blockOf } from "#work/blocks";
 import { nextAction } from "#work/next";
 import { recordDecision } from "#work/role-decision";
-import { CODE_UNIT, UNIT, auditar, ejecutar, entregar, proyecto, reclamar } from "./support/code-cycle.mjs";
+import { CODE_UNIT, UNIT, auditar, ejecutar, entregar, escribir, proyecto, reclamar } from "./support/code-cycle.mjs";
 import { startAgentSession } from "./support/simulated-delegation.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -171,4 +172,77 @@ test("VF3: el FAIL de un auditor y el diagnóstico de un debugger cierran su enc
   await reclamar(root, "debugger");
   await ejecutar(root, `nilo code:run:debug --id ${UNIT} --outcome ${debugOutcomes(await readCodeRun(root, UNIT))[0]}`);
   assert.deepEqual(await de("debugger"), ["COMPLETED"]);
+});
+
+/** El agente toma su unit y entrega, sin que la sesión anote nada: lo que hace con las órdenes de su encargo. */
+async function trabaja(root, delegation, agentId) {
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: delegation.agent_id, role: "developer", ttlSeconds: 900 });
+  if (agentId) await bindClaim({ project: root, claimId: claim.claim_id, agentId });
+  const path = await escribir(root, "entrega");
+  return recordDeveloperRound({ project: root, id: UNIT, agentId: delegation.agent_id, claimId: claim.claim_id, delegationId: delegation.delegation_id,
+    response: { summary: `Implementado el helper en ${path}`, files_changed: [path], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+}
+
+for (const [caso, agente, vuelta] of [["en primer plano", "a-1", { status: "completed", agentId: "a-1" }], ["en segundo plano", "a-1", { status: "async_launched", agentId: "a-1" }], ["en un host sin hooks", null, null]]) {
+  test(`DG1: lanzado ${caso}, entrega desde que toma su unit; el hook que llega después no cambia nada`, async (t) => {
+    const { root, sessionId } = await escenario(t, "arranque");
+    const delegation = await delegarUnit(root, sessionId);
+    assert.equal((await trabaja(root, delegation, agente)).state, "AUDITING");
+    const confirmada = await guardada(root, delegation.delegation_id);
+    assert.deepEqual([confirmada.status, confirmada.launch_evidence.source, confirmada.runtime_agent_id ?? null], ["DISPATCHED", "claim", agente]);
+    if (!agente) return;
+    await releaseAgentClaims({ project: root, agentId: agente });
+    const parada = await guardada(root, delegation.delegation_id);
+    assert.ok(parada.agent_ended_at, "su final queda anotado");
+    if (vuelta.status === "completed") {
+      await launchHook({ project: root, input: lanzado(delegation, agente, { tool_response: vuelta }) });
+      assert.deepEqual(await guardada(root, delegation.delegation_id), parada, "la vuelta de la herramienta deja lo mismo");
+    }
+  });
+}
+
+test("DG1: un mensaje a un agente que ya existe confirma su encargo nuevo y sustituye al anterior", async (t) => {
+  const { root, sessionId } = await escenario(t, "mensaje");
+  const primera = await delegarUnit(root, sessionId);
+  await launchHook({ project: root, input: lanzado(primera, "a-1") });
+  const segunda = await delegarUnit(root, sessionId);
+  assert.equal(segunda.status, "PREPARED");
+  assert.equal((await trabaja(root, segunda, "a-1")).state, "AUDITING");
+  assert.equal((await guardada(root, segunda.delegation_id)).status, "DISPATCHED");
+  const sustituida = await guardada(root, primera.delegation_id);
+  assert.equal(sustituida.status, "COMPLETED");
+  assert.match(sustituida.evidence[0], new RegExp(segunda.delegation_id));
+  await assert.rejects(() => confirmDelegationLaunch({ project: root, sessionId, delegationId: primera.delegation_id, runtimeAgentId: "a-9" }),
+    new RegExp(`terminó COMPLETED .*nilo delegation:add --session-id ${sessionId} --id ${UNIT} --role developer`));
+});
+
+test("DG1: el claim de otro agente no confirma el encargo, y la negativa dice su estado y la orden", async (t) => {
+  const { root, sessionId } = await escenario(t, "ajeno-claim");
+  const delegation = await delegarUnit(root, sessionId);
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "otro-agente", role: "developer", ttlSeconds: 900 });
+  await bindClaim({ project: root, claimId: claim.claim_id, agentId: "a-9" });
+  assert.equal((await guardada(root, delegation.delegation_id)).status, "PREPARED");
+  const entrega = (delegationId) => recordDeveloperRound({ project: root, id: UNIT, agentId: "otro-agente", claimId: claim.claim_id, delegationId,
+    response: { summary: "Entrega de otro agente", files_changed: [], assumptions: [], direct_tests: [] } });
+  await assert.rejects(() => entrega(delegation.delegation_id), (error) => /CODE-RUN-ACTOR-DELEGATION-INACTIVE/.test(error.message)
+    && error.message.includes(`nilo delegation:started --session-id ${sessionId} --delegation-id ${delegation.delegation_id}`));
+  await assert.rejects(() => entrega("no-existe"), /CODE-RUN-ACTOR-DELEGATION-INACTIVE: no hay ninguna delegación no-existe: .*nilo delegation:add/);
+});
+
+test("DG1: el auditor de un bloque confirma la suya al tomarlo, y si ya juzgó, la vuelta de la herramienta no falla", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-delegation-launch-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "bloque", { risk: "high" });
+  await syncAgentIntegration({ project: root, apply: true });
+  const { session_id: sessionId } = await startAgentSession({ project: root, provider: "claude", sessionId: "sesion-bloque" });
+  await entregar(root);
+  const block = (await blockOf(root, UNIT)).ref;
+  const delegation = await createDelegation({ project: root, sessionId, block, role: "auditor", agentId: "aud-1", objective: "Juzgar lo entregado del bloque" });
+  const claim = await claimBlock({ project: root, block, owner: "aud-1", role: "auditor", ttlSeconds: 900 });
+  await bindClaim({ project: root, claimId: claim.claim_id, agentId: "a-aud" });
+  const confirmada = await guardada(root, delegation.delegation_id);
+  assert.deepEqual([confirmada.status, confirmada.runtime_agent_id], ["DISPATCHED", "a-aud"]);
+  await settleDelegation(root, delegation.delegation_id);
+  await launchHook({ project: root, input: lanzado(delegation, "a-aud", { tool_response: { status: "completed", agentId: "a-aud" } }) });
+  assert.equal((await guardada(root, delegation.delegation_id)).status, "COMPLETED");
 });

@@ -343,7 +343,6 @@
  "la configuración de Codex no se puede leer: {0}": "the Codex configuration can't be read: {0}",
  "la configuración de la integración no se puede leer: {0}": "the integration configuration can't be read: {0}",
  "la cuenta {0} no está conectada en esta máquina": "account {0} is not connected on this machine",
- "la delegación no está preparada": "the delegation is not prepared",
  "la delegación no está preparada: ya consta lanzada con {0}": "the delegation is not prepared: it is already recorded as launched with {0}",
  "la gama {0} ya no está entre los modelos que ofrece Codex: {1}": "family {0} is no longer among the models Codex offers: {1}",
  "la integración de Codex (.codex/hooks.json y .codex/config.toml) no está instalada": "the Codex integration (.codex/hooks.json and .codex/config.toml) is not installed",
@@ -598,5 +597,7 @@
  "El manual del proyecto también habla de esto en {0}: `nilo memory:page NOMBRE`.": "The project manual also covers this in {0}: `nilo memory:page NAME`.",
  "Nilo no pudo mirar qué dice la memoria de lo que estás haciendo: {0}. Tu orden no se vio afectada; búscalo con `nilo memory:search \"consulta\"` si lo necesitas.": "Nilo could not check what memory says about what you are doing: {0}. Your command was not affected; look it up with `nilo memory:search \"query\"` if you need it.",
  "Nilo no pudo mirar si la memoria puede mejorar: {0}. Repítelo con nilo memory:learn:run.": "Nilo could not check whether memory can improve: {0}. Run it again with nilo memory:learn:run.",
- "la mejora de la memoria": "memory improvement"
+ "la mejora de la memoria": "memory improvement",
+ "la delegación {0} no está preparada: terminó {1}{2}. Para encargarlo otra vez: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}": "delegation {0} is not prepared: it ended {1}{2}. To assign it again: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}",
+ "la sustituye {0}, del mismo agente": "replaced by {0}, from the same agent"
 }

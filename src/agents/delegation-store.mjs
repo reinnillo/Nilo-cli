@@ -200,6 +200,52 @@ export async function launchHook({ project = ".", input = {} } = {}) {
   return { confirmed: confirmed.delegation_id };
 }
 
+/** Una delegación que ya cerró no arranca: cómo acabó y la orden para encargarlo otra vez. */
+function settledError(delegation) {
+  const target = delegation.block ? `--block ${delegation.block}` : delegation.plan ? `--plan ${delegation.plan}` : `--id ${delegation.work_item_id}`;
+  return new Error(t`la delegación ${delegation.delegation_id} no está preparada: terminó ${delegation.status}${delegation.evidence?.length ? ` (${delegation.evidence.join("; ")})` : ""}. Para encargarlo otra vez: nilo delegation:add --session-id ${delegation.session_id} ${target} --role ${delegation.to_role} --agent-id ${delegation.agent_id}`);
+}
+
+/**
+ * Escribe que el agente de una delegación arrancó, con el candado `control` tomado por quien llama. La única vía (DG1, 1.8.2):
+ * la usan el hook del host, `delegation:started` y el claim, y repetirla deja lo mismo. `runtimeAgentId` es null mientras sólo
+ * se sepa que alguien tomó su claim: el id llega después, con el hook que lo ata.
+ */
+async function writeLaunch(root, current, { runtimeAgentId = null, source, ended = false }) {
+  const relaunched = current.status === "DISPATCHED" && Boolean(current.agent_ended_at) && !(ended && current.runtime_agent_id === runtimeAgentId);
+  const known = runtimeAgentId ?? current.runtime_agent_id;
+  if (current.status === "DISPATCHED" && !relaunched && current.runtime_agent_id === known && (!ended || current.agent_ended_at)) return current;
+  const now = new Date().toISOString();
+  const { agent_ended_at: _ended, ...open } = current;
+  const updated = { ...open, status: "DISPATCHED", ...(known ? { runtime_agent_id: known } : {}), dispatched_at: current.dispatched_at ?? now,
+    ...(relaunched ? { relaunched_at: now } : {}), ...(ended ? { agent_ended_at: now } : {}),
+    launch_evidence: current.status === "DISPATCHED" && !relaunched ? current.launch_evidence : { source, reported_at: now } };
+  await writeJsonAtomic(join(agentPaths(root).delegations, `${current.delegation_id}.json`), updated);
+  if (current.status === "PREPARED") await recordDelegationTiming(root, updated);
+  return updated;
+}
+
+/**
+ * Tomar el claim confirma la delegación (DG1, 1.8.2): prueba que el agente trabaja mejor que la vuelta de la herramienta que lo
+ * lanzó, que en primer plano llega cuando ya terminó y con un mensaje a un agente que ya existe no llega nunca. Es la abierta
+ * del mismo agente, rol y bloque o unit; con más de una preparada no se elige. Una ronda anterior del mismo agente sobre lo
+ * mismo queda sustituida. Quien llama tiene el candado `control`. Devuelve la confirmada, o null.
+ */
+export async function confirmFromClaim(root, { owner, role, units, block = null, runtimeAgentId = null }) {
+  const own = (await listDelegations(root, { includeArchived: false })).filter((entry) => ["PREPARED", "DISPATCHED"].includes(entry.status)
+    && entry.agent_id === owner && entry.to_role === role && (entry.block ?? null) === block && units.length && units.every((unit) => delegationCovers(entry, unit)));
+  const prepared = own.filter((entry) => entry.status === "PREPARED");
+  const candidates = prepared.length ? prepared : own;
+  if (candidates.length !== 1) return null;
+  // La de un run de Nilo ya consta con su run desde que se lanzó.
+  if (candidates[0].external_run) return candidates[0];
+  const confirmed = await writeLaunch(root, candidates[0], { runtimeAgentId, source: "claim" });
+  for (const entry of own.filter((other) => other !== candidates[0])) {
+    await writeCompletion(root, entry, { outcome: "COMPLETED", evidence: [...(entry.evidence ?? []), t`la sustituye ${confirmed.delegation_id}, del mismo agente`] });
+  }
+  return confirmed;
+}
+
 /**
  * Registra el arranque de una delegación: lo dice el hook del host o, donde no lo
  * hay, quien lanzó al agente. No lo verifica por sí misma. Una delegación cuyo
@@ -219,22 +265,18 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     const path = join(directory, `${delegationId}.json`);
     const current = await readJson(path);
     if (current.session_id !== sessionId) throw new Error(t("session no corresponde a la delegación"));
-    if (current.status === "DISPATCHED" && current.runtime_agent_id === runtimeAgentId) return withFollowup(current);
-    const relaunched = current.status === "DISPATCHED" && Boolean(current.agent_ended_at);
-    if (current.status !== "PREPARED" && !relaunched) {
-      throw new Error(current.status === "DISPATCHED" ? t`la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}` : t("la delegación no está preparada"));
+    // Lo mismo dicho otra vez, también si su encargo ya cerró: un auditor en primer plano juzga antes de que vuelva la herramienta.
+    if (current.runtime_agent_id === runtimeAgentId && current.status !== "PREPARED") {
+      return withFollowup(current.status === "DISPATCHED" && ended ? await writeLaunch(root, current, { runtimeAgentId, source, ended }) : current);
+    }
+    if (SETTLED_DELEGATION.has(current.status)) throw settledError(current);
+    if (current.status === "DISPATCHED" && current.runtime_agent_id && !current.agent_ended_at) {
+      throw new Error(t`la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}`);
     }
     const collision = (await readDirectory(directory, { includeArchived: false })).some((entry) => entry.delegation_id !== delegationId
       && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
     if (collision) throw new Error(t("runtime-agent-id ya pertenece a otra delegación activa"));
-    const now = new Date().toISOString();
-    const { agent_ended_at: _ended, ...open } = current;
-    const updated = { ...open, status: "DISPATCHED", runtime_agent_id: runtimeAgentId, dispatched_at: current.dispatched_at ?? now,
-      ...(relaunched ? { relaunched_at: now } : {}), ...(ended ? { agent_ended_at: now } : {}),
-      launch_evidence: { source, reported_at: now } };
-    await writeJsonAtomic(path, updated);
-    if (!relaunched) await recordDelegationTiming(root, updated);
-    return withFollowup(updated);
+    return withFollowup(await writeLaunch(root, current, { runtimeAgentId, source, ended }));
   });
 }
 
