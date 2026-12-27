@@ -9,7 +9,7 @@ import { resolveProject } from "#core/paths";
 import { sessionHook } from "#agents/agents";
 import { providerGuarantees, syncAgentIntegration } from "#agents/hooks";
 import { launchMemory } from "#agents/memory-delivery";
-import { MANUAL } from "#agents/memory-manual";
+import { MANUAL } from "#knowledge/memory-signals";
 import { touchHook } from "#agents/memory-touch";
 import { memoryCards } from "#agents/memory-writer";
 import { autonomyHook } from "#agents/relay";

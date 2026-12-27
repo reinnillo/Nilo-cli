@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { redactUntrustedText } from "#core/untrusted-text";
 
@@ -11,7 +11,7 @@ import { redactUntrustedText } from "#core/untrusted-text";
  * Lo carga un hook que corre en cada herramienta: sólo importa lo que necesita para escribir una línea.
  *
  * `t`: `m` un mensaje, `a` una orden, `e` una ruta que se escribe, `l` una que se lee, `p` páginas entregadas (`c`, sus
- * caracteres), `o` notas abiertas (`n`) y las que ya tenía (`h`), `g` una página pedida, `c` contexto nuevo, `f` un fallo.
+ * caracteres), `o` notas abiertas (`n`), las que ya tenía (`h`) y, de ésas, las que no trajo una página (`r`), `g` una página pedida, `c` contexto nuevo, `f` un fallo.
  */
 export const ACT_CHARS = 600;
 const SESSIONS = 100;
@@ -33,6 +33,38 @@ export function recordUse(root, key, events) {
   try { size = statSync(path).size; } catch (error) { if (error.code !== "ENOENT") throw error; mkdirSync(useDirectory(root), { recursive: true }); }
   const kept = size < MAX_BYTES ? events : events.filter((event) => !["m", "a", "e", "l"].includes(event.t));
   if (kept.length) appendFileSync(path, kept.map((event) => `${JSON.stringify(event.x === undefined ? event : { ...event, x: redactUntrustedText(String(event.x).slice(0, ACT_CHARS * 4)).slice(0, ACT_CHARS) })}\n`).join(""), "utf8");
+}
+
+/** Los fallos (ME6, 1.8.2): cuándo hubo el último, para no buscar nada que aprender si no hay ninguno nuevo. */
+const missedPath = (root) => join(useDirectory(root), "missed");
+export const lastMiss = (root) => { try { return statSync(missedPath(root)).mtimeMs; } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
+/** Las aperturas por mes: no caducan con los diarios, y dicen si la memoria mejora. */
+const monthsPath = (root) => join(useDirectory(root), "opened.log");
+
+/** Apunta que el agente abrió unas notas (`names`): las que ya tenía en una página (`paged`) y las que tenía por la vista de su sesión o un recuerdo (`shown`). */
+export function recordOpened(root, key, names, { paged, shown }, now = Date.now()) {
+  const given = [...paged, ...shown];
+  recordUse(root, key, [{ t: "o", n: names, h: given, ...(shown.length ? { r: shown } : {}) }]);
+  appendFileSync(monthsPath(root), `${new Date(now).toISOString().slice(0, 7)} ${names.length} ${given.length}\n`, "utf8");
+  if (given.length < names.length) writeFileSync(missedPath(root), "");
+}
+
+/** Una búsqueda que no encontró nada: no dice qué nota faltaba, así que de ella no sale una propuesta, pero se cuenta. */
+export function recordEmptySearch(root, now = Date.now()) {
+  mkdirSync(useDirectory(root), { recursive: true });
+  appendFileSync(monthsPath(root), `${new Date(now).toISOString().slice(0, 7)} empty\n`, "utf8");
+}
+
+/** Cuántas notas se abrieron cada mes, cuántas estaban ya delante y cuántas búsquedas no dieron nada: `{ "2026-12": { opened, given, empty } }`. */
+export function openedByMonth(root) {
+  let text;
+  try { text = readFileSync(monthsPath(root), "utf8"); } catch (error) { if (error.code === "ENOENT") return {}; throw error; }
+  const months = {};
+  for (const [, month, opened, given] of text.matchAll(/^(\d{4}-\d{2}) (?:empty|(\d+) (\d+))$/gm)) {
+    const own = months[month] ??= { opened: 0, given: 0, empty: 0 };
+    if (opened === undefined) own.empty += 1; else { own.opened += Number(opened); own.given += Number(given); }
+  }
+  return months;
 }
 
 /** Los sucesos de un diario; una línea a medias, de un equipo que se apagó, no cuenta. */

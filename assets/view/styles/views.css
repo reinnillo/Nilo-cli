@@ -227,6 +227,7 @@
 .note-list .row { gap: 8px; min-width: 0; }
 .note-detail { margin: 12px 0; }
 .note-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 8px 0; }
+.memory-learning ul { margin: 6px 0 12px; padding-left: 18px; display: grid; gap: 4px; }
 .memory-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .memory-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; background: var(--surface-2); display: grid; gap: 6px; min-width: 0; }
 .memory-card.tone-waiting { border-color: var(--waiting); }

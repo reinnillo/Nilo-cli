@@ -121,6 +121,18 @@ function explorationSection(exploration, params) {
   </section>`;
 }
 
+const LEARNED_SHOWN = 5;
+const LEARNED = { signal: (value) => t`también la llama «${value}»`, page: (value) => t`ahora va en la página ${value}`, always: (value) => t`su página, ${value}, llega siempre` };
+/** Cuántas veces acertó la memoria y qué cambió Nilo para acertar más (ME6, 1.8.2). */
+function learningBlock({ enabled, this_month: now, last_month: before, changes }) {
+  if (!now.opened && !before.opened && !changes.length) return "";
+  const month = (label, { opened, given }) => `<li>${esc(label)}: <b>${opened ? t`${given} de ${opened}` : "—"}</b></li>`;
+  return `<div class="memory-learning"><h3 class="moment-title">${t("Notas que los agentes abrieron y ya tenían delante")}</h3>
+    <ul class="small">${month(t("Este mes"), now)}${month(t("El mes anterior"), before)}</ul>
+    ${enabled ? "" : `<p class="muted small">${t("La mejora de la memoria está apagada")}</p>`}
+    ${changes.length ? `<h3 class="moment-title">${t("Lo que Nilo cambió para acertar más")}</h3><ul class="small">${changes.slice(0, LEARNED_SHOWN).map((change) => `<li><b>${esc(change.note)}</b>: ${LEARNED[change.kind](esc(change.value))}${change.undone ? ` <span class="chip tone-muted">${t("Deshecho")}</span>` : ""}</li>`).join("")}</ul>` : ""}</div>`;
+}
+
 function memorySection(memory) {
   const { entries, budget } = memory;
   const groups = Object.entries(MEMORY_TYPE).map(([type, entry]) => ({ type, ...entry, items: entries.filter((item) => item.type === type) })).filter((group) => group.items.length);
@@ -135,6 +147,7 @@ function memorySection(memory) {
       <span class="small ${budget.omitted.core ? "over" : "muted"}" title="${esc(budget.means)}">${t`lo que recibe toda sesión: ${budget.core.chars} de ${budget.core.max_chars} caracteres`}</span></div>
     ${stackedBar([{ value: budget.core.chars, cls: budget.omitted.core ? "seg-blocked" : "seg-active", label: t("Lo que recibe toda sesión") }], budget.core.max_chars, { size: "thin" })}
     ${budget.state === "fits" ? "" : `<p class="muted small">${esc(budget.means)}</p>`}
+    ${learningBlock(memory.learning)}
     ${cards || t('<div class="empty section">Nilo todavía no guardó memorias</div>')}
   </section>`;
 }

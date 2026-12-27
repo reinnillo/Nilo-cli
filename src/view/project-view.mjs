@@ -14,6 +14,7 @@ import { readRuns } from "#knowledge/exploration-runs";
 import { FINDINGS_DIRECTORY, FINDING_SEVERITIES, listExplorationFindings } from "#knowledge/findings-ledger";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { memoryStatus } from "#knowledge/memory";
+import { learningStatus } from "#knowledge/memory-learning";
 import { notesView } from "#knowledge/notes";
 import { loadOwnerProfile } from "#governance/owner-profile";
 import { allLiveSubagents } from "#runtime/live-subagents";
@@ -322,7 +323,8 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
     gate: gateView,
     exploration: explorationView,
     deploy,
-    memory: { entries: memory.entries, budget: memory.budget },
+    // Si la memoria acierta y qué cambió para acertar más (ME6, 1.8.2).
+    memory: { entries: memory.entries, budget: memory.budget, learning: await learningStatus(root, { now: now.getTime() }) },
     // Lo pendiente que no es trabajo (NT6, 1.4.0): buscar y leer una nota entera van por /api/notes.
     notes,
     // El consumo de todos los proveedores (O1, 22.2.0): agregados del registro de consumo; el detalle va por /api/usage.

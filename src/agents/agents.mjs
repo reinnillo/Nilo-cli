@@ -42,7 +42,7 @@ import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
 import { readModelCatalog } from "#agents/model-catalog";
 import { modelNotices, projectModelProfile, projectRoleProfile } from "#agents/model-profile";
 import { detachedExecutor, observeDetached, roleExecutor } from "#agents/role-executor";
-import { startRoleRun } from "#agents/external-agents";
+import { detachNilo, startRoleRun } from "#agents/external-agents";
 import { profileLaunch } from "#agents/external-catalog";
 import { checkProtection, protectionNotice } from "#governance/host-protection";
 import { rememberProject } from "#autonomy/installed-projects";
@@ -52,6 +52,7 @@ import { hubIndex } from "#hub/hub-index";
 import { sessionLimitNotice } from "#agents/session-limit";
 import { accountProposal } from "#autonomy/account-offer";
 import { memorySnapshot } from "#knowledge/memory";
+import { startLearning } from "#knowledge/memory-learning";
 import { launchMemory } from "#agents/memory-delivery";
 import { resetManual } from "#agents/memory-touch";
 import { findCodeRun, requireCycleUnit, startCodeRun } from "#execution/code-run";
@@ -275,7 +276,7 @@ export function openingContext(opening, memory, notices, limit = OPENING_LIMIT) 
   return [...parts, ...(left.length ? [pointer(left)] : [])].join("\n\n");
 }
 
-export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null, reconnected = null } = {}) {
+export async function sessionHook({ project = ".", host = "claude", input = {}, env = process.env, checkUpdates = null, reconnected = null, detach = detachNilo } = {}) {
   if (!PROVIDER_IDS.includes(host)) throw new Error(t`--host debe ser ${PROVIDER_IDS.join(t(" o "))}`);
   if ((input.hook_event_name ?? "SessionStart") !== "SessionStart" || !input.session_id) return {};
   const root = await resolveProject(project);
@@ -321,6 +322,9 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
     if (input.source !== "resume") await resetManual(root, session.session_id);
   }
   catch (error) { return memoryDeliveryFailure(error); }
+  // La memoria aprende de lo que las sesiones tuvieron que buscar (ME6, 1.8.2), aparte y sin gastar un modelo.
+  const learning = env[EXTERNAL_ENV] ? null : await startLearning(root, { env, detach }).then(() => null)
+    .catch((error) => t`Nilo no pudo mirar si la memoria puede mejorar: ${error.message}. Repítelo con nilo memory:learn:run.`);
   const purpose = await purposeOf(root, session);
   if (moved && !elsewhere && !env[EXTERNAL_ENV]) await settleRelocation(root);
   const update = await toOwner(() => updateForOwner(root, { input, env, checkUpdates }));
@@ -336,7 +340,8 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
       { name: t("tus cuentas"), command: "nilo account:list", text: accounts },
       { name: t("el Docker del proyecto"), command: "nilo docker:status", text: dockerNote },
       { name: t("lo que dejaron abierto otras sesiones"), command: "nilo processes:list", text: leftovers },
-      { name: t("las demás máquinas"), command: "nilo hub:show", text: hub }]) } };
+      { name: t("las demás máquinas"), command: "nilo hub:show", text: hub },
+      { name: t("la mejora de la memoria"), command: "nilo memory:learn", text: learning }]) } };
 }
 
 export async function listAgentSessions(project = ".") {

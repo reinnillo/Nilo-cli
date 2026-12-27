@@ -30,6 +30,10 @@ export function when(iso, now = new Date()) {
 }
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+/** Lo que la memoria acertó en un mes y lo que cambió para acertar más (ME6, 1.8.2). */
+const learnedMonth = (month) => [month.opened ? t`de ${plural(month.opened, t("nota abierta"), t("notas abiertas"))}, ${month.given} ya estaban delante` : t("ningún agente tuvo que abrir una nota"),
+  month.empty ? t`${plural(month.empty, t("búsqueda"), t("búsquedas"))} sin resultado` : null].filter(Boolean).join(" · ");
+const learnedChange = ({ kind, value }) => (kind === "signal" ? t`también la llama «${value}»` : kind === "page" ? t`ahora va en la página ${value}` : t`su página, ${value}, llega siempre`);
 const some = (list) => (Array.isArray(list) && list.length ? list : null);
 const NOTICES = Object.freeze({ questions: t("las preguntas que esperan tu decisión"), endings: t("lo que termina mientras no estás"), accounts: t("las cuentas sin cupo o sin sesión") });
 const noticeLine = (notify) => {
@@ -275,6 +279,11 @@ const FORMS = Object.freeze({
     value.use?.notes_opened ? t`Los agentes abrieron ${plural(value.use.notes_opened, t("nota"))}: ${value.use.already_given} ya las tenían delante` : null,
     value.split ? { status: "warn", text: value.split } : null, value.hint ? { status: "info", text: value.hint } : null],
   "memory:page": (value) => [value.text ?? null],
+  "memory:learn": (value) => !value.changes ? [] : [{ title: value.enabled ? t("La memoria aprende de lo que los agentes tienen que buscar") : t("La mejora de la memoria está apagada") },
+    { pairs: [[t("este mes"), learnedMonth(value.this_month)], [t("el mes anterior"), learnedMonth(value.last_month)]] },
+    { table: { columns: [t("nota"), t("cambio"), t("para deshacerlo")], rows: value.changes.map((change) => [change.note, learnedChange(change), change.undone ? t("deshecho") : `nilo memory:learn:undo --id ${change.id}`]) } }],
+  "memory:learn:run": (value) => value.status !== "improved" ? [] : [{ status: "ok", text: t`La memoria acierta más: ${value.after.reserved.right} de ${value.after.reserved.of} en las sesiones reservadas, antes ${value.before.reserved.right}` },
+    { table: { columns: [t("nota"), t("cambio")], rows: value.adopted.map((change) => [change.note, learnedChange(change)]) } }, { next: value.undo, text: t("Para deshacerlo:") }],
   "memory:list": (value) => [some(value.entries) ? { title: plural(value.entries.length, t("entrada en la memoria"), t("entradas en la memoria")) } : { status: "info", text: t("La memoria del proyecto está vacía") },
     { table: { columns: [t("nombre"), t("tema"), t("qué dice")], rows: (value.entries ?? []).map((entry) => [entry.name, entry.topic, entry.description]) } },
     ...(value.entries ?? []).filter((entry) => entry.stale || entry.changed).map((entry) => ({ status: "warn", text: `${entry.name}: ${entry.stale ? t("obsoleta") : t`cambió lo que cita (${entry.changed.map((source) => source.path ?? source).join(", ")})`}` })),

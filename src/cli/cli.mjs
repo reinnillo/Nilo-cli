@@ -775,6 +775,26 @@ export async function runCli(args) {
     printJson(await writeMemoryCards({ project: options.project, max: options.max, retry: Boolean(options.retry) }));
     return;
   }
+  if (command === "memory:learn") {
+    const { learningStatus } = await import("#knowledge/memory-learning");
+    printJson(await learningStatus(await resolveProject(options.project)));
+    return;
+  }
+  if (command === "memory:learn:run") {
+    const { learnMemory } = await import("#knowledge/memory-learning");
+    printJson(await learnMemory({ project: options.project, scheduled: Boolean(options.scheduled) }));
+    return;
+  }
+  if (command === "memory:learn:undo") {
+    const { undoLearning } = await import("#knowledge/memory-learning");
+    printJson(await undoLearning({ project: options.project, id: options.id }));
+    return;
+  }
+  if (command === "memory:learn:on" || command === "memory:learn:off") {
+    const { setLearning } = await import("#knowledge/memory-learning");
+    printJson(await setLearning({ project: options.project, enabled: command === "memory:learn:on" }));
+    return;
+  }
   if (command === "memory:cards:undo") {
     const { undoMemoryCards } = await import("#agents/memory-writer");
     printJson(await undoMemoryCards({ project: options.project, id: options.id }));
@@ -787,7 +807,9 @@ export async function runCli(args) {
   }
   if (command === "memory:search") {
     const { searchMemory } = await import("#knowledge/memory");
-    printJson(await searchMemory({ project: options.project, query: options.positional, topic: options.topic ?? null, type: options.type ?? null, max: options.max ?? 10 }));
+    const found = await searchMemory({ project: options.project, query: options.positional, topic: options.topic ?? null, type: options.type ?? null, max: options.max ?? 10 });
+    if (!found.total) (await import("#knowledge/memory-use")).recordEmptySearch(await resolveProject(options.project));
+    printJson(found);
     return;
   }
   if (command === "memory:show") {

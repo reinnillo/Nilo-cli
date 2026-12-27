@@ -3,7 +3,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { t } from "#core/texts";
 import { shellCommand, toolWrites } from "#agents/tool-input";
 import { EXTERNAL_ENV, hookAgentId } from "#agents/role-env";
-import { EMPTY_STATE, comparableText, firedSignals, givenNames, manualStatePath, optionalJson, readUse, recordUse, signalsPath, useKey } from "#knowledge/memory-use";
+import { EMPTY_STATE, comparableText, firedSignals, givenNames, manualStatePath, optionalJson, readUse, recordOpened, recordUse, signalsPath, useKey } from "#knowledge/memory-use";
 
 /**
  * El manual llega solo (ME5, 1.8.2): cuando el agente ejecuta una orden o toca un fichero que lleva la señal de una nota, su
@@ -47,11 +47,11 @@ function askedFor(index, acts) {
   return { notes: [...new Set(names)].filter((name) => Object.hasOwn(index.notes, name)), pages: [...new Set([...text.matchAll(PAGED)].map(([, page]) => page))].filter((page) => Object.hasOwn(index.pages, page)) };
 }
 
-/** Cuáles de esas notas ya tenía delante: en una página entregada, en la vista de su sesión o en un recuerdo. */
+/** Cuáles de esas notas ya tenía delante: en una página entregada (`paged`), o en la vista de su sesión o un recuerdo (`shown`). */
 function alreadyGiven(root, who, index, state, names) {
   const record = who.agentId ? null : optionalJson(join(root, ".Nilo", "runtime", "agents", "memory-context", `${who.sessionId}.json`));
-  return names.filter((name) => (state.pages[index.notes[name]] && !state.pages[index.notes[name]].includes(name))
-    || record?.kinds?.[`${name}.md`] === "line" || Object.hasOwn(record?.recalled ?? {}, `${name}.md`));
+  const paged = names.filter((name) => state.pages[index.notes[name]] && !state.pages[index.notes[name]].includes(name));
+  return { paged, shown: names.filter((name) => !paged.includes(name) && (record?.kinds?.[`${name}.md`] === "line" || Object.hasOwn(record?.recalled ?? {}, `${name}.md`))) };
 }
 
 /**
@@ -64,7 +64,8 @@ export async function manualFor(root, who, acts, { limit, now } = {}) {
   const key = useKey(who.sessionId, who.agentId);
   const state = optionalJson(manualStatePath(root, key)) ?? EMPTY_STATE;
   const asked = askedFor(index, acts);
-  recordUse(root, key, [...acts, ...(asked.notes.length ? [{ t: "o", n: asked.notes, h: alreadyGiven(root, who, index, state, asked.notes) }] : []), ...asked.pages.map((page) => ({ t: "g", x: page }))]);
+  recordUse(root, key, [...acts, ...asked.pages.map((page) => ({ t: "g", x: page }))]);
+  if (asked.notes.length) recordOpened(root, key, asked.notes, alreadyGiven(root, who, index, state, asked.notes), now);
   const text = acts.map((act) => (act.t === "m" ? String(act.x).replaceAll("\\", "/").toLowerCase() : comparableText(act.x))).join("\n");
   const fired = firedSignals(index, text).filter((signal) => !state.signals.includes(signal));
   const waiting = state.pending ?? (who.main ? index.fixed : []);

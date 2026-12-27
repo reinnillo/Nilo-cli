@@ -8,13 +8,14 @@ import { t } from "#core/texts";
  * - `card`: hasta `CARD_MAX` caracteres; `card_check` es la huella de la nota y la ficha que otro modelo comparó y dio
  *   por buena. Si cambia cualquiera de las dos deja de valer sola, y la nota llega con su título, como antes;
  * - `signals`: trozos de orden o de ruta que anuncian que la nota va a hacer falta;
+ * - `learned` (ME6, 1.8.2): otras señales que el uso demostró, y `always`, que su página va siempre. Las pone Nilo;
  * - `class`: cómo se usa. Un estado (`status`) puede llevar el trabajo del que habla (`work`) y se cierra con él;
  * - `page`: la página del manual donde va si la nota no tiene un tema dado. No es su tema: una regla con página sigue
  *   llegando a todas las sesiones.
  */
 export const CARD_MAX = 350;
 export const SIGNALS_MAX = 4;
-const SIGNAL_LENGTH = Object.freeze({ min: 4, max: 80 });
+export const SIGNAL_LENGTH = Object.freeze({ min: 4, max: 80 });
 /** Las clases, en el orden en que salen en su página. */
 export const MEMORY_CLASSES = Object.freeze(["rule", "procedure", "decision", "fact", "status"]);
 const WORK = /^[\w./-]{2,160}$/;
@@ -23,19 +24,19 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Los campos de la ficha en el `metadata` de una nota; lo que no se entiende se deja fuera y la nota se lee igual. */
 export function parseCard(metadata) {
   const text = (key) => (typeof metadata[key] === "string" && metadata[key].trim() ? { [key]: metadata[key].trim() } : {});
-  const signals = Array.isArray(metadata.signals) ? metadata.signals.filter((signal) => typeof signal === "string" && signal.trim()) : [];
+  const list = (key) => { const values = Array.isArray(metadata[key]) ? metadata[key].filter((value) => typeof value === "string" && value.trim()) : []; return values.length ? { [key]: values } : {}; };
   return { ...text("page"), ...(MEMORY_CLASSES.includes(metadata.class) ? { class: metadata.class } : {}), ...text("work"),
-    ...(DAY.test(metadata.closed ?? "") ? { closed: metadata.closed } : {}), ...text("card"), ...text("card_check"), ...(signals.length ? { signals } : {}) };
+    ...(DAY.test(metadata.closed ?? "") ? { closed: metadata.closed } : {}), ...text("card"), ...text("card_check"), ...list("signals"), ...list("learned"), ...(metadata.always === "true" || metadata.always === true ? { always: true } : {}) };
 }
 
 /** Las líneas de esos campos, dentro de `metadata`. */
 export function renderCard(entry, quoted) {
   return [...["page", "class", "work", "closed", "card", "card_check"].filter((key) => entry[key]).map((key) => `  ${key}: ${quoted(entry[key])}`),
-    ...(entry.signals?.length ? ["  signals:", ...entry.signals.map((signal) => `    - ${quoted(signal)}`)] : [])];
+    ...["signals", "learned"].flatMap((key) => (entry[key]?.length ? [`  ${key}:`, ...entry[key].map((signal) => `    - ${quoted(signal)}`)] : [])), ...(entry.always ? ["  always: true"] : [])];
 }
 
 /** Los campos de la ficha de una entrada, para conservarlos al reescribirla. */
-export const cardOf = (entry) => Object.fromEntries(["page", "class", "work", "card", "card_check", "signals"].filter((key) => entry?.[key] !== undefined).map((key) => [key, entry[key]]));
+export const cardOf = (entry) => Object.fromEntries(["page", "class", "work", "card", "card_check", "signals", "learned", "always"].filter((key) => entry?.[key] !== undefined).map((key) => [key, entry[key]]));
 
 /** Lo que otro modelo comparó: la nota, tal como estaba, con su ficha. */
 export const cardDigest = ({ description, body, card }) => sha256(JSON.stringify([description.trim(), body.trim(), card])).slice(0, 16);

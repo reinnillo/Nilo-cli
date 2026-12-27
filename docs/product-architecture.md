@@ -1012,6 +1012,17 @@ Nilo gestiona la memoria común:
   Tope por respuesta y por sesión en `MANUAL`; una señal que salta en más de una de cada
   diez sesiones no cuenta. El diario de cada sesión (`#knowledge/memory-use`) guarda lo que
   se hizo, lo entregado y las notas que hubo que abrir: lo apunta el hook, no el agente.
+- **Aprende de sus fallos** (1.8.2). Un fallo es una nota que el agente abrió sin tenerla
+  delante. Al abrir una sesión, si hubo fallos nuevos y pasaron 12 horas, arranca aparte
+  `memory:learn:run` (`#knowledge/memory-learning`), que no llama a ningún modelo:
+  propone otra señal (`learned`), otra página o que una página vaya siempre (`always`),
+  repite los diarios con el índice cambiado (`#knowledge/memory-exam`, con el mismo
+  `buildIndex` de `#knowledge/memory-signals` que usa la entrega) y se queda con el cambio
+  si acierta más en las sesiones de práctica y en las reservadas, sin perder un caso ni
+  entregar de más. La mitad reservada sale del nombre de la sesión y nunca se usa para
+  proponer. Antes comprueba que el examen distingue un fallo conocido; si no, no toca nada.
+  Lo rechazado se apunta y cada pasada se deshace entera. Mejora la memoria, no su manera
+  de mejorar: el examen y los umbrales son código.
 - **Un tope que no crece** (1.8.2). `MEMORY.md` no pasa de 8.000 caracteres, con cien
   notas o con cinco mil: lleva el núcleo (lo fijado, lo del propietario y las reglas sin
   tema) y el mapa de temas. Una regla con tema llega cuando el mensaje, el encargo o la

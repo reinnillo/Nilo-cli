@@ -33,6 +33,11 @@
   their signals, next to that tool's result; an assignment brings the ones it calls. Read them before the next step:
   they say what to do and before what an entry must be opened. Each arrives once per conversation and again after
   compacting; past the session's cap only its name comes. `nilo memory:page TOPIC` opens any of them.
+- **Memory learns which entries it should have given you:** when you open an entry Nilo had not put in front of you, Nilo
+  notes it by itself. Apart, without spending a model, it tries another signal, another page or making a page arrive always, replays
+  the saved sessions and keeps the change only if more entries arrive in time, also in sessions it did not look at, and none
+  is lost. It never changes what an entry says. `nilo memory:learn` shows the result and each change, `memory:learn:undo --id
+  ID` undoes one and `memory:learn:off` turns it off. Open the entries you need: do not edit `learned` or `always` by hand.
 - **Writing the cards of the entries that have none:** `nilo memory:cards:write` spends the owner's account, so the first
   time ask them. One model writes them and another checks them; no entry changes what it says. It returns the
   `rejected` ones with their reason, and `memory:cards:undo --id ID` undoes a pass. If a page does not fit whole, merge

@@ -323,6 +323,19 @@ Uso:
     que dice ninguna nota. Gasta tu cuenta. Si se corta, repetirla sigue donde iba; --retry vuelve a probar las rechazadas.
   nilo memory:cards:undo --id ID [--project PATH]
     Deja las notas como estaban antes de una pasada, salvo las que cambiaron despues.
+  nilo memory:learn [--project PATH]
+    Si la memoria acierta: cuantas notas abrieron los agentes este mes y el anterior, cuantas ya tenian delante, y que
+    cambio Nilo para acertar mas.
+  nilo memory:learn:run [--scheduled] [--project PATH]
+    Busca ahora una mejora. Nilo lo hace solo al abrir una sesion, si hubo fallos nuevos y como mucho cada 12 horas. Cambia
+    solo como llega una nota (otra senal, otra pagina o que su pagina vaya siempre), nunca lo que dice, y solo si acierta mas
+    en las sesiones guardadas sin perder ninguna. No gasta tu cuenta. --scheduled la hace solo si toca.
+  nilo memory:learn:undo --id ID [--project PATH]
+    Deshace una mejora: las notas vuelven a como estaban, y no se vuelve a proponer.
+  nilo memory:learn:on [--project PATH]
+    Enciende la mejora de la memoria en este equipo; viene encendida.
+  nilo memory:learn:off [--project PATH]
+    La apaga. Lo que ya aprendio se queda.
   nilo memory:sync [--project PATH]
     Rehace el catalogo, el indice de busqueda y MEMORY.md desde las entradas sin cambiar sus contenidos.
   nilo memory:import [--project PATH]

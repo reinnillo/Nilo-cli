@@ -799,5 +799,14 @@
  "Tus terminales nuevas todavía no entran con ella. Para dejarlas listas: {0}": "Your new terminals do not sign in with it yet. To get them ready: {0}",
  "y que entren también mis terminales nuevas": "and have my new terminals sign in with it too",
  "lo que recibe toda sesión: {0} de {1} caracteres": "what every session receives: {0} of {1} characters",
- "Lo que recibe toda sesión": "What every session receives"
+ "Lo que recibe toda sesión": "What every session receives",
+ "también la llama «{0}»": "“{0}” now calls it too",
+ "ahora va en la página {0}": "it is now on the {0} page",
+ "su página, {0}, llega siempre": "its page, {0}, always arrives",
+ "Notas que los agentes abrieron y ya tenían delante": "Notes agents opened that were already in front of them",
+ "Este mes": "This month",
+ "El mes anterior": "Last month",
+ "La mejora de la memoria está apagada": "Memory improvement is off",
+ "Lo que Nilo cambió para acertar más": "What Nilo changed to get more right",
+ "Deshecho": "Undone"
 }
