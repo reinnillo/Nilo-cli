@@ -2,7 +2,7 @@ import { usageError } from "#core/error-class";
 import { enclosingRepository, harnessPaths, resolveProject, safeRelativePath, writeManagedJson } from "#core/paths";
 import { readJson } from "#core/json";
 import { scmFor, scmProviderName } from "#core/scm";
-import { createBaseSnapshot } from "#core/snapshot";
+import { commitSnapshot, createBaseSnapshot, resolveSnapshot, snapshotDigest, workingHash } from "#core/snapshot";
 import { t } from "#core/texts";
 import { liveReservations, reservationCovers } from "#work/reservations";
 import { unitLocations } from "#work/unit-storage";
@@ -23,6 +23,21 @@ export async function pendingWork(root) {
   const items = [...(await unitLocations(root)).values()].map((location) => location.item);
   const reservations = await liveReservations(root, items);
   return (path) => reservations.some((reservation) => reservationCovers(reservation, path));
+}
+
+/**
+ * Congela lo que Nilo escribe fuera de `.Nilo` al actualizar (AGENTS.md y CLAUDE.md). Con git quedan fuera de lo que se mide
+ * (`.gitignore`); sin git están en la base, y una reescritura sin congelar impedía montar el árbol de un bloque. Lo
+ * reservado por una unit en marcha es suyo: no se toca. `{ head, paths }`, o null si no había nada que congelar.
+ */
+export async function freezeAdapters(root, paths) {
+  const head = scmProviderName(root) === "none" ? resolveSnapshot(root, "HEAD") : null;
+  if (!head) return null;
+  const pending = await pendingWork(root);
+  const changed = paths.filter((path) => !pending(path) && workingHash(root, path) !== snapshotDigest(root, head, path));
+  if (!changed.length) return null;
+  const frozen = await commitSnapshot(root, changed, t("Nilo actualizó sus instrucciones"));
+  return { head: frozen.id, paths: changed };
 }
 
 /** Pasa a `none` (con su base) o a git (si la raíz es la de un repositorio). */

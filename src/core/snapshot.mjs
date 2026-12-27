@@ -338,6 +338,22 @@ export async function commitSnapshot(root, paths, message) {
   });
 }
 
+/**
+ * Guarda el contenido de ahora de `paths` antes de que Nilo los reescriba. La base sólo tiene su hash: sin esta copia, las
+ * instantáneas que ya los nombran (la cabeza, o la base de una unit en marcha) no se podrían volver a montar.
+ */
+export function keepContent(root, paths) {
+  const { directory, objects } = snapshotPaths(root);
+  if (!existsSync(directory)) return;
+  for (const path of paths) {
+    const file = join(root, path);
+    if (!existsSync(file) || excludedFromSnapshot(root, path)) continue;
+    const bytes = readFileSync(file);
+    const object = join(objects, sha256(bytes));
+    if (!existsSync(object)) writeAtomic(object, bytes);
+  }
+}
+
 /** El contenido de `path` en una instantánea, si Nilo lo guardó o si el fichero sigue igual. */
 export function snapshotBlob(root, snapshot, path) {
   return storedContent(root, path, snapshotDigest(root, snapshot, path));

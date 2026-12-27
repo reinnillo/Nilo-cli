@@ -65,6 +65,7 @@
  "backup_path duplicado: {0}": "duplicate backup_path: {0}",
  "base: el proyecto no tiene repositorio": "base: the project has no repository",
  "base: el proyecto pasa a medirse sin git": "base: the project switches to being measured without git",
+ "Nilo actualizó sus instrucciones": "Nilo updated its instructions",
  "código {0}": "code {0}",
  "declarar propósito y publicación": "declare purpose and publication",
  "ejecuta Nilo (Node {0})": "runs Nilo (Node {0})",

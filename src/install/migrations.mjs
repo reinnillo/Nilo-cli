@@ -19,7 +19,8 @@ import { HUMAN_GATE_FILE } from "#work/human-gate";
 import { generateCurrent } from "#work/handoff";
 import { archivedUnitLocations, storeContent, unitFileName, unitLocations } from "#work/unit-storage";
 import { WORK_STORE, assertStoreIntegrity, upgradeJournal } from "#work/store-journal";
-import { SCM_STORE } from "#core/snapshot";
+import { SCM_STORE, keepContent } from "#core/snapshot";
+import { freezeAdapters } from "#install/scm-provider";
 import { NODE_LEVELS, isNodeNumber, locateUnitInTree, readInitiativeTree } from "#work/unit-placement";
 import { RENAMED_PHASE_KINDS, RESTRUCTURE_MARK, declarationErrors, isMarkedForRestructure, isPhaseKind } from "#work/phase-kinds";
 import { CANONICAL_CONFIG, HARNESS_SELF_TEST, HARNESS_SELF_TEST_IDS, instructionAdapters, instructionBlockHash, integrationSummary, isHarnessProductRepo } from "#install/install";
@@ -807,15 +808,18 @@ export async function applyUpgradePlan(plan, { env = process.env } = {}) {
 async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   // Con diario, el upgrade no reescribe ni adopta lo que cambió por fuera de los comandos.
   for (const store of plan._journaled) await assertStoreIntegrity(plan.project, { store });
+  const adapters = plan._targets.filter((item) => item.kind === "integration").map((item) => item.relative_path);
   if (plan.idempotent) {
     const history = await migrateHistoryEvents(plan.project); const archive = await archiveDoneWork({ project: plan.project });
     const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
     const memory = await rebuildMemoryViews(plan.project);
-    return { ...publicPlan, applied: true, idempotent: true, memory, backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(plan.project, env) };
+    const frozen = await freezeAdapters(plan.project, adapters);
+    return { ...publicPlan, applied: true, idempotent: true, memory, ...(frozen ? { frozen } : {}), backup: null, history_events: history, archive, agent_integration: synced, machine: await registeredMachine(plan.project, env) };
   }
   await assertQueueSnapshot(plan);
   const { backupRoot } = await createBackup(plan);
   try {
+    keepContent(plan.project, adapters);
     for (const item of plan._targets) {
       if (sha256(item.content) === await currentHash(item.path)) continue;
       await writeBytesAtomic(item.path, item.content);
@@ -856,9 +860,10 @@ async function applyPreparedUpgrade(plan, { publicPlan, integration, env }) {
   const synced = integrationSummary(await syncAgentIntegration({ project: plan.project, apply: true }));
   // La memoria no tiene tope desde 1.4.0 (MEM2): su vista, su catálogo y su índice se rehacen con la forma nueva.
   const memory = await rebuildMemoryViews(plan.project);
+  const frozen = await freezeAdapters(plan.project, adapters);
   // Las copias que esta deja viejas (RT2, 1.8.0), si el propietario ya limpió alguna vez.
   const cleaned = await cleanExpired(plan.project, { upgraded: true }).catch((error) => ({ error: error.message }));
-  return { ...publicPlan, applied: true, idempotent: false, memory, backup: backupRoot, receipt, agent_integration: synced, ...(cleaned ? { cleaned } : {}),
+  return { ...publicPlan, applied: true, idempotent: false, memory, ...(frozen ? { frozen } : {}), backup: backupRoot, receipt, agent_integration: synced, ...(cleaned ? { cleaned } : {}),
     machine: await registeredMachine(plan.project, env) };
 }
 

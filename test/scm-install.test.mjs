@@ -6,7 +6,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { resolveInstallTarget } from "#core/paths";
-import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { applyInstallPlan, buildInstallPlan, instructionBlockHash } from "#install/install";
+import { applyUpgrade, rollbackUpgrade } from "#install/migrations";
+import { scmFor } from "#core/scm";
+import { createBaseSnapshot } from "#core/snapshot";
+import { sha256 } from "#core/json";
+import { claimWorkItem } from "#work/claims";
+import { CODE_UNIT } from "./support/code-cycle.mjs";
+import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 // S3 (12.1.0): init decide el control de versiones una vez y lo escribe; sin
 // repositorio instala con `none` y su base, y scm:use/status/commit lo manejan.
@@ -105,4 +112,76 @@ test("scm:use: un proyecto con git sin repositorio pasa a none con su base, y vu
   assert.deepEqual(back, { provider: "git", previous: "none" });
   assert.equal((await config(root)).scm.provider, "git");
   assert.match(nilo(["scm:use", "--project", root, "--provider", "svn"]).stderr, /--provider git o none/);
+});
+
+/** Un proyecto sin git instalado por una versión con otro texto en AGENTS.md, que el propietario completó con el suyo. */
+async function olderProject(t) {
+  const root = await directory(t, "nilo-scm-upgrade-");
+  await writeFile(join(root, "app.js"), "console.log(1)\n");
+  await writeFile(join(root, "AGENTS.md"), "Mis reglas.\n");
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Raiz", scm: "none" }), { baseline: false });
+  const old = (await readFile(join(root, "AGENTS.md"), "utf8")).replace("<!-- NILO:START -->\n", "<!-- NILO:START -->\nTexto de una versión anterior.\n");
+  await writeFile(join(root, "AGENTS.md"), old);
+  const path = join(root, ".Nilo", "manifest.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.managed = manifest.managed.map((entry) => (entry.path === "AGENTS.md" ? { ...entry, sha256: sha256(old), block_sha256: instructionBlockHash(old) } : entry));
+  await writeFile(path, JSON.stringify(manifest, null, 2));
+  return { root, old, base: (await createBaseSnapshot(root)).id };
+}
+const mounted = async (t, root, revision) => {
+  const target = await directory(t, "nilo-scm-mount-");
+  await scmFor(root).materialize(revision, target);
+  return readFile(join(target, "AGENTS.md"), "utf8");
+};
+const unfrozen = async (root) => (await scmFor(root).workingTreePaths()).filter((path) => !path.startsWith(".Nilo/")).sort();
+
+test("sin git, lo que upgrade reescribe fuera de .Nilo queda congelado: la cabeza y la base anterior se montan", async (t) => {
+  const { root, old, base } = await olderProject(t);
+  const result = await applyUpgrade({ project: root, apply: true });
+  const now = await readFile(join(root, "AGENTS.md"), "utf8");
+  assert.notEqual(now, old);
+  assert.match(now, /^Mis reglas\.\n/);
+  assert.deepEqual(result.frozen.paths, ["AGENTS.md"]);
+  assert.deepEqual(await unfrozen(root), []);
+  assert.equal(await mounted(t, root, "HEAD"), now);
+  assert.equal(await mounted(t, root, base), old);
+
+  // Deshacerlo devuelve el fichero, y el almacén sigue íntegro y montable.
+  await rollbackUpgrade({ project: root, backup: result.backup, apply: true });
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), old);
+  await scmFor(root).verify();
+  assert.equal(await mounted(t, root, "HEAD"), now);
+});
+
+test("sin git, upgrade repara un proyecto que ya se quedó así, una vez, y no congela nada del propietario", async (t) => {
+  const { root } = await olderProject(t);
+  const { frozen, backup } = await applyUpgrade({ project: root, apply: true });
+  assert.ok(frozen && backup);
+  // Como lo dejaba hasta 1.8.1: al día, con la cabeza en un texto que ya nadie tiene.
+  await rm(join(root, ".Nilo", "scm"), { recursive: true, force: true });
+  const now = await readFile(join(root, "AGENTS.md"), "utf8");
+  await writeFile(join(root, "AGENTS.md"), "perdido\n");
+  await createBaseSnapshot(root);
+  await writeFile(join(root, "AGENTS.md"), now);
+  await assert.rejects(mounted(t, root, "HEAD"), /SCM-REVISION-CONTENT-MISSING/);
+  const again = await applyUpgrade({ project: root, apply: true });
+  assert.equal(again.idempotent, true);
+  assert.deepEqual(again.frozen.paths, ["AGENTS.md"]);
+  assert.equal(await mounted(t, root, "HEAD"), now);
+
+  await writeFile(join(root, "app.js"), "console.log(2)\n");
+  assert.equal((await applyUpgrade({ project: root, apply: true })).frozen, undefined);
+  assert.deepEqual(await unfrozen(root), ["app.js"]);
+});
+
+test("sin git, upgrade no congela las instrucciones que una unit en marcha tiene reservadas", async (t) => {
+  const { root } = await olderProject(t);
+  const unit = { ...CODE_UNIT, scope: { ...CODE_UNIT.scope, read_paths: ["AGENTS.md"], write_paths: ["AGENTS.md"] } };
+  const item = await addAuthorizedWorkItem({ project: root, initiativeId: "raiz", goal: "Cambiar las reglas del propietario",
+    kind: "code", risk: "medium", readSet: ["AGENTS.md"], writeSet: ["AGENTS.md"], acceptance: unit.acceptance.checks,
+    tests: [unit.acceptance.test_command], codeUnit: unit, assignedRole: "developer", phaseTitle: "Construcción", phaseKind: "desarrollo",
+    phaseDeliverable: "Las reglas", phaseExitCriteria: "Su unit está en DONE", blockTitle: "Reglas", blockScope: ["AGENTS.md"] });
+  await claimWorkItem({ project: root, id: item.id, owner: "dev-a", role: "developer", ttlSeconds: 900 });
+  assert.equal((await applyUpgrade({ project: root, apply: true })).frozen, undefined);
+  assert.deepEqual(await unfrozen(root), ["AGENTS.md"]);
 });
