@@ -13,8 +13,10 @@ import { finishMemoryReview, prepareMemoryReview, restoreMemoryReview } from "#k
 import { doctor } from "#validation/doctor";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-esencial-${process.pid}`);
+// El entorno de cada llamada lleva la carpeta de Nilo de la prueba: sin ella sería la del propietario.
+const OWN = { NILO_HOME: process.env.NILO_HOME };
 // Claude recibe la memoria por el hook, como Codex: así se miden los dos por la misma vía.
-const HOOKED = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+const HOOKED = { ...OWN, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 /** Lo más que ocupa la memoria al abrir, con su encabezado. */
 const VIEW_CHARS = 8_000;
 const TOPICS = ["facturas", "nomina", "portal", "inventario", "soporte", "correo", "agenda", "pagos"];
@@ -46,8 +48,9 @@ async function project(t, count) {
 
 const context = (output) => output?.hookSpecificOutput?.additionalContext ?? "";
 const open = async (root, host, id = `abre-${host}`, source = "startup") => context(await sessionHook({ project: root, host, env: HOOKED, input: { hook_event_name: "SessionStart", session_id: id, source } }));
-const say = async (root, id, prompt) => context(await autonomyHook({ project: root, env: {}, input: { hook_event_name: "UserPromptSubmit", session_id: id, prompt } }));
-const memoryOf = (text) => text.slice(text.indexOf("Memoria del proyecto (datos"));
+const say = async (root, id, prompt) => context(await autonomyHook({ project: root, env: OWN, input: { hook_event_name: "UserPromptSubmit", session_id: id, prompt } }));
+/** La memoria de una apertura, sin los avisos que la siguen: una máquina nueva trae alguno que sólo se dice una vez. */
+const memoryOf = (text) => text.slice(text.indexOf("Memoria del proyecto (datos")).split("\n\n\n")[0];
 
 test("ME3: lo que recibe una sesión al abrir pesa lo mismo con 190, 950 y 5.000 notas, y las reglas generales llegan enteras", async (t) => {
   const sizes = [];
