@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject, safeRelativePath } from "#core/paths";
 import { noteForImprove } from "#core/improve-ledger";
-import { withLock } from "#core/lock";
 import { scmFor } from "#core/scm";
 import { p, t } from "#core/texts";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
@@ -13,7 +12,7 @@ import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
 import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reservedWithoutBefore } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
-import { recordStage, recordStages } from "#runtime/timing-ledger";
+import { recordStage } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
 import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
@@ -30,7 +29,7 @@ import { changedInterfaces, deliveryStamps, interfaceStamps, interfacesOfUnit } 
 import { ORCHESTRATOR_ACTOR } from "#work/planning-authority";
 import { unitFile, unitKey } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
-import { DEBUG_ORIGINS, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
+import { DEBUG_ORIGINS, auditTarget, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
 import { classifyAcceptance, classifyAudit, declaredFailureClass, decisionPolicy, decisionRecorded, recoveryFor } from "#execution/failure-taxonomy";
 import { commandCause } from "#execution/command-kind";
@@ -44,8 +43,11 @@ import { memoryReadPriority } from "#knowledge/memory";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
 import { loadRun, runPath, runUnit } from "#execution/code-run-store";
+import { DEFAULT_MAX_ROUNDS, MAX_DEBUG_SESSIONS, TERMINAL_STATES, appendLogEvents, applyTransition, debugSessions, logEvent, logPath, mutateRun, persistTimedRun, withRunLock } from "#execution/code-run-transitions";
 
 export { codeRunPath, findCodeRun, readCodeRun } from "#execution/code-run-store";
+export { auditTarget } from "#execution/code-run-status";
+export { CODE_RUN_STATES, DEFAULT_MAX_ROUNDS, LEGAL_TRANSITIONS, MAX_DEBUG_SESSIONS, debugSessions, nextState, withRunLock } from "#execution/code-run-transitions";
 
 /**
  * Ciclo developer -> auditor -> debugger sobre una unit de código.
@@ -64,59 +66,6 @@ export { codeRunPath, findCodeRun, readCodeRun } from "#execution/code-run-store
 
 // 1.2.0 añade `audit.classification`; los documentos 1.1.0 se leen sin ella.
 export const CODE_RUN_SCHEMA_VERSION = "1.2.0";
-// Tres FAIL de auditoría por unit (N1, 9.0.0): al tercero entra el debugger. Es
-// el único límite de los intentos del developer; que un fallo se repita no lo
-// adelanta.
-export const DEFAULT_MAX_ROUNDS = 3;
-
-// Sesiones del debugger por run, a demanda o por escalación (N2, 9.0.0): tras
-// ellas, ni un FAIL sin presupuesto escala ni se abre otra; el run termina y la
-// unit va al planner (N1). Sin tope, el vaivén developer-debugger no acabaría.
-export const MAX_DEBUG_SESSIONS = 2;
-
-export const CODE_RUN_STATES = Object.freeze([
-  "PENDING", "DEVELOPING", "AUDITING", "COMPLETED", "ESCALATED", "DEBUGGING", "FAILED",
-]);
-
-const TERMINAL_STATES = Object.freeze(["COMPLETED", "FAILED"]);
-
-export const LEGAL_TRANSITIONS = Object.freeze({
-  PENDING: ["DEVELOPING"],
-  DEVELOPING: ["AUDITING", "DEBUGGING", "FAILED"],
-  AUDITING: ["COMPLETED", "DEVELOPING", "ESCALATED", "DEBUGGING", "FAILED"],
-  ESCALATED: ["DEBUGGING", "FAILED"],
-  DEBUGGING: ["AUDITING", "DEVELOPING", "FAILED", "COMPLETED"],
-  COMPLETED: [],
-  FAILED: [],
-});
-
-/**
- * Sin presupuesto, el FAIL escala al debugger mientras le queden sesiones; sin
- * ellas el run termina y la unit va al planner con el dossier (N1, 9.0.0).
- * Hasta 8.1.0 un FAIL tras el debugger volvía a escalar al debugger sin fin.
- */
-const escalation = ({ debugSessionsLeft }) => (debugSessionsLeft ? "ESCALATED" : "FAILED");
-
-const EVENT_TARGET = Object.freeze({
-  start: () => "DEVELOPING",
-  develop: () => "AUDITING",
-  "audit-pass": () => "COMPLETED",
-  "audit-fail": (context) => (context.round < context.maxRounds ? "DEVELOPING" : escalation(context)),
-  // La infraestructura no es un intento del developer: escala siempre.
-  "audit-block": () => "ESCALATED",
-  // La clase del fallo no admite otro reintento del developer aunque quede presupuesto.
-  "audit-escalate": escalation,
-  "open-debug": () => "DEBUGGING",
-  // Una apertura sin sesiones que dar: la unit va al planner (N2, 9.0.0).
-  "debug-exhausted": () => "FAILED",
-  "debug-retry": () => "AUDITING",
-  // El diagnóstico vuelve al developer que lo pidió, en la misma ronda.
-  "debug-return": () => "DEVELOPING",
-  "debug-fail": () => "FAILED",
-  // El developer no puede seguir sin una decisión que no es suya: va al planner (P2, 9.0.0).
-  "escalate-planner": () => "FAILED",
-});
-
 const PLANNING_END_EVENTS = new Set([CONTRACT_AMEND_EVENT, UNIT_REMOVE_EVENT]);
 
 /**
@@ -212,14 +161,6 @@ function usefulText(value, minimum = 12) {
   return typeof value === "string" && value.trim().length >= minimum;
 }
 
-export function nextState(state, event, { round = 1, maxRounds = DEFAULT_MAX_ROUNDS, debugSessionsLeft = true } = {}) {
-  const target = EVENT_TARGET[event];
-  if (!target) throw new Error(`CODE-RUN-UNKNOWN-EVENT: ${event}`);
-  const to = target({ round, maxRounds, debugSessionsLeft });
-  if (!LEGAL_TRANSITIONS[state]?.includes(to)) throw new Error(`CODE-RUN-ILLEGAL-TRANSITION: ${state} -> ${to}`);
-  return to;
-}
-
 /**
  * Destino del run anterior cuando la misma unit se reinicia.
  *
@@ -247,74 +188,10 @@ async function archivedRuns(paths, unitId) {
   return runs.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
 }
 
-function logPath(paths, id) {
-  return unitFile(join(paths.codeRuns, "logs"), runUnit(id), ".jsonl");
-}
-
-/** Evento de log: exactamente estos campos, sin prompts ni salidas de comando. */
-function logEvent(document, { event, result = null, agent = "harness", agentId = null, model = null }) {
-  return {
-    ts: new Date().toISOString(),
-    unit_id: document.unit_id,
-    run_id: document.run_id,
-    round: document.round,
-    state: document.state,
-    agent,
-    agent_id: agentId,
-    model,
-    event,
-    result,
-  };
-}
-
-async function appendLogEvents(paths, unitId, events) {
-  if (!events.length) return;
-  const path = logPath(paths, unitId);
-  await mkdir(dirname(path), { recursive: true });
-  await appendFile(path, events.map((entry) => `${JSON.stringify(entry)}\n`).join(""), "utf8");
-}
-
-/** Las sesiones del debugger que lleva el run: cada apertura de la depuración es una. */
-export function debugSessions(document) {
-  return (document.transitions ?? []).filter((entry) => entry.event === "open-debug").length;
-}
-
-function applyTransition(document, event, { actor, reason }) {
-  const to = nextState(document.state, event, { round: document.round, maxRounds: document.max_rounds,
-    debugSessionsLeft: debugSessions(document) < MAX_DEBUG_SESSIONS });
-  const at = new Date().toISOString();
-  document.transitions.push({ from: document.state, to, event, actor, reason, at });
-  document.state = to;
-  document.updated_at = at;
-  return to;
-}
-
 function assertState(document, expected, operation) {
   if (document.state !== expected) {
     throw new Error(t`CODE-RUN-STATE-INVALID: ${operation} exige ${expected}, estado actual ${document.state}`);
   }
-}
-
-/** Sólo las transiciones que acaba de producir el dueño; no recompone runs anteriores. */
-async function persistTimedRun(root, path, document, previousCount = 0) {
-  const transitions = document.transitions;
-  const stages = [];
-  const first = Number.isInteger(document.timing_transition) && document.timing_transition === previousCount - 1
-    ? previousCount - 1 : previousCount;
-  if (transitions.length > previousCount) {
-    document.timing_id ??= randomUUID();
-    for (let index = Math.max(0, first); index < transitions.length; index += 1) {
-      const transition = transitions[index];
-      if (TERMINAL_STATES.includes(transition.to)) continue;
-      stages.push({ id: `cycle:${document.timing_id}:${index}`, kind: "cycle", source: "code-run", unit: document.unit_id,
-        run_id: document.run_id, state: transition.to, agent_id: transition.actor ?? null,
-        started_at: transition.at, ended_at: transitions[index + 1]?.at ?? null,
-        outcome: transitions[index + 1]?.to ?? "ACTIVE" });
-    }
-    document.timing_transition = transitions.length - 1;
-  }
-  await writeJsonAtomic(path, document);
-  await recordStages(root, stages);
 }
 
 /** Quien actúa ya no tiene la unit: por qué no se le devolvió o, si está libre, la orden que la toma (DG2, 1.8.2). */
@@ -399,31 +276,6 @@ async function requireAcceptanceActor(paths, { unitId, claimId, sessionId, item,
  * Lee, muta y persiste bajo lock. El log se escribe después del documento para
  * que nunca anuncie un estado que no llegó a guardarse.
  */
-/**
- * El turno del run de una unit (TU1, 1.8.2). El run es un fichero por unit, y por unit se espera: hasta 1.8.1 el turno era uno
- * para todo el proyecto, y una entrega lenta hacía fallar a las de las demás. Lo demás que se escribe dentro tiene su propio
- * candado o sólo añade líneas. Se toma siempre antes que `control`: al revés, dos órdenes podrían esperarse la una a la otra.
- */
-export const withRunLock = (root, id, operation) => withLock(harnessPaths(root).locks, `code-run-${unitKey(id)}`, operation);
-
-/** `held`: quien llama ya tiene el turno del run. */
-async function mutateRun(project, id, mutator, { held = false } = {}) {
-  const root = await resolveProject(project);
-  const paths = harnessPaths(root);
-  const mutate = async () => {
-    const path = runPath(paths, id);
-    if (!(await exists(path))) throw new Error(`CODE-RUN-NOT-FOUND: ${id}`);
-    const document = await readJson(path);
-    const previousCount = document.transitions.length;
-    const events = [];
-    const outcome = await mutator({ root, paths, document, log: (entry) => events.push(logEvent(document, entry)) });
-    await persistTimedRun(root, path, document, previousCount);
-    await appendLogEvents(paths, document.unit_id, events);
-    return outcome ?? document;
-  };
-  return held ? mutate() : withRunLock(root, id, mutate);
-}
-
 // El run de código es evidencia detallada; la unit es la máquina de estados
 // que usan `claim`, `close` y los demás comandos. Mantenerlas separadas dejó
 // un run en AUDITING mientras la unit seguía exigiendo developer. Estas
@@ -883,6 +735,7 @@ function renderPrompt(document, context) {
       ...(context.previous.audit_report?.classification
         ? [t`- Clase del fallo: ${context.previous.audit_report.classification.class} (${context.previous.audit_report.classification.origin})`]
         : []),
+      ...(context.previous.audit_report?.classification?.class === "INESTABLE" ? unstableLines(context.previous.audit_report.commands) : []),
       t("- Reporte del auditor:"),
       ...(context.previous.audit_report?.failures ?? []).map((failure) =>
         t(p`  - ${failure.check}: esperado ${failure.expected}; observado ${failure.observed}; evidencia ${failure.evidence}; `,
@@ -899,6 +752,16 @@ function renderPrompt(document, context) {
     );
   }
   return lines.join("\n");
+}
+
+/** Lo que recibe quien estabiliza (IE1, 1.8.2): qué dio cada vez el mismo candidato, y qué se le pide. */
+function unstableLines(commands) {
+  const runs = commands.filter((command) => command.against !== "base");
+  return [
+    t`- El mismo candidato dio resultados distintos: ${runs.map((command) => `exit ${command.exit_code}`).join(", ")}. Haz que la prueba dé siempre lo mismo (orden, tiempo, datos compartidos), sin repetirla hasta que pase ni quitarla.`,
+    ...runs.filter((command) => command.exit_code !== 0).map((command) => t`- Salida de la que falló: ${tailOf(command.stderr) || tailOf(command.stdout) || t("(vacía)")}`),
+    t("- Si lo inestable no es tuyo (un servicio, una prueba de otra tarea), no lo toques: dilo en tu entrega."),
+  ];
 }
 
 function auditReportOf(round) {
@@ -1249,14 +1112,6 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     await releaseClaim({ project: root, id: document.unit_id, claimId: claim.claim_id, owner: holder.owner, via: "code:run:develop" });
   }
   return document;
-}
-
-/** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
-export function auditTarget(document) {
-  // Ampliar el alcance devuelve a la auditoría la entrega que ya estaba: no es una entrega nueva (C1, 20.1.0).
-  const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING" && entry.event !== CONTRACT_WIDEN_EVENT);
-  if (last?.event === "debug-retry") return { kind: "debug", entry: document.debug_rounds.at(-1) };
-  return { kind: "round", entry: document.rounds.at(-1) };
 }
 
 /**

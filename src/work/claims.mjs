@@ -12,10 +12,12 @@ import { readHistoryAt } from "#work/history-store";
 import { dependencyResolver } from "#work/dependency-graph";
 import { dependencyRefs } from "#work/dependency-refs";
 import { unitFile, unitKey } from "#work/unit-ref";
-import { auditorIndependence, runAwaitsAudit } from "#work/candidate";
+import { auditorIndependence, readUnitCodeRun, runAwaitsAudit } from "#work/candidate";
 import { activeTestAuthorization, verifySecurityRetestPrerequisite } from "#governance/security";
-import { CLOSED_RUN_STATES, unitStatusForRunState } from "#execution/code-run-status";
-import { codeRunStep } from "#work/code-run-step";
+import { CLOSED_RUN_STATES, unitStatusForRunState, unstableAudit } from "#execution/code-run-status";
+import { applyTransition, mutateRun, withRunLock } from "#execution/code-run-transitions";
+import { STABILIZE_EVENT } from "#execution/run-events";
+import { codeRoleOf, codeRunStep } from "#work/code-run-step";
 import { ROLE_IDS, retiredRoleError } from "#agents/roles";
 import { claimWrites, readExtensions, restoreExtensions, retainingReservation, settleReservation } from "#work/reservations";
 import { forgetPaused, keepPaused, readPaused } from "#work/claim-files";
@@ -161,10 +163,11 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   // antes del lock: si falta, Nilo añade la pregunta, y eso escribe con su propio lock.
   const activeTest = role === "hack" && (await getWorkItem(root, id)).item.security?.mode === "active"
     ? await activeTestAuthorization(root, id) : null;
-  return withLock(paths.locks, "control", async () => {
+  const claiming = (stabilizing) => withLock(paths.locks, "control", async () => {
     if (role === "auditor") await assertAuditedByBlock(root, id, owner);
     const { active, released } = await settleExpired(paths);
-    const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest });
+    const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest, returning: stabilizing });
+    if (stabilizing) admitted.item = await stabilize(root, id, owner);
     const claim = claimDocument({ claimId: randomUUID(), id, owner, role, ttlSeconds, ...admitted });
     // El mismo agente que la soltó al parar y la vuelve a pedir conserva las rutas que había sumado (DG2, 1.8.2).
     const paused = (await readPaused(paths)).find((entry) => entry.claim.work_item_id === id && entry.claim.owner === owner && entry.claim.role === role);
@@ -173,6 +176,31 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
     await confirmFromClaim(root, { owner, role, units: [id] });
     return withReleased(claim, released);
   });
+  // El turno del run va siempre antes que `control`.
+  return await awaitsStabilizing(root, id, role) ? withRunLock(root, id, async () => claiming(await awaitsStabilizing(root, id, role))) : claiming(false);
+}
+
+/** ¿Vuelve a desarrollo la unit al reclamarla su rol? Su entrega no se pudo juzgar por una aceptación inestable y le quedan vueltas (IE1, 1.8.2). */
+async function awaitsStabilizing(root, id, role) {
+  const { item } = await getWorkItem(root, id);
+  return item.kind === "code" && item.status === "AWAITING_AUDIT" && role === codeRoleOf(item)
+    && unstableAudit(await readUnitCodeRun(root, id))?.left > 0;
+}
+
+/**
+ * Devuelve a desarrollo una entrega cuya aceptación cambia de resultado, para que el rol de la unit la estabilice (IE1, 1.8.2).
+ * Nadie hizo nada mal: la vuelta no gasta intento, y tiene su propio tope (`MAX_STABILIZATIONS`). Corre con el turno del run y
+ * el candado `control` de quien reclama. Devuelve la unit, lista para su claim.
+ */
+async function stabilize(root, id, owner) {
+  await mutateRun(root, id, ({ document, log }) => {
+    document.max_rounds += 1;
+    applyTransition(document, STABILIZE_EVENT, { actor: owner, reason: t("su aceptación dio resultados distintos con el mismo candidato") });
+    document.round += 1;
+    log({ event: STABILIZE_EVENT, agentId: owner, result: document.state });
+  }, { held: true });
+  await updateWorkItem(root, id, { status: "READY" }, null, { event: STABILIZE_EVENT, actor: owner });
+  return (await getWorkItem(root, id)).item;
 }
 
 /** La reserva viva de otra unit que ya tiene alguna de las rutas que un agente había sumado antes de su pausa, o null. */
@@ -320,7 +348,7 @@ async function openCycleStep(paths, item, active) {
   const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
   if (run?.unit_id !== item.id || CLOSED_RUN_STATES.has(run.state)) return null;
   const live = active.find((claim) => claim.work_item_id === item.id) ?? null;
-  const step = codeRunStep(run, item.id, live && { ...live, expired: false }, item);
+  const step = codeRunStep(run, item.id, live && { ...live, expired: false }, item, { block: (await blockOf(paths.root, item.id))?.ref ?? null });
   const who = step.claim?.role ?? step.actor?.role ?? "orchestrator";
   return t(p`; su ciclo de código está en ${run.state} (ronda ${run.round}/${run.max_rounds}) y lo continúa el ${who}: `,
     p`${step.do}: ${step.command} (${step.why})`);
@@ -353,7 +381,7 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
   const gate = (await phaseGate(root)).get(id);
   if (gate) throw phaseNotOpenError(id, gate);
   // El debugger de un bloque que espera diagnóstico entra en sus units que esperan auditoría.
-  // Y la sesión, en una entrega que se devuelve sin juzgar porque cambió una interfaz suya (CT1, 1.8.0), sea cual sea su riesgo.
+  // Y quien la recibe sin juzgar: la sesión, porque cambió una interfaz suya (CT1, 1.8.0), sea cual sea su riesgo, o su rol, para estabilizarla (IE1).
   const entering = (blockDiagnosis || returning) && item.status === "AWAITING_AUDIT";
   if (!entering && !(await allowedRole(root, item, role, owner))) {
     // Por qué un auditor no puede juzgar: el código dice qué condición falló.

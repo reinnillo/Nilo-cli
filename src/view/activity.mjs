@@ -3,6 +3,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { agentPaths, listDelegations } from "#agents/delegation-store";
 import { either, t } from "#core/texts";
 import { codeRunPath, findCodeRun } from "#execution/code-run";
+import { STABILIZE_EVENT } from "#execution/run-events";
 import { readRuns, runsPath } from "#knowledge/exploration-runs";
 import { blockRecordPath, readBlockRecord, recordedBlocks } from "#work/block-record";
 import { PROJECT_GATE, humanGatePath, readHumanGate } from "#work/human-gate";
@@ -129,7 +130,7 @@ async function runEvents(root, units) {
     // La ronda de cada transición: empieza en 1 y un FAIL que vuelve al developer abre la siguiente.
     let round = 0;
     for (const transition of run?.transitions ?? []) {
-      if (transition.event === "start" || (transition.event === "audit-fail" && transition.to === "DEVELOPING")) round += 1;
+      if (transition.event === "start" || transition.event === STABILIZE_EVENT || (transition.event === "audit-fail" && transition.to === "DEVELOPING")) round += 1;
       const title = RUN_TITLES[transition.to](id, round);
       events.push(event(transition.at, "run", transition.actor, id, title, shown(root, codeRunPath(root, id)),
         effectOf(id, "code_run.state", transition.from, transition.to)));

@@ -1,11 +1,12 @@
 import { DEFAULT_CODE_ROLE, DELEGATE_ROLE_IDS, isCodeRole } from "#agents/roles";
 import { p, t } from "#core/texts";
-import { debugOpening, debugOutcomes } from "#execution/code-run-status";
+import { debugOpening, debugOutcomes, unstableAudit } from "#execution/code-run-status";
 import { decidesContract, decisionPolicy, decisionRecorded } from "#execution/failure-taxonomy";
 import { placementFile } from "#work/unit-placement";
 import { fieldClass } from "#work/unit-fields";
 import { unitDeliveryCommand } from "#execution/delivery-input";
 import { waitCause } from "#work/wait-cause";
+import { auditedByAgent } from "#work/unit-states";
 
 /**
  * El paso exacto de un ciclo de código abierto: quién lo continúa y con qué
@@ -66,6 +67,20 @@ export function opensCycle(item, run) {
       && (contractAmended(item, run) || decisionRecorded(item, run.transitions?.at(-1)?.at ?? run.updated_at));
   }
   return (!run || run.state === "COMPLETED") && ["READY", "IN_PROGRESS"].includes(item.status);
+}
+
+/** Lo que hay que hacer con una entrega cuya aceptación cambia de resultado (IE1, 1.8.2): `next` lo delega y `claim` lo explica. */
+export function stabilizeStep(item, block, { left, results }, closer) {
+  const again = `nilo code:block:${closer === "auditor" ? "audit" : "accept"} --block ${block}`;
+  const seen = t`INESTABLE: el mismo candidato de ${item.id} dio ${results.map((code) => `exit ${code}`).join(", ")}`;
+  if (left < 1) {
+    return { do: t`Decidir qué hacer con la aceptación de ${item.id}, que sigue inestable`, command: `nilo code:run:debug:open --id ${item.id} --reason TEXT`,
+      why: t(p`${seen}, y ya volvió a su agente todas las veces que se admite. Ábrele el debugger, cambia su aceptación con nilo work:update --id ${item.id} `,
+        p`o, si era el entorno y ya está arreglado, repite ${again}`) };
+  }
+  return { do: t`Corregir la prueba inestable de ${item.id}`, ...claimOf(item.id, codeRoleOf(item)),
+    why: t(p`${seen}. Al reclamarla, su ${codeRoleOf(item)} la devuelve a desarrollo sin gastar intento (puede hacerlo ${left} veces más). `,
+      p`Si lo inestable era el entorno, arréglalo y repite ${again} sin delegar nada`) };
 }
 
 /**
@@ -142,7 +157,7 @@ function recoveryStep(run, unitId, claim, item, amendment = null, sessions = [])
 }
 
 /** Comando exacto para el estado del ciclo code:run, sin inventar pasos. */
-export function codeRunStep(run, unitId, claim, item = null, { amendment = null, sessions = [] } = {}) {
+export function codeRunStep(run, unitId, claim, item = null, { amendment = null, sessions = [], block = null } = {}) {
   const identity = "--agent-id ID --claim-id UUID --delegation-id UUID";
   const handoff = handoffStep(run, unitId, claim, item);
   if (handoff) return handoff;
@@ -156,8 +171,17 @@ export function codeRunStep(run, unitId, claim, item = null, { amendment = null,
       command: unitDeliveryCommand({ unit_id: unitId, round: run.round }, "response", identity), ...claimActor(claim),
       why: t`code:run está en DEVELOPING, ronda ${run.round}/${run.max_rounds}` };
   }
-  // Una entrega se audita con su bloque (`blockStep`, U1, 9.0.0): aquí sólo llega
-  // la de una unit que no está en ningún bloque, y lo que le falta es el bloque.
+  // Una entrega se audita con su bloque (U1, 9.0.0): su paso entero lo da `blockStep`, y quien pregunta por la unit
+  // sola (`claim`) recibe su bloque (IE1, 1.8.2). A una que no está en ninguno lo que le falta es el bloque.
+  if (run.state === "AUDITING" && block) {
+    const unstable = unstableAudit(run);
+    if (unstable) {
+      const results = unstable.audit.commands.filter((command) => command.against !== "base").map((command) => command.exit_code);
+      return stabilizeStep(item, block, { left: unstable.left, results }, auditedByAgent(item) ? "auditor" : "acceptance");
+    }
+    return { do: t`Juzgar la entrega con su bloque`, command: `nilo code:block:show --block ${block}`,
+      why: t`ya entregó la ronda ${run.round}/${run.max_rounds} y se juzga con ${block}` };
+  }
   if (run.state === "AUDITING") {
     return { do: t("Ubicar la unit en un bloque: una unit de código se audita con el suyo"),
       command: `nilo work:update --id ${unitId} --from PATH --reason TEXT ${sessionRoute(sessions).identity}`,

@@ -86,7 +86,7 @@ import { architectureQuestionDue } from "#work/architecture-question";
 import { suggestionDue } from "#work/suggestions";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
 import { blockDeliveryCommand } from "#execution/delivery-input";
-import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, contractAmended, cycleClaim, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute } from "#work/code-run-step";
+import { amendStep, claimActor, claimOf, codeRoleOf, codeRunStep, contractAmended, cycleClaim, decisionStep, latestOrchestratorSession, OPEN_SESSION, releaseFor, sessionRoute, stabilizeStep } from "#work/code-run-step";
 
 /**
  * La única respuesta a "¿qué toca ahora?", en un payload que cabe en un turno.
@@ -300,13 +300,10 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       command: `nilo external:status --run ${auditing.run_id} --wait`, cause: blockCause(state, own),
       why: t`es de riesgo alto y su auditor corre en su propio proceso desde ${auditing.dispatched_at}, sin la sesión: reclama, juzga y cierra él; no delegues otro` };
   }
-  if (state.instability?.some((entry) => entry.unit === item.id)) {
-    return { do: t`Estabilizar la aceptación de ${item.id} antes de volver a juzgarla`, cause: blockCause(state, own),
-      command: `nilo code:block:show --block ${state.block}`,
-      why: t(p`INESTABLE: ${state.instability.map((entry) => entry.unit).join(", ")} dio resultados distintos al repetir el candidato. `,
-        "El run de cada unit conserva candidato, repetición y base; ninguna de esas units gastó ronda. Corrige la prueba o su entorno y ",
-        p`vuelve a ejecutar nilo code:block:${either(own.closer === "acceptance", "accept", "audit")} --block ${state.block}; `,
-        "no necesita un debugger que vuelva a atribuir un fallo ya clasificado") };
+  const unstable = state.instability?.find((entry) => entry.unit === item.id);
+  if (unstable) {
+    const step = stabilizeStep(item, state.block, { left: unstable.stabilizations_left, results: unstable.results }, own.closer);
+    return { ...(step.claim ? delegatedClaim(step, { delegations, sessions, initiative }, item.id, item.risk) : step), cause: blockCause(state, own) };
   }
   const last = state.units.every((entry) => state.judgeable[own.closer].includes(entry.unit));
   const together = last ? t(" Con esta entrega el bloque queda completo: también corren la aceptación de las ya cerradas y las validaciones del proyecto.") : "";

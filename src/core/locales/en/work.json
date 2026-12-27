@@ -177,7 +177,6 @@
  "Esperar la auditoría del plan de {0}": "Wait for the audit of the plan of {0}",
  "Esperar la parte de {0} antes de abrir {1}": "Wait for the part from {0} before opening {1}",
  "Esperar trabajo autorizado": "Wait for authorized work",
- "Estabilizar la aceptación de {0} antes de volver a juzgarla": "Stabilize the acceptance of {0} before judging it again",
  "Este payload es el estado real del proyecto. Si tu contexto dice otra cosa, manda este payload.": "This payload is the real state of the project. If your context says otherwise, this payload wins.",
  "Existe un handoff temporal sin reconciliar: {0}": "There is an unreconciled temporary handoff: {0}",
  "Falta algo que hace otro programa de IA: el agente se encarga. {0}": "Something done by another AI program is missing: the agent will take care of it. {0}",
@@ -208,7 +207,6 @@
  "Hay un agente trabajando en ello. {0}": "An agent is working on it. {0}",
  "Hay una pregunta esperando tu respuesta: el trabajo que depende de ella sigue cuando contestes.": "A question is waiting for your answer: the work that depends on it continues once you reply.",
  "Herramienta de {0}": "{0} tool",
- "INESTABLE: {0} dio resultados distintos al repetir el candidato. El run de cada unit conserva candidato, repetición y base; ninguna de esas units gastó ronda. Corrige la prueba o su entorno y vuelve a ejecutar nilo code:block:{1:accept|audit} --block {2}; no necesita un debugger que vuelva a atribuir un fallo ya clasificado": "UNSTABLE: {0} gave different results when repeating the candidate. Each unit's run keeps the candidate, repetition and base; none of those units spent a round. Fix the test or its environment and run nilo code:block:{1:accept|audit} --block {2} again; it does not need a debugger to attribute an already classified failure again",
  "INITIATIVE-PRIORITY-INVALID: --priority es un entero de {0} (lo primero) a {1}, o none para quitarla; no {2}": "INITIATIVE-PRIORITY-INVALID: --priority is an integer from {0} (first) to {1}, or none to remove it; not {2}",
  "INITIATIVE-PRIORITY-OWNER: la prioridad de {0} la fija el propietario con nilo initiative:priority; omítela del árbol: se conserva la que tenga. Si crees que debe cambiar, pregúntaselo en el Human-Gate": "INITIATIVE-PRIORITY-OWNER: the owner sets the priority of {0} with nilo initiative:priority; omit it from the tree: the one it has is kept. If you think it should change, ask them in the Human-Gate",
  "INITIATIVE-SLUG-REQUIRED: una initiative nueva se nombra con un slug que dice qué es: {0} (esperado: {1})": "INITIATIVE-SLUG-REQUIRED: a new initiative is named with a slug that says what it is: {0} (expected: {1})",
@@ -1118,5 +1116,13 @@
  "notas de Claude traídas a la memoria": "Claude notes brought into memory",
  "lo que cada sesión usó de la memoria": "what each session used from memory",
  "lo que la memoria aprendió y cómo deshacerlo": "what memory learned and how to undo it",
- "RESERVATION-CONFLICT: {0} tiene ahora una ruta que {1} había sumado; espera a que se cierre": "RESERVATION-CONFLICT: {0} now holds a path that {1} had added; wait until it closes"
+ "RESERVATION-CONFLICT: {0} tiene ahora una ruta que {1} había sumado; espera a que se cierre": "RESERVATION-CONFLICT: {0} now holds a path that {1} had added; wait until it closes",
+ "su aceptación dio resultados distintos con el mismo candidato": "its acceptance gave different results with the same candidate",
+ "INESTABLE: el mismo candidato de {0} dio {1}": "INESTABLE: the same candidate of {0} gave {1}",
+ "Decidir qué hacer con la aceptación de {0}, que sigue inestable": "Decide what to do with the acceptance of {0}, which is still unstable",
+ "{0}, y ya volvió a su agente todas las veces que se admite. Ábrele el debugger, cambia su aceptación con nilo work:update --id {1} o, si era el entorno y ya está arreglado, repite {2}": "{0}, and it already went back to its agent as many times as allowed. Open the debugger for it, change its acceptance with nilo work:update --id {1} or, if it was the environment and it is already fixed, repeat {2}",
+ "Corregir la prueba inestable de {0}": "Fix the unstable test of {0}",
+ "{0}. Al reclamarla, su {1} la devuelve a desarrollo sin gastar intento (puede hacerlo {2} veces más). Si lo inestable era el entorno, arréglalo y repite {3} sin delegar nada": "{0}. When its {1} claims it, it goes back to development without using an attempt (it can do so {2} more times). If the environment was unstable, fix it and repeat {3} without delegating anything",
+ "Juzgar la entrega con su bloque": "Judge the delivery with its block",
+ "ya entregó la ronda {0}/{1} y se juzga con {2}": "it already delivered round {0}/{1} and is judged with {2}"
 }

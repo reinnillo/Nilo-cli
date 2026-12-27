@@ -1,5 +1,6 @@
 import { t } from "#core/texts";
 import { isClosed } from "#work/unit-states";
+import { CONTRACT_WIDEN_EVENT, STABILIZE_EVENT } from "#execution/run-events";
 
 /**
  * Traducción única entre el estado del run de código y el estado de la unit.
@@ -66,6 +67,27 @@ export function runContradiction(state, current, to) {
   const target = UNIT_STATUS_FOR_RUN_STATE[state];
   if (to === target || (target === "READY" && to === "IN_PROGRESS")) return null;
   return target ?? t("la fase que le dé el run");
+}
+
+/** Dónde se anota la auditoría: la ronda del implementador o la del debugger. */
+export function auditTarget(document) {
+  // Ampliar el alcance devuelve a la auditoría la entrega que ya estaba: no es una entrega nueva (C1, 20.1.0).
+  const last = [...document.transitions].reverse().find((entry) => entry.to === "AUDITING" && entry.event !== CONTRACT_WIDEN_EVENT);
+  if (last?.event === "debug-retry") return { kind: "debug", entry: document.debug_rounds.at(-1) };
+  return { kind: "round", entry: document.rounds.at(-1) };
+}
+
+/** Las veces que una entrega inestable vuelve a su rol por run (IE1, 1.8.2): tras ellas decide la sesión, para no estabilizar sin fin. */
+export const MAX_STABILIZATIONS = 2;
+
+/**
+ * La auditoría que dejó sin juzgar la entrega vigente porque su aceptación dio resultados distintos con el mismo candidato, o
+ * null. Se lee del run, que sabe si después se entregó otra cosa. `left`, las veces que aún puede volver a su rol.
+ */
+export function unstableAudit(run) {
+  const audit = run?.state === "AUDITING" ? auditTarget(run).entry?.audit : null;
+  if (audit?.classification?.class !== "INESTABLE") return null;
+  return { audit, left: MAX_STABILIZATIONS - run.transitions.filter((entry) => entry.event === STABILIZE_EVENT).length };
 }
 
 /** Estados en que el run ya no gobierna la unit: el ciclo terminó, con arreglo o sin él. */

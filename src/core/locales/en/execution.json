@@ -618,5 +618,9 @@
  "la base {0} no dice qué había en {1}, un repositorio que entonces no tenía historia o no existía": "base {0} does not say what was in {1}, a repository that had no history or did not exist then",
  "la base {0} no guarda el contenido de {1}": "base {0} does not keep the content of {1}",
  "ACCEPTANCE-BASE-UNAVAILABLE: {0}; la aceptación no se puede comparar sobre ella": "ACCEPTANCE-BASE-UNAVAILABLE: {0}; acceptance cannot be compared against it",
- "{0}; no se compara el fallo con ella": "{0}; the failure is not compared with it"
+ "{0}; no se compara el fallo con ella": "{0}; the failure is not compared with it",
+ "- El mismo candidato dio resultados distintos: {0}. Haz que la prueba dé siempre lo mismo (orden, tiempo, datos compartidos), sin repetirla hasta que pase ni quitarla.": "- The same candidate gave different results: {0}. Make the test always give the same result (order, timing, shared data), without repeating it until it passes or removing it.",
+ "(vacía)": "(empty)",
+ "- Salida de la que falló: {0}": "- Output of the one that failed: {0}",
+ "- Si lo inestable no es tuyo (un servicio, una prueba de otra tarea), no lo toques: dilo en tu entrega.": "- If what is unstable is not yours (a service, another task's test), do not touch it: say so in your delivery."
 }

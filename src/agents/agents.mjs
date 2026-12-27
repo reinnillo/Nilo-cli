@@ -56,6 +56,7 @@ import { startLearning } from "#knowledge/memory-learning";
 import { launchMemory } from "#agents/memory-delivery";
 import { resetManual } from "#agents/memory-touch";
 import { findCodeRun, requireCycleUnit, startCodeRun } from "#execution/code-run";
+import { unstableAudit } from "#execution/code-run-status";
 import { opensCycle } from "#work/code-run-step";
 import { HOST_LAUNCH, effectiveLaunch, launchSettings } from "#agents/launch-settings";
 
@@ -455,8 +456,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   }
   // Delegar una unit de código a su rol abre su ciclo si falta (VF3, 1.7.0): `code:run:start` no decidía nada que
   // esto no supiera. Lo que impediría abrirlo se sabe antes de preparar nada.
-  const opensRun = id !== undefined && item.kind === "code" && isCodeRole(role) && role === item.assigned_role
-    && opensCycle(item, await findCodeRun(root, id));
+  const cycle = id !== undefined && item.kind === "code" && isCodeRole(role) && role === item.assigned_role ? { run: await findCodeRun(root, id) } : null;
+  const opensRun = Boolean(cycle) && opensCycle(item, cycle.run);
   if (opensRun) await requireCycleUnit(root, id);
   // La initiative de la sesión acota qué unit se delega (#79): el propietario
   // pide una initiative, no una unit, y atar la sesión a una sola obligaba a abrir
@@ -507,7 +508,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const memory = await launchMemory(root, { compact: compactMemory ?? (await projectModelProfile(root)).launch_memory === "compact",
     objective, titles: delegated.map((entry) => entry.title).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, plan: plan ?? null, briefCommand, objective, agentId, delegationId,
-    delivery: await deliveryPath(root, role, { id, block, item, opensRun }), memory: memory.context });
+    delivery: await deliveryPath(root, role, { id, block, item, opensRun, stabilizes: Boolean(unstableAudit(cycle?.run)?.left > 0) }), memory: memory.context });
   const initialMessage = inherited
     ? t`${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
     : launchPrompt;
@@ -675,15 +676,15 @@ function subagentLaunchPrompt({ role, id, block = null, plan = null, briefComman
 /**
  * El fichero que entrega el rol a la CLI (RP1, 1.4.1), el mismo que pone `next`
  * en su comando: la respuesta del rol de código y el diagnóstico del debugger de
- * una unit de código, en la ronda de su run; los checks del auditor y el
+ * una unit de código, en la ronda de su run (la siguiente, si reclamarla la devuelve a desarrollo: IE1, 1.8.2); los checks del auditor y el
  * diagnóstico del debugger de un bloque. Los demás roles no entregan fichero.
  */
-async function deliveryPath(root, role, { id, block, item, opensRun = false }) {
+async function deliveryPath(root, role, { id, block, item, opensRun = false, stabilizes = false }) {
   if (block) return blockDeliveryPath(block.ref, role === "auditor" ? "check-results" : "diagnosis");
   const kind = item?.kind !== "code" ? null : isCodeRole(role) ? "response" : role === "debugger" ? "diagnosis" : null;
   if (!kind) return null;
   const run = opensRun ? null : await readJson(unitFile(harnessPaths(root).codeRuns, id)).catch(() => null);
-  return unitDeliveryPath(id, kind, run?.unit_id === id ? run.round : 1);
+  return unitDeliveryPath(id, kind, run?.unit_id === id ? run.round + (stabilizes ? 1 : 0) : 1);
 }
 
 /**

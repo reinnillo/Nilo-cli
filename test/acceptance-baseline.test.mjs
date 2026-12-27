@@ -66,7 +66,7 @@ for (const [status, candidate, base] of [
     } else {
       assert.deepEqual([result.verdict, run.state, run.round], ["BLOCKED", "AUDITING", 1]);
       const step = (await nextAction({ project: data.root, sessionId: data.sessionId })).next;
-      assert.match(step.do, /[Ee]stabilizar/);
+      assert.match(step.do, /prueba inestable/);
       assert.doesNotMatch(step.command, /debug/);
       const recovered = await acceptBlock({ ...data, project: data.root, runCommand: async () => ({ exit_code: 0 }) });
       assert.equal(recovered.verdict, "PASS");

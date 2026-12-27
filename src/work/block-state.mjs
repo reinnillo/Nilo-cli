@@ -2,6 +2,7 @@ import { p, t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
+import { unstableAudit } from "#execution/code-run-status";
 import { parseBlockRef, readBlock } from "#work/blocks";
 import { dependencyRefs } from "#work/dependency-refs";
 import { changedInterfaces, interfacesOfUnit } from "#work/interface-state";
@@ -130,11 +131,11 @@ export function separableUnits(state, units) {
   return units.filter((unit) => chosen.has(unit));
 }
 
-/** La última auditoría de la unit no pudo atribuir el fallo: dio resultados distintos con el mismo candidato. */
-function unstableUnits(record, units) {
-  return units.map((unit) => record.entries.filter((entry) => entry.kind === "audit").flatMap((entry) => entry.units ?? [])
-    .filter((entry) => entry.unit === unit).at(-1)).filter((entry) => entry?.class === "INESTABLE");
-}
+/** De las que se pueden juzgar, las que su última auditoría dejó sin atribuir porque el mismo candidato dio resultados distintos. */
+const unstableUnits = (members, units) => members.filter((member) => units.includes(member.item.id))
+  .map(({ item, run }) => ({ unit: item.id, unstable: unstableAudit(run) })).filter((entry) => entry.unstable)
+  .map(({ unit, unstable }) => ({ unit, class: "INESTABLE", stabilizations_left: unstable.left,
+    results: unstable.audit.commands.filter((command) => command.against !== "base").map((command) => command.exit_code) }));
 
 /**
  * Las units que toma quien juzga con `role`: la sesión, las que cierra su
@@ -178,7 +179,7 @@ export async function blockAuditState(root, ref) {
   // Todo se juzgó por separado y nadie lo comprobó junto: la última que faltaba se retiró (`work:remove`).
   const apart = !members.length && judged.length > 0 && commitsApart(record).length > 0;
   const ready = blocked ? "debug" : drift.length ? "install" : any ? "audit" : apart ? "joint" : null;
-  const instability = unstableUnits(record, [...pending.acceptance, ...pending.auditor]);
+  const instability = unstableUnits(members, [...pending.acceptance, ...pending.auditor]);
   // Lo que juzgan los runs vivos (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
   const runs = (await liveBlockRuns(root)).filter((run) => run.block === block.ref);
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: block.ref, title: block.title,

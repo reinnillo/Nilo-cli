@@ -24,3 +24,6 @@ export const UNIT_REMOVE_EVENT = "unit-remove";
  * emite `widenRunContract`, fuera de LEGAL_TRANSITIONS como los de arriba.
  */
 export const CONTRACT_WIDEN_EVENT = "contract-widen";
+
+/** Una entrega cuya aceptación cambia de resultado vuelve a su rol para que la estabilice (IE1, 1.8.2). */
+export const STABILIZE_EVENT = "stabilize";

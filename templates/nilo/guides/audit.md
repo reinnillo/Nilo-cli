@@ -59,8 +59,9 @@ separate closing.
 - If it fails in the isolated tree, Nilo repeats the command once on the candidate and runs it once on the base.
   `acceptance_comparison` records the attribution per command: `CAUSADO` (base green and candidate red twice) fails;
   `PREEXISTENTE` (base and candidate red) opens a follow-up with the three runs and uses no round if nothing else
-  fails; `INESTABLE` (the candidate changes result) leaves the unit open, without using a round. `next` asks to
-  stabilize the test or its environment before judging again; it does not delegate another diagnosis. The verdict
+  fails; `INESTABLE` (the candidate changes result) leaves the unit open, without using a round. The unit's
+  own role claims it again, fixes the test and delivers, without using an attempt and at most twice; if the environment
+  was at fault, fix it and repeat the acceptance. `next` offers both, not another diagnosis. The verdict
   clarifies that the command may cover more than the write-set: it does not attribute individual tests from their
   text. An independent finding by the auditor still fails it. When there is nothing reliable to compare with, it does
   not compare and keeps the failure: `UNAVAILABLE` with its reason (no isolated tree, a base that does not keep the
