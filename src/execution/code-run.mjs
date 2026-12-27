@@ -10,7 +10,7 @@ import { p, t } from "#core/texts";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
-import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reservedWithoutBefore } from "#work/reservations";
+import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reservedWithoutBefore, reserveDeclared } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { recordStage } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -721,6 +721,7 @@ function renderPrompt(document, context) {
     t("Devuelve un JSON con estos campos, que `code:run:develop` valida uno por uno:"),
     t("- `summary`: qué cambiaste y por qué."),
     t("- `files_changed`: rutas exactas."),
+    t("- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`."),
     t("- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno."),
     t("- `direct_tests`: los comandos que ejecutaste además de la aceptación, con `command`, `exit_code`, `stdout` y `stderr` reales."),
     t`  Si corriste \`nilo code:run:try --id ${unit.id}\` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:`,
@@ -841,6 +842,12 @@ export async function developerBrief({ project = ".", id } = {}) {
 function cliInputPaths(paths = []) {
   if (!Array.isArray(paths)) throw usageError(t("CODE-RUN-CLI-INPUTS-INVALID: cliInputPaths debe ser una lista"));
   return [...new Set(paths.map((path) => safeRelativePath(path, "cliInputPaths")))].sort();
+}
+
+/** Mete en la reserva lo que la entrega dice que cambió fuera de ella, o la rechaza (AM1, 1.8.2). Devuelve lo declarado que no cambió. */
+function reserveDelivery(root, document, scope, declared, { agentId, inputPaths }) {
+  return reserveDeclared(root, document.unit_id, { writePaths: scope.write_paths, declared, agentId, base: candidateBase(document),
+    excluded: cliInputPaths(inputPaths), untrackedBase: candidateUntrackedBase(document) });
 }
 
 /** Las extensiones del candidato con su motivo, que la entrega tiene que dar (L1, 9.0.0). */
@@ -1053,6 +1060,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
     // documento: persistirlo en `developerBrief` obligaría a escribir el run
     // sólo para leerlo, y dejaría un prompt guardado que nadie llegó a usar.
     const { prompt } = await buildBrief(root, document);
+    const unchanged = await reserveDelivery(root, document, document.unit.scope,
+      [...normalized.extensions.map((entry) => entry.path), ...normalized.files_changed], { agentId, inputPaths });
     const { diff, weight, verification } = await measureDelivery(root, document, document.unit.scope, inputPaths);
     const extensions = await explainedExtensions(root, document.unit_id, diff, normalized.extensions, agentId);
     const interfaces = deliveryStamps(await unitInterfacesNow(root, document.unit_id), { opened: document.interfaces, acknowledged: response.interfaces,
@@ -1083,6 +1092,8 @@ export async function recordDeveloperRound({ project = ".", id, agentId, claimId
         scope_paths: diff.changed_paths,
         weight,
         ...(extensions.length ? { extensions } : {}),
+        // Dice que las cambió y están como en la base, o git las ignora: no van en la entrega, y se le dice (AM1, 1.8.2).
+        ...(unchanged.length ? { declared_unchanged: unchanged } : {}),
         ...(interfaces.length ? { interfaces } : {}),
         scope_verification: verification,
         recorded_at: new Date().toISOString(),
@@ -2169,6 +2180,8 @@ export async function recordDebuggerRound({ project = ".", id, agentId, claimId,
       // esta comprobación; queda en el run porque es la única prueba de que
       // alguien la concedió.
       const scope = deliveryScope(document.unit, entry);
+      const unchanged = await reserveDelivery(root, document, scope, provided.map((entry) => entry.path), { agentId, inputPaths });
+      if (unchanged.length) entry.declared_unchanged = unchanged;
       const { diff, weight, verification } = await measureDelivery(root, document, scope, inputPaths);
       if (!verification.ok) {
         const violation = verification.violations.find((entry_) => entry_.path) ?? verification.violations[0];

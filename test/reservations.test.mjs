@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { recordDeveloperRound, startCodeRun, tryAcceptance } from "#execution/code-run";
+import { openDebuggingTask, recordDebuggerRound, recordDeveloperRound, startCodeRun, tryAcceptance } from "#execution/code-run";
 import { bindClaim, claimBlock, claimHook, claimWorkItem, listClaims, recoverClaims, releaseAgentClaims, releaseClaim, resumeClaim } from "#work/claims";
 import { credentialsHook } from "#agents/caller-identity";
 import { listDelegations } from "#agents/delegation-store";
@@ -14,7 +15,7 @@ import { liveReservations, readExtensions, reservationCovers, writeDecision } fr
 import { roleBrief } from "#agents/briefs";
 import { candidateChanges, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { readUnitCodeRun } from "#work/candidate";
-import { CODE_UNIT, FAIL_CHECK, PASS_CHECK, UNIT, auditarBloque, delegar, ejecuta, gitIn, proyecto } from "./support/code-cycle.mjs";
+import { CODE_UNIT, DIAGNOSIS, FAIL_CHECK, PASS_CHECK, UNIT, auditarBloque, delegar, ejecuta, gitIn, proyecto } from "./support/code-cycle.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 /**
@@ -71,11 +72,11 @@ async function enParalelo(t, name) {
   return { root, base, claims };
 }
 
-async function entregar(root, claims, id, extensions = undefined) {
+async function entregar(root, claims, id, extensions = undefined, filesChanged = []) {
   const claim = claims[id];
   const run = await recordDeveloperRound({ project: root, id, agentId: claim.owner, claimId: claim.claim_id,
     delegationId: await delegar(root, claim.owner, "developer", id),
-    response: { summary: `Entrega de ${id} con su parte del cambio`, files_changed: [], assumptions: [],
+    response: { summary: `Entrega de ${id} con su parte del cambio`, files_changed: filesChanged, assumptions: [],
       direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }], ...(extensions ? { extensions } : {}) } });
   return run.rounds.at(-1).developer;
 }
@@ -384,6 +385,70 @@ test("L1/L2: una extensión es de la unit, el alcance se verifica contra la rese
   assert.deepEqual(changes.extensions, [{ path: "docs/existente.md", reason: motivo }]);
   assert.deepEqual(changes.candidate, [{ path: "docs/existente.md", in_scope: false }, { path: "src/vista.mjs", in_scope: true }]);
   assert.ok(changes.undelivered.some((entry) => entry.path === "docs/otra.md" && !entry.in_scope));
+});
+
+test("AM1: lo cambiado desde la terminal que la entrega declara se mide, se prueba y se guarda con ella", async (t) => {
+  const { root, claims } = await enParalelo(t, "declarado");
+  await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "docs/existente.md": "# desde la terminal\n", "docs/nueva.md": "# creada\n",
+    "docs/de-otro.md": "# nadie la declara\n" });
+  const motivo = "La vista se documenta en la guía existente del módulo";
+  // Nombrarla sólo en files_changed es decir que se cambió: falta el motivo, no se pierde.
+  await assert.rejects(entregar(root, claims, UNIT, undefined, ["src/vista.mjs", "docs/existente.md"]), /CODE-DELIVERY-EXTENSION-REASON-REQUIRED: .*docs\/existente\.md/);
+  const entrega = await entregar(root, claims, UNIT, ["docs/existente.md", "docs/nueva.md", "README.md"].map((path) => ({ path, reason: motivo })));
+  assert.deepEqual(entrega.diff.changed_paths, ["docs/existente.md", "docs/nueva.md", "src/vista.mjs"]);
+  assert.deepEqual(entrega.extensions.map((entry) => entry.path), ["docs/existente.md", "docs/nueva.md"]);
+  assert.deepEqual(entrega.declared_unchanged, ["README.md"], "lo que no cambió no es un error: se ignora y se dice");
+  assert.equal(entrega.scope_verification.ok, true);
+
+  let probado = null;
+  await auditarBloque(root, { owner: "aud-unit", runCommand: async ({ tree }) => {
+    probado ??= tree && existsSync(join(tree, "docs/nueva.md"));
+    return { exit_code: 0, stdout: "ok", stderr: "" };
+  } });
+  assert.equal(probado, true, "el árbol donde se prueba la trae");
+  const guardado = gitIn(root, ["show", "--name-only", "--format=", "HEAD"]).split("\n").sort();
+  assert.deepEqual(guardado, ["docs/existente.md", "docs/nueva.md", "src/vista.mjs"]);
+});
+
+for (const [nombre, path, motivo] of [
+  ["lo reservado por otra tarea", "web/b.jsx", /web\/b\.jsx está en la reserva de UNIT-HERMANA/],
+  ["lo que protege al anfitrión", ".claude/settings.json", /AGENT-PROTECTION/],
+]) {
+  test(`AM1: ${nombre} se rechaza al entregar, sin escribir nada`, async (t) => {
+    const { root, claims } = await enParalelo(t, "rechazado");
+    await escribirRutas(root, { "src/vista.mjs": "export const vista = 1;\n", "docs/existente.md": "# cambiada\n", [path]: "{}\n" });
+    const extensions = ["docs/existente.md", path].map((entry) => ({ path: entry, reason: "Lo cambié desde la terminal" }));
+    await assert.rejects(entregar(root, claims, UNIT, extensions), (error) => {
+      assert.match(error.message, /CODE-DELIVERY-PATH-REFUSED/);
+      assert.match(error.message, motivo);
+      return true;
+    });
+    assert.deepEqual(await readExtensions(root, UNIT), [], "ni siquiera lo que sí cabía");
+    assert.equal((await readUnitCodeRun(root, UNIT)).state, "DEVELOPING");
+  });
+}
+
+test("AM1: lo prohibido por su contrato se rechaza aunque lo cambie la terminal", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-reservations-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "prohibido");
+  await addAuthorizedWorkItem({ ...unidad(LIBRE, "lib", { forbidden_paths: ["docs/**"] }), project: root });
+  await startCodeRun({ project: root, workItemId: LIBRE });
+  const claims = { [LIBRE]: await claimWorkItem({ project: root, id: LIBRE, owner: "dev-libre", role: "developer", ttlSeconds: 900 }) };
+  await escribirRutas(root, { "lib/c.mjs": "export {};\n", "docs/d.md": "# no\n" });
+  await assert.rejects(entregar(root, claims, LIBRE, [{ path: "docs/d.md", reason: "Lo cambié desde la terminal" }]), /CODE-DELIVERY-PATH-REFUSED[\s\S]*forbidden_paths/);
+  assert.deepEqual(await readExtensions(root, LIBRE), []);
+});
+
+test("AM1: lo que declara el debugger entra igual en su entrega", async (t) => {
+  const { root } = await enParalelo(t, "debugger");
+  await releaseClaim({ project: root, id: UNIT, claimId: (await listClaims(root)).find((claim) => claim.work_item_id === UNIT).claim_id, owner: "dev-unit" });
+  await openDebuggingTask({ project: root, id: UNIT, reason: "La vista falla y no se sabe por qué" });
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: "dbg-a", role: "debugger", ttlSeconds: 900 });
+  await escribirRutas(root, { "docs/existente.md": "# corregida\n" });
+  const run = await recordDebuggerRound({ project: root, id: UNIT, agentId: "dbg-a", claimId: claim.claim_id, delegationId: await delegar(root, "dbg-a", "debugger", UNIT),
+    diagnosis: { ...DIAGNOSIS, extensions: [{ path: "docs/existente.md", reason: "La causa estaba en la guía" }] }, outcome: "DEVELOPING" });
+  assert.deepEqual(run.debug_rounds.at(-1).extensions.map((entry) => entry.path), ["docs/existente.md"]);
 });
 
 test("R3 (20.1.0): lo que la reserva ya tenía sin trackear al abrir el run no es de la entrega si sigue igual; editarlo o borrarlo sí", async (t) => {

@@ -10,7 +10,7 @@ import { withLock } from "#core/lock";
 import { forgetScopedText, scopedText } from "#core/read-scope";
 import { compilePathPattern, pathMatchesPattern, patternsIntersect } from "#execution/code-unit";
 import { unitFile } from "#work/unit-ref";
-import { listWorkItems, unitWritePaths } from "#work/work-items";
+import { getWorkItem, listWorkItems, unitWritePaths } from "#work/work-items";
 import { areaDecision, harnessArea } from "#work/harness-areas";
 import { isHostProtection, noteSessionEdit } from "#governance/host-protection";
 import { uiPathsProblem } from "#work/ui-paths";
@@ -231,9 +231,33 @@ async function extendReservation(root, unitId, path, { agentId, claimId = null, 
       document.extensions.push({ path, at: new Date().toISOString(), agent_id: agentId, owner, claim_id: claimId });
       await mkdir(paths.reservations, { recursive: true });
       await writeJsonAtomic(file, document);
+      forgetScopedText(file);
     }
     return document;
   });
+}
+
+/**
+ * Lo que una entrega dice que cambió fuera de su reserva (AM1, 1.8.2) entra en ella, o la entrega se rechaza. El hook suma lo
+ * que se edita con las herramientas del host; lo cambiado desde la terminal no pasa por él, y hasta 1.8.1 se perdía sin aviso:
+ * ni se medía, ni se probaba, ni se guardaba. Cada ruta pasa por la misma decisión que una edición, y si una no puede
+ * entrar no se escribe nada. Lo que no cambió no es de la entrega: se devuelve para decirlo.
+ */
+export async function reserveDeclared(root, unitId, { writePaths, declared, base, excluded = [], untrackedBase = {}, agentId = null }) {
+  const reservation = await unitReservation(root, unitId, writePaths);
+  const outside = [...new Set(declared)].filter((path) => !path.startsWith(".Nilo/") && !reservationCovers(reservation, path));
+  if (!outside.length) return [];
+  const { paths } = await reservedChanges(root, { patterns: outside }, base, { excluded, untrackedBase });
+  const refused = [];
+  for (const path of paths) {
+    const verdict = await writeDecision(root, path, { agentId, unitId });
+    if (verdict.decision === "deny") refused.push(`${path}: ${verdict.reason}`);
+  }
+  if (refused.length) {
+    throw new Error(t`CODE-DELIVERY-PATH-REFUSED: la entrega de ${unitId} dice que cambió lo que no puede llevarse, y no se registró nada:\n${refused.map((line) => `  - ${line}`).join("\n")}\nDeja esas rutas como estaban o, si el cambio no es tuyo, quítalas de la entrega`);
+  }
+  for (const path of paths) await extendReservation(root, unitId, path, { agentId, owner: agentId });
+  return outside.filter((path) => !paths.includes(path));
 }
 
 /**
@@ -303,8 +327,10 @@ export async function dropReservation(root, unitId) {
  * fuera de las reservas vivas. Hasta 8.1.0 el gate no sabía quién escribía:
  * dejaba escribir si algún claim cubría la ruta y denegaba todo lo demás, y el
  * developer que descubría un fichero necesario quedaba parado hasta una enmienda.
+ *
+ * `unitId`: la unit para la que se decide, si se sabe (una entrega, AM1 1.8.2); si no, la que tiene el agente.
  */
-export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false, tool = null } = {}) {
+export async function writeDecision(root, relativePath, { agentId = null, sessionId = null, record = false, tool = null, unitId = null } = {}) {
   if (!relativePath) return { decision: "deny", reason: t("no se pudo determinar la ruta a escribir: repite la edición con una ruta del proyecto") };
   // Quién escribe cada área de `.Nilo/` lo dice una sola tabla (I1, 21.1.0): lo
   // que redacta un agente se permite y lo que sólo cambia la CLI se deniega con
@@ -346,7 +372,7 @@ export async function writeDecision(root, relativePath, { agentId = null, sessio
   if (record && isHostProtection(path)) await noteSessionEdit(root, path, sessionId);
   if (path.startsWith(".claude/")) return { decision: "allow", reason: t("configuración del host") };
 
-  const units = await agentUnits(root, agentId);
+  const units = unitId ? [(await getWorkItem(root, unitId)).item] : await agentUnits(root, agentId);
   // Lo que protege un contrato de arquitectura (A4, 22.8.0): la configuración de su herramienta y su registro. Sólo lo
   // escribe una unit de su adopción o migración, de cualquier rol; tampoco el orchestrator por su cuenta.
   const guarded = protectedHits(await listArchitectureContracts(root), path);

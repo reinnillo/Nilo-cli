@@ -57,6 +57,7 @@ function roundSummary(round, deliveredPathsOf) {
     round: round.round,
     ...(developer ? { developer: { changed_paths: deliveredPathsOf(developer), scope_ok: developer.scope_verification?.ok,
       ...(developer.diff?.without_before ? { without_before: developer.diff.without_before } : {}),
+      ...(developer.declared_unchanged ? { declared_unchanged: developer.declared_unchanged } : {}),
       prompt_sha256: developer.prompt_sha256 } } : {}),
     ...(audit ? { audit: { result: audit.result, agent_id: audit.agent_id,
       ...(audit.classification ? { class: audit.classification.class } : {}),
@@ -70,7 +71,8 @@ const codeRun = (deliveredPathsOf) => (value) => {
   return {
     ...essentials(value, ["unit_id", "work_item_id"]),
     last_round: roundSummary(value.rounds?.at(-1), deliveredPathsOf),
-    ...(lastDebug ? { last_debug: { index: lastDebug.index, outcome: lastDebug.outcome, agent_id: lastDebug.agent_id } } : {}),
+    ...(lastDebug ? { last_debug: { index: lastDebug.index, outcome: lastDebug.outcome, agent_id: lastDebug.agent_id,
+      ...(lastDebug.declared_unchanged ? { declared_unchanged: lastDebug.declared_unchanged } : {}) } } : {}),
     ...(value.escalation ? { escalation: { class: value.escalation.recovery?.class ?? null, route: value.escalation.recovery?.route ?? null } } : {}),
     ...(value.block_run ? { block_run: value.block_run } : {}),
     ref: `${RUNTIME}/code-runs/${unitKey(value.unit_id)}.json`,

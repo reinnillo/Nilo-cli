@@ -72,7 +72,8 @@ delegating it.
   (`WORK-TREE-SCOPE`). There is no cap or minimum: a single-unit block is fine. A short chain goes in one block: within
   it, delivery satisfies the dependency. If a unit of the same purpose needs another path, widen the block with `nilo
   work:block:scope --block INITIATIVE/B-000 --add PATH --reason TEXT` instead of opening another; it is not widened
-  while its audit is in progress or with closed units.
+  while its audit is in progress or with closed units. That widens what the block allows, not what a unit holds: add
+  the path to the unit too, with `nilo work:update`.
 - If two units of the initiative **pass data to each other** (one exposes an endpoint, event, or function and the other
   uses it), write it once with `nilo work:interface --initiative ID --from FILE`, after creating the units: `{ id,
   provides, consumes[], request[], response[] }`, with `{ name, type, required, description }` per field.

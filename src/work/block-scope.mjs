@@ -68,6 +68,8 @@ export async function expandBlockScope({ project = ".", block: ref, add, reason,
       ...(actor.session_id ? { session_id: actor.session_id } : {}), changed_at: new Date().toISOString() }];
     assertInitiativeTree(tree, items);
     await writeTree(root, stored.path, tree, { event: "block-scope", actor: actor.agent_id });
-    return { status: "updated", block: ref, scope, added: growth, previous };
+    // El bloque lo admite, pero nadie lo tiene: cada unit escribe en lo suyo (AM1, 1.8.2).
+    return { status: "updated", block: ref, scope, added: growth, previous,
+      next: t`Falta la unit: el bloque ya admite ${growth.join(", ")}, y ninguna lo tiene todavía. Añádelo a la que lo va a cambiar con nilo work:update --id UNIT --from PATH --reason TEXT (su write_set y sus scope.write_paths)` };
   });
 }

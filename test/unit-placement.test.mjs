@@ -322,6 +322,7 @@ test("BS1: work:block:scope amplía el ámbito de un bloque y deja constancia; W
   await assert.rejects(expandBlockScope({ project: root, block, add: ["docs/a/**"], reason: "Nada nuevo que cubrir aquí", sessionId }), /BLOCK-SCOPE-UNCHANGED/);
   const result = await expandBlockScope({ project: root, block, add: ["docs/b/**"], reason: "La segunda parte toca otra carpeta de documentos", sessionId });
   assert.deepEqual([result.scope, result.added, result.previous], [["docs/a/**", "docs/b/**"], ["docs/b/**"], ["docs/a/**"]]);
+  assert.match(result.next, /nilo work:update --id UNIT/, "ampliar el bloque no se lo da a ninguna unit (AM1)");
   const node = (await tree(root, "ambito")).phases[0].blocks[0];
   assert.deepEqual(node.scope, ["docs/a/**", "docs/b/**"]);
   assert.deepEqual(node.scope_changes.map(({ added, reason }) => [added, reason]), [[["docs/b/**"], "La segunda parte toca otra carpeta de documentos"]]);

@@ -35,4 +35,5 @@
 - The debugger is still bound to the unit's scope unless the orchestrator explicitly authorizes otherwise
   (`--scope-authorization`).
 - What the unit changed is what its reservation covers (its write-set and its extensions), against its candidate's
-  base: what another unit writes in the same tree does not enter its delivery.
+  base: what another unit writes in the same tree does not enter its delivery. A path you changed outside it goes in
+  `extensions` with its reason: it enters the delivery, or the delivery is refused saying why.
