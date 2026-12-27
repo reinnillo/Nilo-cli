@@ -690,9 +690,10 @@ async function deliveryPath(root, role, { id, block, item, opensRun = false, sta
 /**
  * El objetivo es texto libre del orchestrator y llegaba con el mismo rango que
  * el prompt del rol: el subagente seguía lo último que leía (DL1, 1.4.1). El
- * objetivo dice qué lograr; el cómo es del contrato del rol, en todo launch_prompt.
+ * objetivo dice qué lograr. Del cómo hay dos cosas con dueño distinto (LB1,
+ * 1.8.3): el proceso es del prompt del rol, y la solución, de quien la escribe.
  */
-export const OBJECTIVE_PRECEDENCE = toAgent(() => t("El objetivo dice qué lograr; el cómo es de tu prompt de rol: si chocan, síguelo y avísalo en tu entrega."));
+export const OBJECTIVE_PRECEDENCE = toAgent(() => t("El objetivo dice qué lograr. El proceso (claim, pruebas, entrega) es de tu prompt de rol: si chocan, síguelo y avísalo. La solución la decide quien la escribe, dentro del contrato."));
 
 export async function listRoles(project = ".") {
   const root = await resolveProject(project);

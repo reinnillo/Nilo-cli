@@ -28,6 +28,7 @@ in `config.ui.paths`; without that classification, those paths stay reserved for
 - In `desarrollo`: a code unit; follow "Persisted code flow", "Committing the candidate" and "Claim and debugger"
   in `.Nilo/prompts/developer.md`.
 - First comes the claim in your `launch_prompt`: you take it, not the orchestrator.
+- The design and its code are yours to decide, within the contract; the process is not.
 - Keep an existing interface test green, and write the one that is missing for what you build.
 - You do not judge your own work: its acceptance does or, with high risk, an auditor.
 - `visual: true` with `high`, `critical` or `l5` risk: `acceptance.visual_evidence` declares the directory of

@@ -29,9 +29,11 @@ host block. The model is inherited; do not force a model or effort. In Claude Co
 - `launch_prompt` is the subagent's instruction; do not add your context to it. It starts with
   `You are the <rol> of unit`, which tells it that it is not the orchestrator, and names its prompt, the claim it takes
   itself with its `agent_id`, the identity it records with, its `brief_command` (`nilo brief --role ROLE --id UNIT`)
-  and the objective, followed by its precedence: the objective says what to achieve and the prompt and role rules say
-  how; if they clash, the subagent follows its role and reports it in its delivery. Do not give execution instructions
-  in the objective (release or keep the claim, which command to run). Do not claim the unit for it. The brief gives it
+  and the objective, followed by its precedence: the objective says what to achieve; the process (claim, tests,
+  delivery) is its role's, and if they clash the subagent follows its role and reports it in its delivery; the solution
+  is its own to decide, within the contract. Do not give instructions for either in the objective: neither the process
+  (release or keep the claim, which command to run) nor how to write it. A trap the code does not show goes in the
+  unit's `implementation_guidance` (guide `planning`). Do not claim the unit for it. The brief gives it
   what it needs and tells it how to ask for what it omitted. If it writes without claiming, the gate rejects the edit
   with the exact `nilo claim`.
 - The session opened by the SessionStart hook delegates any unit. In Claude Code do not copy credentials: the hook

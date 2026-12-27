@@ -218,9 +218,10 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
   assert.ok(explorer.launch_prompt.includes(executionRulesLine()) && explorer.launch_prompt.includes(unitFolder(explorer.work_item_id)), explorer.launch_prompt);
 });
 
-test("DL1 (1.4.1): todo launch_prompt dice que el objetivo dice qué lograr y el contrato del rol manda sobre cómo", async (t) => {
+test("DL1 (1.4.1) y LB1 (1.8.3): todo launch_prompt dice qué lograr, que el proceso es del rol y que la solución es de quien la escribe", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
   const { OBJECTIVE_PRECEDENCE } = await import("#agents/agents");
+  assert.match(OBJECTIVE_PRECEDENCE, /El proceso \(claim, pruebas, entrega\) es de tu prompt de rol: si chocan, síguelo y avísalo\. La solución la decide quien la escribe, dentro del contrato\./);
   const objective = "Implementar el helper y no sueltes el claim al terminar";
   const precede = (prompt) => {
     // La precedencia va justo tras el objetivo, en todo lanzamiento: el objetivo nunca es lo último que manda.
@@ -332,3 +333,28 @@ for (const [caso, purpose] of [["el propósito es ya el resultado esperado, como
     assert.equal((await roleBrief({ project: data.root, role: "auditor", id: UNIT })).purpose, undefined);
   });
 }
+
+test("LB1 (1.8.3): el encargo trae entera la guía que hay, con de quién es la solución, y sin guía no enseña la sección", async (t) => {
+  const { codeRunPath } = await import("#execution/code-run");
+  const data = await proyecto(); t.after(data.cleanup);
+  await startCodeRun({ project: data.root, workItemId: UNIT });
+  const file = codeRunPath(data.root, UNIT);
+  const con = async (guidance) => {
+    const run = JSON.parse(await readFile(file, "utf8"));
+    run.unit.implementation_guidance = { required: [], forbidden: [], references: [], ...guidance };
+    await writeFile(file, JSON.stringify(run), "utf8");
+    const { prompt } = await roleBrief({ project: data.root, role: "developer", id: UNIT });
+    return prompt.slice(prompt.indexOf("## Contrato"), prompt.indexOf("## Aceptación"));
+  };
+  assert.doesNotMatch(await con({}), /Guía de implementación|Obligatorio|Prohibido|Referencias|\(ninguna\)/);
+  const LINEAS = { required: ["- Obligatorio: Importes en céntimos: el banco rechaza decimales; Otra trampa", ["Importes en céntimos: el banco rechaza decimales", "Otra trampa"]],
+    forbidden: ["- Prohibido: Tocar la caché: la comparte otro servicio", ["Tocar la caché: la comparte otro servicio"]],
+    references: ["- Referencias: src/base.mjs", ["src/base.mjs"]] };
+  const claves = Object.keys(LINEAS);
+  for (let caso = 1; caso < 2 ** claves.length; caso += 1) {
+    const puestas = claves.filter((_, bit) => caso & (1 << bit));
+    const seccion = await con(Object.fromEntries(puestas.map((clave) => [clave, LINEAS[clave][1]])));
+    assert.deepEqual(seccion.slice(seccion.indexOf("## Guía")).trim().split("\n"), ["## Guía de implementación",
+      "La solución la decides tú, dentro del contrato y de esto:", ...puestas.map((clave) => LINEAS[clave][0])]);
+  }
+});

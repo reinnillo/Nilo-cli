@@ -2,6 +2,7 @@
 
 - First comes the claim in your `launch_prompt`: you take it, not the orchestrator, and its `claim_id` identifies you in
   `code:run:develop`.
+- How to solve it is yours to decide, within the contract; the process below is not.
 - Limit implementation and validation to the candidate diff, the write-set and the direct acceptance criteria.
 - `nilo validate` measures global health with `candidate_effect: none`; a global failure does not extend or
   block the current unit, and is not fixed inside it, unless it proves a direct violation.

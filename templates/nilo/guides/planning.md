@@ -101,6 +101,13 @@ extensions. The auditor still judges whether the classification matches the real
 invariants[], edge_cases[] }`, `implementation_guidance { required[], forbidden[], references[] }`, and
 `acceptance { checks[], test_command }`. `test_command` tests only what the unit changes.
 
+Say what to achieve, the limits, and when it is finished; whoever writes the unit decides how to solve it. Leave
+`implementation_guidance` empty by default. A rule earns its place in `required` or `forbidden` only if it is something
+the code does not show: a trap of this project, a convention nobody would guess, or a decision of the owner. Write each
+with its reason (`"Amounts in cents: the bank rejects decimals"`), so it can be applied to a case you did not foresee.
+Do not dictate steps, names, or a design you would accept done another way; what must be true at the end goes in
+`contract` or `checks`, which do get judged. `references` are files worth reading first.
+
 With `visual: true` and `high`, `critical`, or `l5` risk, also declare
 `code_unit.acceptance.visual_evidence`, e.g. `"artifacts/visual"`: the project's command leaves captures, console, and
 failed requests there. Acceptance fails if the directory is missing or holds no files. Nilo keeps the evidence and the

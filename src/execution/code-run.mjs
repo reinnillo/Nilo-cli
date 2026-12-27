@@ -687,6 +687,19 @@ export async function purposeBrief(root, document) {
   return t`${plain(purpose)}. Es el motivo, no más alcance: el tuyo sigue siendo el de la unit.`;
 }
 
+/**
+ * Lo que quien planificó sabe y el código no enseña (LB1, 1.8.3): cómo resolverla
+ * lo decide quien la escribe, y una guía vacía, que es lo normal, no ocupa sitio.
+ */
+function guidanceLines({ required, forbidden, references }) {
+  if (![required, forbidden, references].some((list) => list.length)) return [];
+  return ["", t("## Guía de implementación"),
+    t("La solución la decides tú, dentro del contrato y de esto:"),
+    ...(required.length ? [t`- Obligatorio: ${required.join("; ")}`] : []),
+    ...(forbidden.length ? [t`- Prohibido: ${forbidden.join("; ")}`] : []),
+    ...(references.length ? [t`- Referencias: ${references.join("; ")}`] : [])];
+}
+
 function renderPrompt(document, context) {
   const { unit } = document;
   const read = context.allowed_read_files;
@@ -726,11 +739,7 @@ function renderPrompt(document, context) {
     `- Invariantes: ${unit.contract.invariants.join("; ")}`,
     t`- Casos borde: ${unit.contract.edge_cases.join("; ") || t("(ninguno declarado)")}`,
     ...interfaceLines(context.interfaces),
-    "",
-    t("## Guía de implementación"),
-    t`- Obligatorio: ${unit.implementation_guidance.required.join("; ") || t("(nada adicional)")}`,
-    t`- Prohibido: ${unit.implementation_guidance.forbidden.join("; ") || t("(nada adicional)")}`,
-    t`- Referencias: ${unit.implementation_guidance.references.join("; ") || t("(ninguna)")}`,
+    ...guidanceLines(unit.implementation_guidance),
     "",
     t("## Aceptación"),
     ...unit.acceptance.checks.map((check) => `- ${check}`),
