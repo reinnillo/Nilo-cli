@@ -13,6 +13,7 @@ import { terminal, visible } from "#core/terminal";
 import { INITIAL, frame, homeBlocks, keysOf, lasting, press, readTop, runTop } from "#cli/top";
 import { addQuestions, answerHumanGate, humanGatePath } from "#work/human-gate";
 import { liveNow, livePlan } from "#view/project-view";
+import { getWorkItem, listWorkItems } from "#work/work-items";
 import { trackSubagent } from "#runtime/live-subagents";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
@@ -176,7 +177,7 @@ test("quién trabaja sale de los registros, sin contar dos veces a nadie y sin e
   const { root, env } = await fixture(t);
   await trackSubagent({ project: root, input: { hook_event_name: "SubagentStart", session_id: "s-1", agent_id: "a-1", agent_type: "nilo-explore" }, env: { ...env, NILO_ACCOUNT_CLAUDE: "trabajo" } });
   await mkdir(agentPaths(root).delegations, { recursive: true });
-  const delegation = (id, extra) => writeFile(join(agentPaths(root).delegations, `${id}.json`), JSON.stringify({ delegation_id: id, to_role: "developer", work_item_id: "fixture/U-000", objective: "El pago", status: "DISPATCHED", dispatched_at: ago(5), ...extra }));
+  const delegation = (id, extra) => writeFile(join(agentPaths(root).delegations, `${id}.json`), JSON.stringify({ delegation_id: id, to_role: "developer", work_item_id: "fixture/U-000", objective: "El pago", status: "DISPATCHED", dispatched_at: new Date().toISOString(), ...extra }));
   await delegation("d-1", { runtime_agent_id: "a-9" });
   await delegation("d-2", { status: "PREPARED" });
   await delegation("d-3", { agent_ended_at: ago(1) });
@@ -190,6 +191,16 @@ test("quién trabaja sale de los registros, sin contar dos veces a nadie y sin e
   const accounts = Object.fromEntries((await liveNow(root)).agents.map((agent) => [agent.role, agent.account]));
   assert.equal(accounts.auditor, "claude:personal", "la de la delegación");
   assert.equal(accounts.architect, null, "un subagente que nadie anunció no se da por la principal");
+  // Sólo constan lanzados: se enseñan «sin señal», y con su trabajo cerrado, ni eso (VA1, 1.8.2).
+  const signals = async () => (await liveNow(root)).agents.map((agent) => `${agent.role}${agent.stale ? " sin señal" : ""}`).sort();
+  assert.deepEqual(await signals(), ["architect sin señal", "auditor sin señal", "developer", "explore"]);
+  const [{ id: unit }] = await listWorkItems(root);
+  for (const id of ["d-4", "d-5"]) await delegation(id, { to_role: "auditor", work_item_id: unit, runtime_agent_id: `c-${id}` });
+  assert.deepEqual(await signals(), ["auditor sin señal", "auditor sin señal", "developer", "explore"]);
+  const { path, item } = await getWorkItem(root, unit);
+  await writeFile(path, JSON.stringify({ ...item, status: "DONE" }));
+  assert.deepEqual(await signals(), ["developer", "explore"]);
+  await writeFile(path, JSON.stringify(item));
   for (const id of ["d-4", "d-5"]) await delegation(id, { status: "FAILED" });
   assert.equal(view.progress.total, 1);
   const home = homeBlocks(await readTop(root, { env }));

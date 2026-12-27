@@ -220,8 +220,16 @@ test("la delegación del bloque cubre sus units, pide reclamar el bloque y se co
     const { path: unitPath, item } = await getWorkItem(root, unit);
     await writeFile(unitPath, `${JSON.stringify({ ...item, status: "DONE" }, null, 2)}\n`, "utf8");
   }
+  // Una que quedó de otro trabajo ya cerrado se cierra con la primera unit que termina; la de uno abierto, no (VA1, 1.8.2).
+  const suelta = (id, unit) => writeFile(join(path, "..", `${id}.json`), JSON.stringify({ delegation_id: id, to_role: "developer", agent_id: "dev-x", work_item_id: unit, status: "DISPATCHED" }));
+  await suelta("olvidada", units[1]);
+  await suelta("sin-unit", "nadie/U-009");
   assert.equal((await cerradas()).length, 1, "la última unit del bloque la cierra");
   assert.equal(await estado(), "COMPLETED");
+  const resto = async (id) => JSON.parse(await readFile(join(path, "..", `${id}.json`), "utf8"));
+  assert.equal((await resto("olvidada")).status, "COMPLETED");
+  assert.match((await resto("olvidada")).evidence[0], /ya estaba cerrado/);
+  assert.equal((await resto("sin-unit")).status, "DISPATCHED", "de una unit que no se encuentra no se sabe");
 });
 
 // B3 — un auditor juzga el bloque entero; un FAIL devuelve sólo la culpable.

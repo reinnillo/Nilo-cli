@@ -24,7 +24,8 @@ import { t } from "#core/texts";
  * `SubagentStop` no llega si la sesión muere, y de este registro se fían la
  * actualización, `nilo top` y las reservas: por eso un subagente vive si vive su
  * sesión (UP1, 1.8.0). Aquí se decide, y nadie más lo decide. Con la duda sigue
- * vivo: darlo por muerto soltaría su reserva a mitad del trabajo.
+ * vivo: darlo por muerto soltaría su reserva a mitad del trabajo. Lo mismo decide de
+ * quien lleva un encargo (`delegationLife`), lo anuncie su host o no.
  */
 
 /** El único host que anuncia sus subagentes con hooks. */
@@ -97,6 +98,25 @@ async function standing(agents, sessionId, env) {
   const owner = await readOwner(sessionId, env);
   return agents.map((agent) => [agent, lifeOf(agent, owner)]).filter(([, life]) => life !== "ended")
     .map(([agent, life]) => (life === "unknown" ? { ...agent, stale: true } : agent));
+}
+
+/**
+ * Si el agente de un encargo sigue en ello (VA1, 1.8.2): `live`, `ended` o `unknown`, que se enseña «sin señal». Un
+ * encargo sólo prueba que se lanzó; quien da señal es su run, su subagente o su sesión. `registry` es
+ * `allLiveSubagents`, `runs` los que están en marcha por su id y `closed`, `closedWork`: leerlo cuesta y sólo hace
+ * falta cuando nadie más da señal.
+ */
+export async function delegationLife(delegation, { registry, runs, closed, env = process.env }) {
+  if (delegation.status !== "DISPATCHED" || delegation.agent_ended_at) return "ended";
+  if (delegation.external_run) return runs.has(delegation.external_run) ? "live" : "ended";
+  const agent = registry.agents.find((entry) => entry.agent_id === delegation.runtime_agent_id);
+  if (agent) return agent.stale ? "unknown" : "live";
+  if (await closed(delegation)) return "ended";
+  const owner = await readOwner(delegation.session_id, env);
+  const life = lifeOf({ started_at: delegation.relaunched_at ?? delegation.dispatched_at,
+    ...(owner?.host && !owner.ended_at ? { host: owner.host, space: owner.space } : {}) }, owner);
+  // Donde el host anuncia a los suyos, uno que no consta ya no se sabe si sigue; en las demás CLI sólo habla la sesión.
+  return life === "live" && owner.provider === HOST ? "unknown" : life;
 }
 
 async function writeRegistry(path, sessionId, agents) {

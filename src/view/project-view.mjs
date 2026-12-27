@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { sha256 } from "#core/json";
 import { resolveProject } from "#core/paths";
 import { readHarnessConfig } from "#install/install";
-import { listDelegations } from "#agents/delegation-store";
+import { closedWork, listDelegations } from "#agents/delegation-store";
 import { CODE_RUN_STATES, LEGAL_TRANSITIONS, findCodeRun } from "#execution/code-run";
 import { affectedBy, buildWorkspaceGraph, scopeAffected } from "#execution/workspace-graph";
 import { patternsIntersect } from "#execution/code-unit";
@@ -17,7 +17,7 @@ import { memoryStatus } from "#knowledge/memory";
 import { learningStatus } from "#knowledge/memory-learning";
 import { notesView } from "#knowledge/notes";
 import { loadOwnerProfile } from "#governance/owner-profile";
-import { allLiveSubagents } from "#runtime/live-subagents";
+import { allLiveSubagents, delegationLife } from "#runtime/live-subagents";
 import { EXTERNAL_PROVIDERS } from "#agents/external-catalog";
 import { accountKey } from "#agents/external-providers";
 import { externalRunSummary, listExternalRuns, undelivered } from "#agents/external-runs";
@@ -254,13 +254,15 @@ async function exploration(root) {
 const accountOf = (provider, account) => (provider && account ? accountKey(provider, account) : null);
 
 /**
- * Quién trabaja ahora: las delegaciones lanzadas que no han terminado, los runs vivos sin delegación y los subagentes que
- * Nilo no delegó. Cada uno con la cuenta de la que gasta (CU3, 1.7.4): la de su run, la de su delegación o la de su sesión.
+ * Quién trabaja ahora: las delegaciones cuyo agente sigue en ello (`delegationLife`), los runs vivos sin delegación y los
+ * subagentes que Nilo no delegó. Cada uno con la cuenta de la que gasta (CU3, 1.7.4): la de su run, la de su delegación o la de su sesión.
  */
-function workers(delegations, registry, runs) {
-  const open = delegations.filter((delegation) => delegation.status === "DISPATCHED" && !delegation.agent_ended_at);
+async function workers(root, delegations, registry, runs) {
   const live = runs.filter((run) => run.status === "RUNNING");
   const runOf = new Map(live.map((run) => [run.run_id, run]));
+  const closed = (delegation) => closedWork(root, delegation);
+  const lives = await Promise.all(delegations.map(async (delegation) => ({ delegation, life: await delegationLife(delegation, { registry, runs: runOf, closed }) })));
+  const open = lives.filter(({ life }) => life !== "ended").map(({ delegation, life }) => ({ ...delegation, stale: life === "unknown" }));
   const agentOf = new Map(registry.agents.map((agent) => [agent.agent_id, agent]));
   const spends = (delegation) => {
     const run = runOf.get(delegation.external_run); const agent = agentOf.get(delegation.runtime_agent_id);
@@ -268,7 +270,7 @@ function workers(delegations, registry, runs) {
   };
   const known = new Set(open.flatMap((delegation) => [delegation.runtime_agent_id, delegation.external_run]));
   return [...open.map((delegation) => ({ role: delegation.to_role, target: delegation.work_item_id ?? delegation.block ?? delegation.planning_context ?? null, objective: delegation.objective ?? null,
-    provider: runOf.get(delegation.external_run)?.provider ?? delegation.executor?.provider ?? null, account: spends(delegation), model: delegation.model ?? null, since: delegation.dispatched_at ?? null, stale: false })),
+    provider: runOf.get(delegation.external_run)?.provider ?? delegation.executor?.provider ?? null, account: spends(delegation), model: delegation.model ?? null, since: delegation.dispatched_at ?? null, stale: delegation.stale })),
   ...live.filter((run) => !known.has(run.run_id)).map((run) => ({ role: run.role_run?.role ?? null, target: run.work_item_id ?? run.initiative_id ?? null, objective: null, provider: run.provider, account: accountOf(run.provider, run.account),
     model: run.model ?? null, since: run.started_at ?? null, stale: false })),
   ...registry.agents.filter((agent) => !known.has(agent.agent_id)).map((agent) => ({ role: agent.role ?? null, target: null, objective: null, provider: agent.provider ?? null, account: accountOf(agent.provider, agent.account), model: null,
@@ -285,7 +287,7 @@ export async function liveNow(project = ".") {
   const root = await resolveProject(project);
   const [name, delegations, registry, runs, gateView] = await Promise.all([projectName(root), listDelegations(root, { includeArchived: false }), allLiveSubagents(root),
     listExternalRuns(root, {}, { includeArchived: false }), pendingGate(root)]);
-  return { project: name, root, agents: workers(delegations, registry, runs), gate: gateView };
+  return { project: name, root, agents: await workers(root, delegations, registry, runs), gate: gateView };
 }
 
 export async function livePlan(project = ".") {
@@ -313,7 +315,7 @@ export async function projectView(project = ".", { now = new Date() } = {}) {
       // Por qué espera cada cosa y lo que puede empezar a la vez (F1, 1.8.0): lo decide `next`; aquí sólo se junta para enseñarlo.
       waits: ownerWaits(next.waits), together: (next.launch?.units ?? []).filter((entry) => !entry.actor && entry.unit !== next.active?.unit_id).map(({ unit, role = null }) => ({ unit, role })),
       blocks: next.blocks ?? [], live: registry.agents, live_pending_review: registry.pending_review,
-      workers: workers(delegations, registry, await listExternalRuns(root, {}, { includeArchived: false })), signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
+      workers: await workers(root, delegations, registry, await listExternalRuns(root, {}, { includeArchived: false })), signals: { blockers: (next.blockers ?? []).length, human_gate: gateView.pending,
         deploy: deployOutcome(deploy) } },
     flow: flow(workView, next.active),
     work: workView,

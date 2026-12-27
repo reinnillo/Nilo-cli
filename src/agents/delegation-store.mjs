@@ -7,6 +7,7 @@ import { t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
+import { unitLocation } from "#work/unit-storage";
 import { withLock } from "#core/lock";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
@@ -331,26 +332,39 @@ export async function settleCycleDelegations(root, unitId, { evidence = [], cont
 }
 
 /**
- * Cierra las delegaciones que una unit dejó abiertas al llegar a `DONE`.
+ * Si el trabajo de una delegación ya se cerró: consta cerrada cada una de sus units. Una unit que no se encuentra no lo
+ * dice, ni la delegación de un plan, que no tiene ninguna. `closing` es la que está cerrando quien pregunta.
+ */
+export async function closedWork(root, delegation, { closing = null } = {}) {
+  const units = [delegation.work_item_id, ...(delegation.work_item_ids ?? [])].filter(Boolean);
+  for (const id of units.filter((unit) => unit !== closing)) {
+    const status = (await unitLocation(root, id, { archived: true }))?.item.status;
+    if (!status || isOpenStatus(status)) return false;
+  }
+  return units.length > 0;
+}
+
+/**
+ * Cierra las delegaciones que una unit dejó abiertas al llegar a `DONE`, y las que quedaran de trabajo ya cerrado
+ * (VA1, 1.8.2): una de antes, o cuyo final nadie anotó, no la cerraba nadie.
  *
  * La del rol que implementa no puede cerrarse antes, porque `requireRoundActor`
  * exige DISPATCHED en cada ronda y un FAIL se la devuelve; el cierre de la unit
  * es el primer momento en que ninguna ronda posterior puede necesitarla. Las del
  * planner no se barren aquí: cuelgan de un `planning_context`, no de una unit.
+ * La de un bloque sigue abierta mientras quede una unit suya sin cerrar: la
+ * siguiente auditoría del bloque la necesita.
  */
 export async function completeUnitDelegations({ project = ".", id, evidence = [] } = {}) {
   assertString(id, "id");
   const root = await resolveProject(project);
-  const completed = [];
-  for (const delegation of await listDelegations(root, { includeArchived: false })) {
-    if (!delegationCovers(delegation, id) || delegation.status !== "DISPATCHED") continue;
-    // La de un bloque sigue abierta mientras quede una unit suya sin cerrar: la
-    // siguiente auditoría del bloque la necesita.
-    const others = (delegation.work_item_ids ?? []).filter((unit) => unit !== id);
-    let open = false;
-    for (const unit of others) if (isOpenStatus((await getWorkItem(root, unit)).item.status)) open = true;
-    if (open) continue;
-    completed.push(await completeDelegation({ project: root, delegationId: delegation.delegation_id, outcome: "COMPLETED", evidence }));
-  }
-  return completed;
+  return withLock(harnessPaths(root).locks, "control", async () => {
+    const completed = [];
+    for (const delegation of await listDelegations(root, { includeArchived: false })) {
+      if (delegation.status !== "DISPATCHED" || !(await closedWork(root, delegation, { closing: id }))) continue;
+      completed.push(await writeCompletion(root, delegation, { outcome: "COMPLETED",
+        evidence: delegationCovers(delegation, id) ? evidence : [...(delegation.evidence ?? []), t("su trabajo ya estaba cerrado y nadie había anotado su final")] }));
+    }
+    return completed;
+  });
 }

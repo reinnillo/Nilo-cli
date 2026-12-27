@@ -599,5 +599,6 @@
  "Nilo no pudo mirar si la memoria puede mejorar: {0}. Repítelo con nilo memory:learn:run.": "Nilo could not check whether memory can improve: {0}. Run it again with nilo memory:learn:run.",
  "la mejora de la memoria": "memory improvement",
  "la delegación {0} no está preparada: terminó {1}{2}. Para encargarlo otra vez: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}": "delegation {0} is not prepared: it ended {1}{2}. To assign it again: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}",
- "la sustituye {0}, del mismo agente": "replaced by {0}, from the same agent"
+ "la sustituye {0}, del mismo agente": "replaced by {0}, from the same agent",
+ "su trabajo ya estaba cerrado y nadie había anotado su final": "its work was already closed and nobody had recorded its end"
 }

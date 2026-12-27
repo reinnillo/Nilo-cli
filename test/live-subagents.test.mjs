@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { release, tmpdir } from "node:os";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
-import { allLiveSubagents, liveSubagents, liveSubagentsPath, retireSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
+import { allLiveSubagents, delegationLife, liveSubagents, liveSubagentsPath, retireSubagents, subagentRole, trackSubagent } from "#runtime/live-subagents";
 import { autonomyHook } from "#agents/relay";
 import { endOwner, openOwner, readOwner } from "#core/process-owners";
 import { pidSpace } from "#core/process-records";
@@ -133,6 +133,41 @@ test("UP1: el fin de la sesión se lleva a sus subagentes; con /clear siguen, po
   assert.deepEqual(await alive(data.root), ["a-1:developer"]);
   await fin("prompt_input_exit");
   assert.deepEqual(JSON.parse(await readFile(liveSubagentsPath(data.root, SESSION), "utf8")).agents, []);
+});
+
+test("VA1: un encargo cuenta mientras su run, su subagente o su sesión den señal, y no por constar lanzado", async (t) => {
+  const data = await fixture("encargos"); t.after(data.cleanup);
+  const space = pidSpace();
+  await registrados(data.root, "claude-abierta", { "a-vivo": { host: yo(), space } });
+  await registrados(data.root, "claude-anterior", { "a-anterior": {} });
+  await openOwner({ id: "claude-abierta", kind: "session", root: data.root, provider: "claude", host: yo() });
+  for (const id of ["codex-abierta", "codex-sin-programa", "codex-terminada", "codex-con-clear"]) await openOwner({ id, kind: "session", root: data.root, provider: "codex", host: id === "codex-sin-programa" ? null : yo() });
+  await openOwner({ id: "codex-muerta", kind: "session", root: data.root, provider: "codex", host: await muerto() });
+  await endOwner("codex-terminada");
+  await endOwner("codex-con-clear", process.env, { programOpen: true });
+  const registry = await allLiveSubagents(data.root);
+  const vida = (fields, cerrado = false) => delegationLife({ status: "DISPATCHED", work_item_id: "i/U-001", dispatched_at: new Date(Date.now() - 60_000).toISOString(), ...fields },
+    { registry, runs: new Map([["run-vivo", {}]]), closed: async () => cerrado });
+  for (const [quien, fields, esperado, cerrado] of [
+    ["su run sigue", { external_run: "run-vivo", runtime_agent_id: "run-vivo" }, "live"],
+    ["su run terminó", { external_run: "run-acabado", runtime_agent_id: "run-acabado", session_id: "claude-abierta" }, "ended"],
+    ["su subagente está anunciado", { runtime_agent_id: "a-vivo", session_id: "claude-abierta" }, "live"],
+    ["anunciado, aunque su trabajo se cerrara", { runtime_agent_id: "a-vivo", session_id: "claude-abierta" }, "live", true],
+    ["de un Nilo que no guardaba quién lo llevaba", { runtime_agent_id: "a-anterior" }, "unknown"],
+    ["Claude, que lo habría anunciado", { runtime_agent_id: "a-otro", session_id: "claude-abierta" }, "unknown"],
+    ["Codex con su sesión abierta", { runtime_agent_id: "c-1", session_id: "codex-abierta" }, "live"],
+    ["Codex sin saber su programa", { runtime_agent_id: "c-1", session_id: "codex-sin-programa" }, "live"],
+    ["Codex tras /clear", { runtime_agent_id: "c-1", session_id: "codex-con-clear" }, "live"],
+    ["Codex que dijo que terminó", { runtime_agent_id: "c-1", session_id: "codex-terminada" }, "ended"],
+    ["Codex que murió sin decirlo", { runtime_agent_id: "c-1", session_id: "codex-muerta" }, "ended"],
+    ["relanzado en una sesión abierta", { dispatched_at: "2020-01-01T00:00:00.000Z", relaunched_at: new Date().toISOString(), session_id: "codex-sin-programa" }, "live"],
+    ["una sesión que no consta", { runtime_agent_id: "c-1", session_id: "de-septiembre" }, "unknown"],
+    ["una que no consta, con su trabajo cerrado", { runtime_agent_id: "c-1", session_id: "de-septiembre" }, "ended", true],
+    ["su final está anotado", { agent_ended_at: new Date().toISOString(), session_id: "codex-abierta" }, "ended"],
+    ["sin lanzar", { status: "PREPARED", session_id: "codex-abierta" }, "ended"],
+  ]) assert.equal(await vida(fields, cerrado), esperado, quien);
+  // Nadie sigue desde antes de que arrancara el equipo; en WSL no se sabe cuándo arrancó Windows.
+  assert.equal(await vida({ dispatched_at: "2020-01-01T00:00:00.000Z", session_id: "de-septiembre" }), /microsoft/i.test(release()) ? "unknown" : "ended");
 });
 
 test("la integración registra SubagentStart, SubagentStop y SessionStart en el mismo hook, que nunca bloquea", async (t) => {
