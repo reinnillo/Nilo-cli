@@ -694,6 +694,15 @@ que toma un subagente nativo de Codex a su `agent_id`, como en Claude: el gate
 lo exige. Las credenciales del run no son un hook en Codex: salen de su entorno
 (`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
 
+Codex espera a los hooks en cada orden, y en Windows abre un PowerShell para
+cada uno. Desde 1.8.6 hay uno antes y uno después: el de antes lleva el mismo
+filtro que en Claude Code y no arranca Nilo si la orden no le concierne (un
+parche se mira siempre), y el de después liga la reserva, entrega el manual y
+dice cómo seguir si el encierro frenó a git, en un solo proceso. Medido el
+2026-12-30 con Codex 0.180.0 y un modelo falso, siete veces `echo hola`: 0,7 s por
+orden sin Nilo, 3,0 s con 1.8.5 y 2,0 s con 1.8.6. De lo que queda, 1,1 s son los
+dos arranques de PowerShell.
+
 Cada host limita además lo que puede durar un hook. Codex recorta `SessionEnd` e
 `Interrupt` a 3 segundos y avisa al abrir si la configuración pide más
 (contrastado en el código de Codex CLI 0.180.0). Desde 1.7.1 ese máximo está en

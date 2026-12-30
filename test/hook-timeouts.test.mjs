@@ -56,7 +56,7 @@ test("CX1: ningún hook instalado pide más de lo que su host deja a ese evento;
     }
   }
   // Exactamente el máximo: Codex calcula con el plazo recortado la huella que se aprueba en /hooks, y otro valor obligaría a aprobar de nuevo.
-  assert.deepEqual(codex, { "SessionStart codex-session-hook.mjs": 30, "PreToolUse codex-tool-gate.mjs": 30, "PostToolUse claude-claim-hook.mjs": 30, "PostToolUse codex-after-hook.mjs": 10,
+  assert.deepEqual(codex, { "SessionStart codex-session-hook.mjs": 30, "PreToolUse codex-tool-gate.mjs": 30, "PostToolUse codex-after-hook.mjs": 30,
     "PermissionRequest codex-permission-hook.mjs": 10, "SubagentStart codex-subagent-hook.mjs": 30, "SubagentStop codex-subagent-hook.mjs": 30, "SessionStart claude-context-hook.mjs": 23, "UserPromptSubmit claude-context-hook.mjs": 23,
     "UserPromptSubmit codex-autonomy-hook.mjs": 15, "Stop codex-autonomy-hook.mjs": 15, "Stop codex-usage-hook.mjs": 30,
     "SessionEnd codex-autonomy-hook.mjs": CODEX_SESSION_END_SECONDS });

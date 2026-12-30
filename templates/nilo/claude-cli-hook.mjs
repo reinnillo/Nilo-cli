@@ -49,7 +49,9 @@ const OWN = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 // Un hook que corre en cada herramienta sólo arranca la CLI si el comando le concierne.
 const agent = Boolean(input.agent_id || (process.env["{{NILO_EXTERNAL_ENV}}"] && process.env["{{NILO_ROLE_AGENT_ENV}}"]));
 const MATCH = agent ? String.raw`{{NILO_MATCH_AGENT}}` : String.raw`{{NILO_MATCH}}`;
-if (MATCH && !new RegExp(MATCH).test(String(input.tool_input?.command ?? input.tool_input?.file_path ?? ""))) process.exit(0);
+const TOUCHED = String(input.tool_input?.command ?? input.tool_input?.file_path ?? "");
+// Un parche (Codex) escribe ficheros, diga lo que diga su texto: se mira siempre.
+if (MATCH && !TOUCHED.includes("*** Begin Patch") && !new RegExp(MATCH).test(TOUCHED)) process.exit(0);
 
 // Ruta absoluta al CLI que generó este hook, fijada en el sync.
 const result = await new Promise((resolve) => {

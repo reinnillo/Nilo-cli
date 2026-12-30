@@ -44,6 +44,10 @@ import { SHELL_MATCHER, shellRules } from "#agents/shell-tools";
 // propio hook y acumulara una copia por ejecución.
 const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
 const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_FILTER}`;
+/** Y en el run de un agente, también el Git que muta y quitarse sus protecciones. */
+const AGENT_CONCERNS = `\\bgit\\b|${CONCERNS}|\\b(${PROTECTION_COMMANDS.join("|")})\\b`;
+/** Una orden de Nilo: el binario o la ruta a su programa. */
+const NILO_ORDER = "\\bnilo(?:\\.mjs|\\.cmd)?\\b";
 /** Lo que toda sesión de Nilo tiene negado: trabajar sobre otra máquina (X1, 22.0.0) y abrir claves de producción (PX1, 1.8.0). */
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
 /** La que pusieron versiones anteriores y ya cubre `*.key` (SE1, 1.8.5): se quita con las de Nilo. */
@@ -85,10 +89,9 @@ const HOOKS = Object.freeze([
   { event: "PreToolUse", handler: "credentials", matcher: SHELL_MATCHER, providers: CLAUDE },
   // Identidad Git (G3): antes de git commit, git push y gh.
   { event: "PreToolUse", handler: "git", matcher: SHELL_MATCHER, providers: CLAUDE },
-  // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id. En los dos hosts
-  // (RS1, 1.3.0): el gate de Codex (K2) exige el vínculo, y sin este hook un subagente nativo de Codex no
-  // podía escribir en su propia reserva.
-  { event: "PostToolUse", handler: "claim", matcher: SHELL_MATCHER, providers: BOTH },
+  // Reservas (9.0.0): el claim que un subagente toma con `nilo claim` se liga a su agent_id. En Codex (RS1, 1.3.0) lo hace el
+  // único hook de después de cada herramienta (HK3, 1.8.6): cada proceso más lo espera el agente en cada orden.
+  { event: "PostToolUse", handler: "claim", matcher: SHELL_MATCHER, providers: CLAUDE },
   // La nota que Claude guarda con sus herramientas en la memoria del proyecto (ME1, 1.8.2): el gate la comprobó antes; aquí
   // Nilo la hace suya y rehace el índice.
   { event: "PostToolUse", handler: "memory", matcher: "Edit|Write", providers: CLAUDE },
@@ -164,7 +167,7 @@ const HOOK_GUARANTEES = Object.freeze({
   subagent: { handlers: ["subagent", "codexSubagent"], description: t("registro de subagentes vivos y sus métricas") },
   usage: { handlers: ["usage", "codexUsage"], description: t("consumo de la sesión principal en el registro de consumo, al terminar cada turno") },
   limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
-  claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
+  claim: { handlers: ["claim", "codexAfter"], description: t("claim ligado al agent_id del subagente que lo toma") },
   memory: { handlers: ["memory"], description: t("la nota que el agente guarda con sus herramientas pasa a la memoria del proyecto") },
   manual: { handlers: ["page", "codexAfter"], description: t("páginas del manual que llegan solas al ejecutar una orden o tocar un fichero") },
   credentials: { handlers: ["credentials", "codexTool"], description: t("credenciales completadas desde el claim de quien llama") },
@@ -210,13 +213,13 @@ export const HANDLERS = Object.freeze({
   // La misma decisión que en Codex (PX2, 1.8.0): `match` y `matchAgent` sólo evitan arrancar la CLI en lo que no le concierne,
   // y en el run de un agente le concierne también el Git que muta y quitarse sus protecciones.
   git: { file: "claude-git-guard.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "claude"], timeout: 30,
-    match: CONCERNS, matchAgent: `\\bgit\\b|${CONCERNS}|\\b(${PROTECTION_COMMANDS.join("|")})\\b` },
+    match: CONCERNS, matchAgent: AGENT_CONCERNS },
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   memory: { file: "claude-memory-hook.mjs", template: "claude-cli-hook.mjs", command: "memory:hook", match: "(^|[\\\\/])\\.Nilo[\\\\/]memory[\\\\/][^\\\\/]+\\.md$", timeout: 30 },
   // Corre en cada herramienta: decide en su propio proceso, sin arrancar la CLI.
   page: { file: "claude-page-hook.mjs", template: "claude-page-hook.mjs", module: "memory-touch", call: "touchHook", timeout: 10 },
   codexPermission: { file: "codex-permission-hook.mjs", template: "claude-page-hook.mjs", module: "codex-permission", call: "permissionRequest", timeout: 10 },
-  codexAfter: { file: "codex-after-hook.mjs", template: "claude-page-hook.mjs", module: "codex-after", call: "afterTool", timeout: 10 },
+  codexAfter: { file: "codex-after-hook.mjs", template: "claude-page-hook.mjs", module: "codex-after", call: "afterTool", timeout: 30 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -230,7 +233,9 @@ export const HANDLERS = Object.freeze({
   codexUsage: { file: "codex-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
   failure: { file: "claude-failure-hook.mjs", template: "claude-cli-hook.mjs", command: "session:failure:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   // Protección (K2, 22.8.0): actúa también, y sobre todo, en el run de un rol.
-  codexTool: { file: "codex-tool-gate.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "codex"], timeout: 30 },
+  codexTool: { file: "codex-tool-gate.mjs", template: "claude-cli-hook.mjs", command: "tool:gate", args: ["--host", "codex"], timeout: 30,
+    // El filtro de Claude (HK3, 1.8.6) y las órdenes de Nilo, que aquí completa el mismo hook. Un parche se mira siempre.
+    match: `${NILO_ORDER}|${CONCERNS}`, matchAgent: `${NILO_ORDER}|${AGENT_CONCERNS}` },
   // No es un hook: la statusline recibe la ventana y el uso reales del modelo,
   // que ningún hook recibe, y los deja para `next`.
   statusline: { file: "claude-statusline.mjs", template: "claude-statusline.mjs" },
