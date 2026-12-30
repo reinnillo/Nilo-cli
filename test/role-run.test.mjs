@@ -11,6 +11,7 @@ import { providerStatePath } from "#agents/external-providers";
 import { createDelegation, declareSubagentCapability, startAgentSession } from "#agents/agents";
 import { readExternalRun, writeExternalRun } from "#agents/external-runs";
 import { startRoleRun, superviseExternalRun } from "#agents/external-agents";
+import { projectRoleProfile } from "#agents/model-profile";
 import { credentialsHook } from "#agents/caller-identity";
 import { claimHook, claimWorkItem } from "#work/claims";
 import { writeDecision } from "#work/reservations";
@@ -63,6 +64,36 @@ test("delegation:add lanza el developer en la otra CLI: run ligado a la delegaci
   assert.deepEqual(run.command.slice(-2), ["--model", "sonnet"]);
   const settings = JSON.parse(await readFile(join(data.root, run.command[run.command.indexOf("--settings") + 1]), "utf8"));
   assert.equal(settings.effortLevel, "medium");
+});
+
+test("EN7: un rol de Claude lanzado desde el encierro del chat trabaja sin preguntar, también reanudado; fuera, como siempre", async (t) => {
+  const data = await fixture(t);
+  const roleProfile = await projectRoleProfile(data.root, "claude", "developer", { risk: "low" });
+  const lanza = async (delegationId, walled) => {
+    const delegation = { delegation_id: delegationId, session_id: data.session.session_id, work_item_id: "UNIT-ROL", to_role: "developer", agent_id: "dev-chat", launch_prompt: "Trabaja la unit" };
+    const { run_id: runId } = await startRoleRun(data.root, delegation, { provider: "claude", roleProfile, supervise: async () => {}, walled });
+    const run = await readExternalRun(data.root, runId);
+    return { run, settings: JSON.parse(await readFile(join(data.root, run.command[run.command.indexOf("--settings") + 1]), "utf8")) };
+  };
+  const dentro = await lanza("D-MURO", true);
+  assert.equal(dentro.run.confinement, "chat-wall");
+  const { allow, deny } = dentro.settings.permissions;
+  for (const tool of ["Bash", "Read", "Edit", "Write"]) assert.ok(allow.includes(tool), tool);
+  assert.ok(!allow.includes("Agent") && deny.includes("Agent") && deny.includes("Task"), "un rol no encarga trabajo a otros");
+  assert.ok(deny.includes("Read(**/.env)") && deny.includes("Read(**/id_ed25519)"), "los ficheros con claves siguen negados");
+  assert.deepEqual([dentro.settings.autoMemoryEnabled, dentro.settings.effortLevel], [false, "medium"]);
+  // La sesión del chat recibe lo mismo, y además puede delegar: un solo dueño de las reglas.
+  const { chatPermissions } = await import("#chat/provider-lines");
+  assert.deepEqual(chatPermissions(true), { allow: [...allow, "Agent"], deny: deny.filter((rule) => !["Agent", "Task"].includes(rule)) });
+  // Se cortó con su conversación: el que la continúa también las lleva.
+  await writeExternalRun(data.root, { ...dentro.run, status: "INTERRUPTED", finished_at: new Date().toISOString() });
+  const reanudado = await lanza("D-MURO", true);
+  assert.equal(reanudado.run.resumed_from, dentro.run.run_id);
+  assert.ok(reanudado.run.command.includes("--resume"));
+  assert.deepEqual(reanudado.settings.permissions, dentro.settings.permissions);
+  const fuera = await lanza("D-FUERA", false);
+  assert.equal(fuera.settings.permissions, undefined);
+  assert.equal(fuera.run.confinement, "nilo-hooks");
 });
 
 test("el supervisor corre la CLI con la identidad de la delegación y la cierra con su consumo una vez, con rol y delegación (E2)", async (t) => {

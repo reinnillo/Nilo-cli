@@ -1,5 +1,6 @@
 import { INSPECT_DENY } from "#autonomy/unattended";
 import { SECRET_RULES } from "#chat/secrets";
+import { walledPermissions } from "#chat/walled-rules";
 import { t, toOwner } from "#core/texts";
 
 /**
@@ -45,15 +46,8 @@ function unwrap(command) {
 const text = (value) => (typeof value === "string" && value.trim() ? [{ kind: "text", text: value }] : []);
 const attached = (prompt, images) => (images.length ? t`${prompt}\n\nImágenes que manda el propietario, para que las abras: ${images.join(", ")}` : prompt);
 
-/**
- * Las reglas de Claude en un turno. Encerrado, no se le pregunta nada: el límite es el
- * encierro. Los ficheros con claves se niegan a sus herramientas de lectura, que es una
- * regla y no un muro: el muro los tapa (EV1, 1.8.0). Sin encierro, sólo consulta.
- */
-export const chatPermissions = (walled) => (walled ? {
-  allow: ["Bash", "Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Agent", "Skill", "TodoWrite"],
-  deny: [...SECRET_RULES],
-} : { deny: [...INSPECT_DENY, ...SECRET_RULES] });
+/** Las reglas de Claude en un turno: encerrado, las del encierro (`#chat/walled-rules`); sin él, sólo consulta. */
+export const chatPermissions = (walled) => (walled ? walledPermissions({ delegates: true }) : { deny: [...INSPECT_DENY, ...SECRET_RULES] });
 
 export const CHAT_LINES = Object.freeze({
   claude: Object.freeze({

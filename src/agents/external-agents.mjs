@@ -740,7 +740,7 @@ const ROLE_RUN_MINUTES = 120;
  * lo trata como tal (`ROLE_AGENT_ENV`). Un run anterior de esa delegación que se
  * cortó con su sesión del proveedor se reanuda en vez de rehacerse (K4).
  */
-export async function startRoleRun(root, delegation, { provider, roleProfile, env = process.env, supervise = detachSupervisor } = {}) {
+export async function startRoleRun(root, delegation, { provider, roleProfile, env = process.env, supervise = detachSupervisor, walled = insideWall() } = {}) {
   const agent = externalAgent(provider);
   if (!agent.roleRuns?.verified) throw new Error(t`ROLE-RUN-UNSUPPORTED: ${agent.name} no ejecuta roles: ${agent.roleRuns?.why ?? t("su invocación de rol no está contrastada")}`);
   // La cuenta que eligió el reparto (MC6, 1.7.3). La conversación cortada es de su cuenta: otra no la puede reanudar.
@@ -752,13 +752,13 @@ export async function startRoleRun(root, delegation, { provider, roleProfile, en
   const runDirectory = externalRunDirectory(root, runId);
   await mkdir(join(runDirectory, "out"), { recursive: true });
   const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
-  const settings = join(runDirectory, "settings.json");
-  await writeFile(settings, `${JSON.stringify({ ...agent.roleRuns.settings, ...launch.settings }, null, 2)}\n`, "utf8");
   const session = previous?.provider_session ?? (agent.output?.session === "assigned" ? randomUUID() : null);
   const build = previous ? agent.roleRuns.resume : agent.roleRuns.args;
   // El aislamiento del run (K3, 22.8.0): el que el propietario configuró en su CLI, o el sandbox si el proyecto lo pide.
-  const { restricted, ...confinement } = await roleConfinement(root, agent.name);
-  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, walled: confinement.confinement === CHAT_WALL, role: delegation.to_role }), ...launch.args];
+  const { restricted, ...confinement } = await roleConfinement(root, agent.name, { walled });
+  const settings = join(runDirectory, "settings.json");
+  await writeFile(settings, `${JSON.stringify({ ...agent.roleRuns.settings, ...launch.settings, ...(walled ? agent.roleRuns.walled : {}) }, null, 2)}\n`, "utf8");
+  const args = [...build({ session, settings: relativeToRoot(root, settings), restricted, walled, role: delegation.to_role }), ...launch.args];
   const unsafe = args.find((value) => !SAFE_ARGUMENT.test(value));
   if (unsafe !== undefined) throw new Error(t`EXTERNAL-ARGUMENT-UNSAFE: ${JSON.stringify(unsafe)} no puede ir en la línea de comandos de ${agent.command}`);
   const now = new Date().toISOString();

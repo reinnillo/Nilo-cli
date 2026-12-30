@@ -1,4 +1,5 @@
 import { EXTERNAL_CAPABILITIES } from "#agents/external-capabilities";
+import { walledPermissions } from "#chat/walled-rules";
 import { t } from "#core/texts";
 
 /**
@@ -34,7 +35,8 @@ import { t } from "#core/texts";
  *   que corre sin él cuando ese sandbox no arranca en la máquina; sólo se usa
  *   con la autorización del propietario (`ensureUnconfinedConsent`).
  * - `roleRuns.settings` (ME1, 1.8.2): los ajustes con que corre todo rol; Claude lleva apagada su memoria
- *   automática, porque la del proyecto ya va en el encargo.
+ *   automática, porque la del proyecto ya va en el encargo. `walled` (EN7, 1.8.4): los que se añaden dentro del encierro
+ *   del chat, donde el límite es el muro y nadie puede aprobar nada; Codex lo recibe en sus argumentos.
  * - `roleRuns.disable` (RD7, 1.6.0): las funciones de la CLI que el run de
  *   cada rol apaga al lanzarse, con la versión con que se contrastaron.
  * - `resume` (K4, 21.3.0): los argumentos que continúan la sesión de un run
@@ -95,7 +97,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // Ejecuta un rol (E1/E2, 22.5.0) con la protección de Nilo: `claude -p` corre los hooks del proyecto (gate de escritura,
     // guarda de Git, claim y credenciales; los de orquestación no actúan con NILO_EXTERNAL_RUN). Contrastado con 2.1.330.
     roleRuns: Object.freeze({ verified: "2.1.330", protection: Object.freeze(["write", "git", "claim", "credentials"]),
-      settings: Object.freeze({ autoMemoryEnabled: false }),
+      settings: Object.freeze({ autoMemoryEnabled: false }), walled: Object.freeze({ permissions: walledPermissions() }),
       args: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--session-id", session, "--settings", settings],
       resume: ({ session, settings }) => ["-p", "--output-format", "json", "--permission-mode", "acceptEdits", "--resume", session, "--settings", settings] }),
     // Una pregunta suelta de Nilo, sin proyecto ni sesión que guardar (ME7, 1.8.2).
