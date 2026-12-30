@@ -583,9 +583,11 @@ Desde 15.0.0 el contexto no corta nada. Hasta 14.x, al 30 % de la ventana real u
 hook negaba las herramientas de la sesión principal, el mensaje del propietario se
 retenía y el trabajo pasaba a un relevo en segundo plano (`claude --bg`, `codex
 exec`) que recibía `HANDOFF.md`. Era un corte por un estado que ya vive fuera del
-chat: la compactación es la del proveedor, el hook de contexto mete `next` en el
-resumen (PreCompact) y lo reinyecta al reabrir tras compactar (SessionStart), así
-que la sesión sigue en el mismo sitio. `HANDOFF.md` se escribe sólo al pedirlo
+chat: la compactación es la del proveedor y el hook de contexto reinyecta `next`
+al reabrir tras compactar (SessionStart), en Claude Code y en Codex, así que la
+sesión sigue en el mismo sitio. En Claude Code, `PreCompact` pide además que el
+resumen guarde lo que Nilo no tiene: lo que el propietario decidió sin registrar
+y lo que ya se probó sin éxito. `HANDOFF.md` se escribe sólo al pedirlo
 (`nilo generate --handoff`) y `nilo context` lo calcula en el momento.
 
 Al terminar cada turno, el hook Stop (`autonomy:hook`) pide `next`. Sin trabajo en

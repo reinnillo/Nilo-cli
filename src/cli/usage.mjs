@@ -53,7 +53,8 @@ Uso:
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
     en /hooks (otra vez si cambian). .codex/rules/nilo.rules (tambien en el .gitignore) deja correr las ordenes de
     Nilo fuera del encierro de Codex, como en Claude Code. En Codex el PreToolUse protege escritura y Git; la identidad y credenciales
-    de un run de rol salen de su entorno. No hay reanclaje por turno ni registro equivalente de subagentes.
+    de un run de rol salen de su entorno. El estado llega al abrir, tras compactar y, si cambio, en cada mensaje.
+    No hay registro equivalente de subagentes.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
   nilo report [--project PATH]

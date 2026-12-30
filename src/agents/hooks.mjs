@@ -53,8 +53,8 @@ const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|in
 /**
  * Qué se reancla y qué se vigila.
  *
- * `SessionStart` cubre también el `/clear`, y `PreCompact` mete el estado en el
- * resumen que la compactación va a conservar. `PreToolUse` sobre las
+ * `SessionStart` cubre también el `/clear` y la conversación recién compactada, y
+ * `PreCompact` pide que el resumen guarde lo que Nilo no tiene. `PreToolUse` sobre las
  * herramientas de escritura consulta el write_set en el momento del edit, no
  * después. El matcher de PreCompact acepta "manual"/"auto": sin matcher aplica a
  * los dos, que es lo que se quiere.
@@ -69,8 +69,9 @@ const HOOKS = Object.freeze([
   // La sesión del orchestrator (S1, 14.0.0): la abre el hook con su session_id, sin session:start.
   { event: "SessionStart", handler: "session", providers: CLAUDE },
   { event: "SessionStart", handler: "codexSession", providers: CODEX },
-  { event: "SessionStart", handler: "context", providers: CLAUDE },
-  { event: "UserPromptSubmit", handler: "context", providers: CLAUDE },
+  // El estado, en los dos (HK1, 1.8.6): hasta 1.8.5 Codex abría con su sesión y la memoria, y pedía el paso a mano.
+  { event: "SessionStart", handler: "context", providers: BOTH },
+  { event: "UserPromptSubmit", handler: "context", providers: BOTH },
   { event: "PreCompact", handler: "context", providers: CLAUDE },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // La misma protección en Codex (K2, 22.8.0): sus ediciones (apply_patch) por el gate de reservas y su shell por la guarda
@@ -155,7 +156,7 @@ export const HOST_EVENTS = Object.freeze({
  */
 const HOOK_GUARANTEES = Object.freeze({
   session: { handlers: ["session", "codexSession"], description: t("sesión del orchestrator abierta con el session_id del host") },
-  context: { handlers: ["context"], description: t("reanclaje de next al abrir, en cada turno, al compactar y al volver un subagente") },
+  context: { handlers: ["context"], description: t("reanclaje de next al abrir, tras compactar y en cada turno; en Claude Code, también al volver un subagente") },
   autonomy: { handlers: ["autonomy", "codexAutonomy"], description: t("presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión") },
   subagent: { handlers: ["subagent"], description: t("registro de subagentes vivos y sus métricas") },
   usage: { handlers: ["usage", "codexUsage"], description: t("consumo de la sesión principal en el registro de consumo, al terminar cada turno") },
@@ -190,6 +191,9 @@ export function providerGuarantees(provider) {
  */
 export const NEXT_TIME_BUDGET_MS = 10_000;
 
+/** Lo que el hook de contexto espera al abrir a que conste la sesión, que abre otro hook a la vez (HK1, 1.8.6). */
+const SESSION_WAIT_MS = 8_000;
+
 /**
  * Cada handler con su plantilla. `orchestration` marca los que hacen de la sesión
  * el orchestrator (abrir su sesión, reanclarla en `next`, decidir si sigue,
@@ -198,7 +202,7 @@ export const NEXT_TIME_BUDGET_MS = 10_000;
  * cargaría. Los de protección (write gate, git guard, claim, credenciales) sí.
  */
 export const HANDLERS = Object.freeze({
-  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
+  context: { file: "claude-context-hook.mjs", template: "claude-context-hook.mjs", timeout: Math.ceil((NEXT_TIME_BUDGET_MS + SESSION_WAIT_MS) / 1000) + 5, orchestration: true },
   write: { file: "claude-write-gate.mjs", template: "claude-write-gate.mjs" },
   // La misma decisión que en Codex (PX2, 1.8.0): `match` y `matchAgent` sólo evitan arrancar la CLI en lo que no le concierne,
   // y en el run de un agente le concierne también el Git que muta y quitarse sus protecciones.
@@ -570,7 +574,7 @@ async function renderHandlers(root) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
       content: template.replaceAll("{{NILO_ROOT}}", () => SESSION_ROOT).replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_MODULE}}", definition.module ?? "").replaceAll("{{NILO_CALL}}", definition.call ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
-        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
+        .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS)).replaceAll("{{SESSION_WAIT_MS}}", String(SESSION_WAIT_MS))
         .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV).replaceAll("{{NILO_HOOKS_FROM}}", HOOKS_FROM_ENV) };
   }
   return handlers;

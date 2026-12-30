@@ -142,14 +142,15 @@ test("agents:doctor declara por proveedor qué garantías de identidad y ciclo t
   await applyInstallPlan(await buildInstallPlan({ project: root, scm: "none" }));
   const { guarantees } = await agentRuntimeDoctor(root);
   const names = (list) => list.map((entry) => entry.guarantee).sort();
-  // Codex no recibe los hooks de reanclaje, subagentes, claims, credenciales, escritura ni Git: no se le atribuyen (C3 y C4, 21.0.0).
-  // Desde 22.8.0 (K2) Codex recibe el gate de escritura y la guarda de Git en su PreToolUse; reanclaje, subagentes y credenciales no (la identidad del run sale de su entorno).
+  // Lo que Codex no recibe no se le atribuye (C3 y C4, 21.0.0).
+  // Desde 22.8.0 (K2) Codex recibe el gate de escritura y la guarda de Git en su PreToolUse (la identidad del run sale de su entorno).
+  // Desde 1.8.6 (HK1), también el estado al abrir, tras compactar y en cada mensaje.
   // Desde 1.8.6 (CD2) su PreToolUse completa también las credenciales, y PermissionRequest no deja preguntar dos veces lo mismo.
   // Desde 1.7.3 (MC3) los dos saben que la sesión del propietario se quedó sin cupo.
   // Desde 1.8.2 (ME5) los dos reciben las páginas del manual al ejecutar una orden o tocar un fichero.
   // Desde 1.3.0 (RS1) también el PostToolUse que liga el claim de un subagente a su agent_id: el gate lo exige.
-  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "claim", "credentials", "git", "limit", "manual", "session", "usage", "write"]);
-  assert.deepEqual(names(guarantees.codex.unsupported), ["context", "memory", "subagent"]);
+  assert.deepEqual(names(guarantees.codex.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "limit", "manual", "session", "usage", "write"]);
+  assert.deepEqual(names(guarantees.codex.unsupported), ["memory", "subagent"]);
   assert.deepEqual(names(guarantees.claude.hook_installed), ["autonomy", "claim", "context", "credentials", "git", "limit", "manual", "memory", "session", "subagent", "usage", "write"]);
   assert.deepEqual(guarantees.claude.unsupported, []);
   // Los eventos del host que Nilo no usa se nombran, con la versión contra la que se contrastaron.

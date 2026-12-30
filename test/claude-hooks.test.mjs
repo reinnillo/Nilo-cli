@@ -109,9 +109,9 @@ test("el handler responde el contrato del hook y reancla con el estado real", as
   assert.match(context, /this payload prevails/);
 });
 
-// La compactación es justo lo que el propietario quiere evitar; si ocurre, el
-// estado tiene que viajar dentro del resumen y el aviso tiene que verse.
-test("PreCompact mete el estado en el resumen, sin avisar de un fallo: compactar es el camino normal (15.0.0)", async (t) => {
+// Claude Code lee la salida simple de PreCompact como instrucciones del resumen y no mira nada más (HK1, 1.8.6): hasta 1.8.5
+// se le mandaba el estado en un campo que ignora. Lo que llega al modelo lo comprueba claude-real.test.mjs.
+test("PreCompact pide en texto simple que el resumen guarde lo que Nilo no tiene, sin calcular el estado", async (t) => {
   const data = await fixture("precompact"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const handler = join(data.root, ".Nilo", "hooks", "claude-context-hook.mjs");
@@ -120,10 +120,10 @@ test("PreCompact mete el estado en el resumen, sin avisar de un fallo: compactar
     child.stdin.end(JSON.stringify({ hook_event_name: "PreCompact", cwd: data.root }));
   });
   assert.equal(error, null);
-  const output = JSON.parse(stdout);
-  assert.equal(output.hookSpecificOutput.hookEventName, "PreCompact");
-  assert.match(output.hookSpecificOutput.additionalContext, /nilo-state/);
-  assert.equal(output.systemMessage, undefined);
+  assert.throws(() => JSON.parse(stdout), "un JSON no sería una instrucción");
+  assert.match(stdout, /what the owner decided and was not recorded.*already tried/);
+  assert.doesNotMatch(stdout, /nilo-state/);
+  assert.ok(stdout.length < 300, "va en cada resumen");
 });
 
 // El gate ejecutado como lo ejecuta Claude. Nunca pregunta (P3, 8.0.0) y nunca
@@ -336,7 +336,7 @@ test("sin cambios de estado, el segundo turno no recibe nada (RD4)", async (t) =
   assert.match(otra, /this payload prevails/);
 });
 
-test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan completo", async (t) => {
+test("un cambio de estado reinyecta el payload, y /clear lo da completo", async (t) => {
   const data = await fixture("cambio"); t.after(data.cleanup);
   await syncAgentIntegration({ project: data.root, apply: true });
   const hook = await hookRunner(data.root);
@@ -351,12 +351,10 @@ test("un cambio de estado reinyecta el payload, y /clear y PreCompact lo dan com
   assert.match(cambio, /"unit_id":"UNIT-X1"/);
   assert.equal(await hook("UserPromptSubmit"), null, "entregado el cambio, el turno siguiente no lleva nada");
 
-  // Con la caché al día, /clear (SessionStart) y PreCompact siguen dando todo.
-  for (const event of ["SessionStart", "PreCompact"]) {
-    const completo = await hook(event);
-    assert.match(completo, /this payload prevails/, `${event} tiene que inyectar completo`);
-    assert.match(completo, /"unit_id":"UNIT-X1"/);
-  }
+  // Con la caché al día, /clear o una compactación (SessionStart) siguen dando todo.
+  const completo = await hook("SessionStart");
+  assert.match(completo, /this payload prevails/);
+  assert.match(completo, /"unit_id":"UNIT-X1"/);
 });
 
 test("si la caché no se puede leer ni escribir, el turno inyecta completo", async (t) => {
@@ -417,7 +415,7 @@ test("si next falla, el hook lo dice con su causa en vez de callar, y el turno s
   const config = join(data.root, ".Nilo", "config.json");
   const original = await readFile(config, "utf8");
   await writeFile(config, "{ roto", "utf8");
-  for (const event of ["SessionStart", "UserPromptSubmit", "PostToolUse", "PreCompact"]) {
+  for (const event of ["SessionStart", "UserPromptSubmit", "PostToolUse"]) {
     const output = await runContextHook(data.root, { hook_event_name: event });
     assert.equal(output.hookSpecificOutput.hookEventName, event);
     assert.match(output.hookSpecificOutput.additionalContext, /<nilo-state-unavailable>/, `${event} calló el fallo`);

@@ -297,9 +297,10 @@ test("agents:integration instala los hooks y la configuración de Codex sin toca
       const autonomy = hooks.hooks[event].filter((entry) => /codex-autonomy-hook\.mjs/.test(handlerOf(entry.hooks[0])));
       assert.equal(autonomy.length, 1, `la autonomía en ${event} una sola vez`);
     }
-    // Y la apertura de la sesión (S1, 14.0.0), también una sola vez, sola en SessionStart.
+    // Y la apertura de la sesión (S1, 14.0.0) y el estado (HK1, 1.8.6), una sola vez cada uno.
     assert.equal(hooks.hooks.SessionStart.filter((entry) => /codex-session-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1);
-    assert.equal(hooks.hooks.SessionStart.length, 1);
+    for (const event of ["SessionStart", "UserPromptSubmit"]) assert.equal(hooks.hooks[event].filter((entry) => /claude-context-hook\.mjs/.test(handlerOf(entry.hooks[0]))).length, 1);
+    assert.equal(hooks.hooks.SessionStart.length, 2);
     const config = await readFile(configPath, "utf8");
     assert.equal((config.match(/^\[features\]$/gm) ?? []).length, 1, "un [features] propio recibe la clave dentro");
     assert.match(config, /\[features\]\nweb_search = true\ndefault_mode_request_user_input = true\n/);

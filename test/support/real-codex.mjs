@@ -94,7 +94,7 @@ export async function realCodex(t, { sandbox = "danger-full-access", approval = 
   execFileSync("git", ["remote", "add", "lejos", remote], { cwd: root });
   if (windows) await writeFile(join(bin, "nilo.cmd"), `@"${process.execPath}" "${NILO_BIN}" %*\r\n`);
   else { await writeFile(join(bin, "nilo"), `#!/bin/sh\nexec "${process.execPath}" "${NILO_BIN}" "$@"\n`); await chmod(join(bin, "nilo"), 0o755); }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PATH|TEMP|TMP|TMPDIR|NILO_ASK_CODEX|CLAUDECODE|CODEX_\w+)$/i.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PATH|TEMP|TMP|TMPDIR|NILO_ASK_CODEX|NILO_SESSION_WAIT_MS|CLAUDECODE|CODEX_\w+)$/i.test(key)));
   // La PowerShell de la tienda de Windows no arranca dentro del encierro sin permisos de administrador.
   const path = process.env.PATH.split(delimiter).filter((entry) => !/WindowsApps/i.test(entry));
   Object.assign(env, { PATH: [bin, dirname(process.env.NILO_TEST_REAL_CODEX), ...path].join(delimiter), CODEX_HOME: home, NILO_HOME: join(base, "nilo"), TEMP: temporary, TMP: temporary, TMPDIR: temporary });
@@ -132,5 +132,11 @@ export async function realCodex(t, { sandbox = "danger-full-access", approval = 
     const last = input.findLastIndex((item) => item.type === "function_call");
     return { output: String(input[at]?.output), said: JSON.stringify(input.slice(last)), asked: server.asked.slice(before) };
   };
-  return { base, root, remote, env, home, thread: thread.id, server, seen, turn, run };
+  /** Resume la conversación, como cuando se llena. */
+  const compact = async () => {
+    server.events.length = 0;
+    await server.request("thread/compact/start", { threadId: thread.id });
+    await server.until("turn/completed");
+  };
+  return { base, root, remote, env, home, thread: thread.id, server, seen, turn, run, compact };
 }

@@ -37,8 +37,11 @@ for (const name of AGENTS) {
 }
 
 // El recorrido con el Codex de verdad (CD2, 1.8.6) lo arranca por su ruta, con un modelo falso en esta máquina y su propia carpeta: no usa ninguna cuenta.
-process.env.NILO_TEST_REAL_CODEX ??= (process.env.PATH ?? "").split(delimiter).filter(Boolean)
-  .flatMap((path) => (windows ? ["codex.exe", "codex.cmd"] : ["codex"]).map((name) => join(path, name))).find((path) => existsSync(path)) ?? "";
+// El de Claude (HK1, 1.8.6), igual: el servidor falso es el suyo y su carpeta, de la prueba.
+for (const name of AGENTS) {
+  process.env[`NILO_TEST_REAL_${name.toUpperCase()}`] ??= (process.env.PATH ?? "").split(delimiter).filter(Boolean)
+    .flatMap((path) => (windows ? [`${name}.exe`, `${name}.cmd`] : [name]).map((file) => join(path, file))).find((path) => existsSync(path)) ?? "";
+}
 // Sin shell, Windows sólo busca `.exe` y no vería los de arriba: las carpetas que traen uno real salen del PATH.
 const real = (path) => windows && AGENTS.some((name) => existsSync(join(path, `${name}.exe`)));
 process.env.PATH = [directory, ...(process.env.PATH ?? "").split(delimiter).filter((path) => path && !real(path))].join(delimiter);
@@ -62,6 +65,8 @@ process.env.NILO_CHAT_WSL = "off";
 process.env.NILO_TERMINALS = "off";
 // Preguntarle a Codex por los hooks arranca el del propietario (CD1, 1.8.6): la prueba que lo mira pone el suyo.
 process.env.NILO_ASK_CODEX = "off";
+// Las pruebas del hook de contexto lo corren sin el que abre la sesión, y no hay a quién esperar (HK1, 1.8.6).
+process.env.NILO_SESSION_WAIT_MS = "0";
 
 // Las pruebas comparan los textos tal como están escritos, en español; la que mira otro idioma pone el suyo (EN1, 1.8.0).
 process.env.NILO_LANG = "es";

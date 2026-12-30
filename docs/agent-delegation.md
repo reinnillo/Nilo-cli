@@ -394,12 +394,12 @@ podía fijar el esfuerzo.
 Codex usa la superficie `collaboration`: `launch` le
 da `collaboration.spawn_agent` con `task_name` y `message`, y el modelo se
 hereda; `--model` no aplica. La integración de Codex (`.codex/hooks.json` y
-`.codex/config.toml`) abre su sesión al arrancar y lleva la autonomía. No hay
-en Codex reanclaje por turno o compactación ni registro equivalente de subagentes.
+`.codex/config.toml`) abre su sesión al arrancar, le da el paso que toca al
+abrir, tras compactar y, en cada mensaje, sólo lo que cambió (1.8.6), y lleva la
+autonomía. No hay en Codex registro equivalente de subagentes.
 El `PreToolUse` instalado aplica el gate de escritura y la guarda de Git a las
 herramientas que reconoce; la identidad y las credenciales de un run de rol se
-resuelven desde su entorno. Tras reanudar o compactar, el orchestrator vuelve a
-ejecutar `nilo next`.
+resuelven desde su entorno.
 
 Codex sólo carga los hooks de un proyecto de confianza y después de aprobarlos
 en `/hooks`; la aprobación va ligada al hash del hook, así que un `upgrade` que
@@ -664,7 +664,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | Garantía | Claude Code | Codex |
 |---|---|---|
 | `session` | hook | hook |
-| `context` | hook | no soportado |
+| `context` | hook | hook |
 | `autonomy` | hook | hook |
 | `subagent` | hook | no soportado |
 | `limit` | hook | hook |

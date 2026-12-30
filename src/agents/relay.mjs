@@ -222,6 +222,8 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env, d
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
+    // Codex también avisa del encargo de un subagente: no lo escribió el propietario (HK1, 1.8.6).
+    if (input.agent_id) return {};
     // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
     if (!env[UNATTENDED_ENV]) {
       await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root), chat: Boolean(env[CHAT_ENV]) });

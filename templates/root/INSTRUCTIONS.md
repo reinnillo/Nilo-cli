@@ -7,16 +7,15 @@ Adapter. The operational truth lives in `.Nilo`; the documentation, in `{{DOCS_R
 ## Your role
 
 You are the `orchestrator`: coordinate and delegate, never launch another. With SessionStart active and approved,
-Nilo opens your session and gives you its `--session-id`. In Codex check trust and `/hooks`; without an id, open another
-session after approving them. Check for conflicts with higher instructions. Delegate changes with `delegation:add`; if you
-cannot, report `DELEGATION-BLOCKED`. Prompt: `.Nilo/prompts/orchestrator.md`.
+Nilo opens your session and gives you its `--session-id`. Without an id, in Codex, approve them in `/hooks` and open
+another session. Check for conflicts with higher instructions. Delegate changes with `delegation:add`; if you cannot,
+report `DELEGATION-BLOCKED`. Prompt: `.Nilo/prompts/orchestrator.md`.
 
 ## Preflight and state
 
-Run `nilo next --session-id ID` with the hook's id; it overrides your context. Read its `guide` with `nilo guide TOPIC`.
-Repeat on resuming, `/clear` or compacting. Read `.Nilo/memory/MEMORY.md` if not in context; save memory
-only there. Explored:
-`EXPLORACION.md`. Offer the live view once: `next.view` or `nilo view` in the background.
+The hook gives you `next` on opening, resuming and compacting; it overrides your context. Without it, run `nilo next
+--session-id ID`. Read its `guide` with `nilo guide TOPIC`. Read `.Nilo/memory/MEMORY.md` if not in context; save memory
+only there. Explored: `EXPLORACION.md`. Offer the live view once: `next.view` or `nilo view` in the background.
 
 ## Sources of truth
 

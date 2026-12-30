@@ -111,5 +111,5 @@ test("NX1/RD4: un cambio ajeno no interrumpe; uno de la sesión lleva sólo su s
   assert.doesNotMatch(cuerpo, /"(active|next|elsewhere)"/, "lo que sigue igual no viaja");
 
   // Sin caché (otra sesión, /clear, compactar), el estado completo como hasta ahora.
-  for (const event of ["SessionStart", "PreCompact"]) assert.match(await hook(event), /this payload prevails/);
+  assert.match(await hook("SessionStart"), /this payload prevails/);
 });

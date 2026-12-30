@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { observeHookTrust } from "#agents/hook-trust";
-import { realCodex, withoutCodex } from "./support/real-codex.mjs";
+import { realCodex, says, withoutCodex } from "./support/real-codex.mjs";
 
 /** CD1, CD3 y CD2 (1.8.6) recorridos con el Codex de verdad y un modelo falso. */
 
@@ -75,4 +75,20 @@ test("encerrado en el proyecto, la orden delicada que se aprobó no se pregunta 
   const second = await codex.run("git push --force lejos HEAD:refs/heads/cuatro", escalate);
   assert.equal(second.asked.length, 0, "ya dijo que sí");
   assert.ok(pushed(codex, "cuatro"), second.output);
+});
+
+const states = (input) => [...JSON.stringify(input).matchAll(/<nilo-(?:state|summary)(?: changed=)?/g)].length;
+
+test("Codex recibe el estado al abrir y tras compactar, y en un mensaje sin cambios no lo recibe otra vez", { skip: withoutCodex }, async (t) => {
+  const codex = await realCodex(t);
+  const opened = await codex.turn(says("hola"));
+  assert.equal(states(opened), 1, "al abrir, una vez y el de su sesión");
+  assert.doesNotMatch(JSON.stringify(opened), /Identificar la sesión/);
+  // El segundo mensaje trae la primera medida de su ventana; desde ahí, sin cambios, nada.
+  const second = states(await codex.turn(says("ya medido")));
+  assert.equal(states(await codex.turn(says("nada nuevo"))), second);
+  await codex.compact();
+  const after = await codex.turn(says("sigo"));
+  assert.equal(states(after), 1, "la conversación resumida vuelve a tenerlo, una vez");
+  assert.match(JSON.stringify(after), new RegExp(`--session-id ${codex.thread}`));
 });

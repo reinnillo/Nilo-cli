@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { setTimeout as pause } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -129,6 +130,15 @@ async function writeCache(path, entry) {
 
 const raw = await readStdin();
 const input = JSON.parse(raw || "{}");
+
+// Antes de compactar no se manda el estado (HK1, 1.8.6): vuelve entero al reabrir la conversación. Claude Code lee la salida
+// simple de este evento como instrucciones del resumen, y sólo eso (`additionalContext` no lo mira): se le pide lo que Nilo no tiene.
+if (input.hook_event_name === "PreCompact") {
+  process.stdout.write("Keep in the summary what Nilo does not know: what the owner decided and was not recorded, and what was already tried and did not work. Leave out the state of the project: Nilo gives it back afterwards.\n");
+  process.exit(0);
+}
+// En Codex el encargo de un subagente llega como un mensaje: no es del propietario, y el estado es de quien coordina.
+if (input.hook_event_name === "UserPromptSubmit" && input.agent_id) process.exit(0);
 // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
 // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
 const ROOT = {{NILO_ROOT}};
@@ -151,6 +161,13 @@ if (input.transcript_path) args.push("--transcript", String(input.transcript_pat
 // Si no se pudo registrar, el paso de `next` lo dice y el comando de siempre sigue valiendo.
 if (event === "PostToolUse" && /--delegation-id\s+\S/.test(String(input.tool_input?.prompt ?? ""))) {
   await runNilo([CLI, "delegation:hook", "--project", ROOT], ROOT, { input: raw, budget: LAUNCH_TIME_BUDGET_MS });
+}
+
+// Al abrir, la sesión la registra otro hook que el programa corre a la vez (HK1, 1.8.6): calcular el paso antes de que conste
+// daba el de una sesión sin identificar, y el siguiente mensaje lo mandaba todo otra vez. Si no llega, se calcula igual.
+if (event === "SessionStart" && /^[A-Za-z0-9._-]+$/.test(String(input.session_id ?? ""))) {
+  const session = join(ROOT, ".Nilo", "runtime", "agents", "sessions", `${input.session_id}.json`);
+  for (const until = Date.now() + Number(process.env.NILO_SESSION_WAIT_MS ?? "{{SESSION_WAIT_MS}}"); !existsSync(session) && Date.now() < until;) await pause(50);
 }
 
 const result = await runNilo(args, ROOT);
@@ -184,7 +201,7 @@ const view = sessionView(payload);
 const viewPrints = sectionPrints(view);
 
 // La precedencia y la política de sesión son texto fijo: van completas al abrir
-// sesión (también tras /clear) y al compactar, que es cuando el agente no las
+// sesión (también tras /clear y al compactar), que es cuando el agente no las
 // tiene. En los turnos intermedios sólo viaja lo que cambió.
 const full = [
   "<nilo-state>",
@@ -231,10 +248,6 @@ if (!(await writeCache(path, { hash, view: viewPrints, event, at: new Date().toI
   placement: payload.active?.placement ?? null, initiative_size: payload.active?.initiative_size ?? null,
   actor_role: payload.active?.actor_role ?? null, purpose }))) context = purpose ? summary : full;
 
-// En PreCompact el payload va al resumen, que es justo lo que el agente
-// conservará: sin esto, la compactación se lleva el estado por delante. Desde
-// 15.0.0 compactar es el camino normal de una sesión larga, no un fallo: no hay
-// relevo que lo evite.
 const response = context === null ? {} : { hookSpecificOutput: { hookEventName: event, additionalContext: context } };
 
 process.stdout.write(JSON.stringify(response));
