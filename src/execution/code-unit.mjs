@@ -593,13 +593,19 @@ function changedPathOf(entry) {
   return null;
 }
 
+/** Lo que se escribe a mano aunque esté en la carpeta de la evidencia: una carpeta de código declarada como capturas sigue contando. */
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|s[ac]ss|less|py|rb|php|go|rs|java|kts?|cs|swift|dart|c|cc|cpp|h|hpp|sh|bash|ps1|sql|graphql|prisma|ya?ml|toml)$/i;
+
+/** ¿Es `path` lo que la propia prueba dejó en su carpeta de evidencia (`visual_evidence`): capturas, vídeos, registros? */
+const isEvidence = (path, directory) => Boolean(directory) && path.startsWith(`${directory.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "")}/`) && !CODE_FILE.test(path);
+
 /**
  * Comprueba un diff contra el alcance declarado. Función pura: recibe rutas ya
  * observadas y devuelve violaciones con `expected` y `observed` concretos,
  * porque el auditor las emite tal cual y "fuera de alcance" sin ruta no es un
  * diagnóstico.
  */
-export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
+export function verifyDiffScope(changedPaths, scope, { created = [], evidence = null } = {}) {
   const paths = [...new Set((changedPaths ?? []).map(changedPathOf).filter(Boolean))];
   const writePaths = scope?.write_paths ?? [];
   const forbiddenPaths = scope?.forbidden_paths ?? [];
@@ -607,12 +613,15 @@ export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
   const violations = [];
   // `max_files_changed` cuenta lo que existía en la base (T1, 22.8.0): partir un
   // archivo en otros nuevos dentro de la reserva no agranda la unit. Lo nuevo
-  // fuera de ella ya es una violación y sigue contando.
+  // fuera de ella ya es una violación y sigue contando. Tampoco agranda la unit
+  // la evidencia que genera su prueba (JU3, 1.8.4).
   const inReservation = (path) => !forbiddenPaths.some((pattern) => pathMatchesPattern(path, pattern))
     && writePaths.some((pattern) => pathMatchesPattern(path, pattern));
   const createdSet = new Set((created ?? []).map(changedPathOf).filter(Boolean));
   const filesCreated = paths.filter((path) => createdSet.has(path) && inReservation(path));
-  const counted = paths.filter((path) => !filesCreated.includes(path));
+  const evidenceFiles = paths.filter((path) => isEvidence(path, evidence) && inReservation(path));
+  const delivered = paths.filter((path) => !evidenceFiles.includes(path));
+  const counted = delivered.filter((path) => !filesCreated.includes(path));
   for (const path of paths) {
     const forbidden = forbiddenPaths.find((pattern) => pathMatchesPattern(path, pattern));
     // Gana la restricción más grave: una ruta prohibida no se reporta además
@@ -644,13 +653,13 @@ export function verifyDiffScope(changedPaths, scope, { created = [] } = {}) {
       observed: t`${counted.length} archivos existentes modificados${filesCreated.length ? t` (y ${filesCreated.length} nuevos dentro de write_paths, que no cuentan)` : ""}`,
       detail: t`rutas observadas: ${counted.join(", ")}`,
     });
-  } else if (paths.length > MAX_DELIVERY_FILES) {
+  } else if (delivered.length > MAX_DELIVERY_FILES) {
     // El tope de toda entrega sigue siendo el de cualquier alcance: los nuevos no lo abren.
     violations.push({
       kind: "max-files-changed",
       expected: t`como máximo ${MAX_DELIVERY_FILES} archivos entre modificados y nuevos`,
-      observed: t`${counted.length} modificados y ${filesCreated.length} nuevos`,
-      detail: t`rutas observadas: ${paths.join(", ")}`,
+      observed: t`${counted.length} modificados y ${delivered.length - counted.length} nuevos`,
+      detail: t`rutas observadas: ${delivered.join(", ")}`,
     });
   }
   return { ok: violations.length === 0, changed_count: paths.length, files_created: filesCreated, violations };

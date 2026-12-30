@@ -167,6 +167,18 @@ test("verifyDiffScope nombra la ruta concreta que se salio del alcance", () => {
 
 // T1 (22.8.0): `max_files_changed` cuenta lo que existía en la base. Lo creado
 // dentro de la reserva va en `files_created` y no agranda la unit.
+test("JU3: la evidencia que deja la prueba no cuenta para el máximo; el código dentro de su carpeta, lo de fuera y lo prohibido, sí", () => {
+  const scope = { write_paths: ["src/**", "capturas/**"], forbidden_paths: ["capturas/privado/**"], max_files_changed: 1 };
+  const capturas = Array.from({ length: 220 }, (_, index) => `capturas/movil/estado-${index}.png`);
+  const mide = (paths, evidence = "capturas") => verifyDiffScope(paths, scope, { evidence });
+  assert.equal(mide(["src/a.mjs", ...capturas, "capturas/consola.json"]).ok, true, "ni para su máximo ni para el de toda entrega");
+  assert.equal(mide(["src/a.mjs", "src/b.mjs", ...capturas]).violations[0].kind, "max-files-changed", "dos de código no caben en uno");
+  assert.equal(mide(["src/a.mjs", "capturas/generador.mjs"]).ok, false, "declarar una carpeta de código como capturas no la salta");
+  assert.equal(mide(["src/a.mjs", ...capturas], null).ok, false, "sin declararla, cuenta como siempre");
+  assert.equal(mide(["src/a.mjs", "capturas-viejas/x.png"]).violations[0].kind, "outside-write-paths");
+  assert.equal(mide(["capturas/privado/x.png"]).violations[0].kind, "forbidden-path", "una ruta prohibida reprueba siempre");
+});
+
 test("verifyDiffScope no cuenta lo creado dentro de write_paths y sí lo de fuera, lo borrado y lo renombrado", () => {
   const scope = { write_paths: ["src/pages/**", "test/**"], forbidden_paths: ["src/pages/legado/**"], max_files_changed: 1 };
   const partes = ["src/pages/Cabecera.jsx", "src/pages/Filtros.jsx", "src/pages/Tabla.jsx", "src/pages/Pie.jsx", "src/pages/Estado.jsx"];

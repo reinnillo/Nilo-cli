@@ -2361,6 +2361,26 @@ test("una entrega commiteada antes de code:run:develop se mide desde la base del
   assert.equal(ronda2.scope_verification.ok, false, "una ruta prohibida commiteada no pasa en vacío");
 });
 
+test("JU3: una entrega fuera de alcance vuelve también con los defectos que vio el auditor, y sin correr la prueba", async (t) => {
+  const data = await fixture("alcance-y-defectos"); t.after(data.cleanup);
+  const checks = ["El error se lee", "La carga se lee", "El título se lee"];
+  const unit = unidad({ id: "ALCANCE-DEFECTOS", acceptance: { ...unidad().acceptance, checks } });
+  const { unit_id: id } = await startPersistedCodeRun({ project: data.root, unit });
+  await entregar(data.root, id, ["src/prohibido.mjs"]);
+  const runCommand = ejecutorFalso();
+  const reprobada = await auditRound({ project: data.root, id, agentId: "aud-1", checkResults: [fallo(checks[0]), aprobado(checks[1]), fallo(checks[2])], runCommand });
+  assert.deepEqual(runCommand.calls, [], "se ahorra la prueba, no el juicio ya hecho");
+  const { audit } = reprobada.rounds[0];
+  assert.equal(audit.result, "FAIL");
+  assert.deepEqual(audit.failures.map((entry) => [entry.cause, entry.check]),
+    [["scope", audit.failures[0].check], ["criterion", checks[0]], ["criterion", checks[2]]]);
+  assert.match(audit.failures[0].check, /forbidden-path/);
+  assert.deepEqual(audit.checks.map((entry) => entry.status), ["FAIL", "PASS", "FAIL"], "lo aprobado queda como observación; la siguiente se vuelve a juzgar entera");
+  assert.equal(audit.classification.class, "LOCAL_IMPLEMENTATION");
+  const { prompt } = await developerBrief({ project: data.root, id });
+  for (const texto of ["forbidden-path", checks[0], checks[2], audit.failures[1].recommendation]) assert.ok(prompt.includes(texto), texto);
+});
+
 // T1 (22.8.0): la entrega guarda su peso. Partir un archivo en otros nuevos
 // dentro de la reserva cabe en max_files_changed; hacer crecer uno pesado queda
 // medido como grew_heavy en la entrega y en el historial, sin reprobar.

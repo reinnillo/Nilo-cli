@@ -921,7 +921,7 @@ async function measureDelivery(root, document, scope, inputPaths = []) {
   const settings = await readStructureSettings(root);
   const weight = measured.files.map((file) => ({ ...file, ...(grewHeavy(file, settings) ? { grew_heavy: true } : {}) }));
   const guarded = await guardedScope(root, document.unit_id, scope);
-  return { diff, weight, verification: verifyDiffScope(changes.paths, { ...guarded, write_paths: reservation.patterns }, { created: createdPathsOf({ weight }) }) };
+  return { diff, weight, verification: verifyDiffScope(changes.paths, { ...guarded, write_paths: reservation.patterns }, { created: createdPathsOf({ weight }), evidence: document.unit.acceptance.visual_evidence }) };
 }
 
 /** Lo que una entrega creó (T1, 22.8.0): no cuenta en `max_files_changed`. Una entrega anterior sin peso no creó nada que descontar. */
@@ -1643,7 +1643,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // Defensa en profundidad: el alcance se vuelve a medir contra esa entrega y
   // contra la reserva de ahora, no contra lo que declare el auditor.
   const reservation = await unitReservation(root, id, scope.write_paths);
-  const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) });
+  const verification = verifyDiffScope(changes.paths, { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery), evidence: unit.acceptance.visual_evidence });
 
   // Lo que se pasa con otra unit cambió después de entregar (CT1, 1.8.0): no hay nada que juzgar.
   const outdated = changedInterfaces(await unitInterfacesNow(root, id), delivery.interfaces);
@@ -1732,8 +1732,13 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // Un check reprobado: lo decidió la aceptación, con la causa de su comando, o el juicio del auditor.
   const failedChecks = (cause) => checks.filter((entry) => entry.status === "FAIL").map(({ status, ...rest }) => ({ ...rest, cause }));
   if (!verification.ok) {
-    // El diff ya incumple el contrato: el veredicto no depende de la suite.
-    failures = scopeFailures(verification, changes, scope, scmFor(root));
+    // El diff ya incumple el contrato: el veredicto no depende de la suite, y no se corre. Lo que el auditor ya vio va con él
+    // (JU3, 1.8.4): quien lo corrige lo arregla a la vez, sin otro auditor para volver a encontrarlo.
+    if (!byAcceptance) {
+      assertCheckCoverage(unit.acceptance.checks, declaredChecks);
+      checks = normalizeCheckResults(declaredChecks);
+    }
+    failures = [...scopeFailures(verification, changes, scope, scmFor(root)), ...failedChecks("criterion")];
   } else if (outdated.length) {
     failures = outdated.map((entry) => interfaceFailure(entry, id));
   } else if (byAcceptance) {
@@ -2101,7 +2106,7 @@ async function rejudgedDelivery(root, document) {
   const scope = await guardedScope(root, document.unit_id, deliveryScope(document.unit, target.entry));
   const reservation = await unitReservation(root, document.unit_id, scope.write_paths);
   const delivery = target.kind === "debug" ? target.entry : target.entry.developer;
-  return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery) }).ok ? target : null;
+  return verifyDiffScope(deliveredPathsOf(delivery), { ...scope, write_paths: reservation.patterns }, { created: createdPathsOf(delivery), evidence: document.unit.acceptance.visual_evidence }).ok ? target : null;
 }
 
 /**
