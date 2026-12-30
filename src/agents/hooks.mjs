@@ -48,7 +48,7 @@ const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_F
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
 /** La que pusieron versiones anteriores y ya cubre `*.key` (SE1, 1.8.5): se quita con las de Nilo. */
 const RETIRED_DENY = "Read(**/sesion.key)";
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage|after|permission)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage|after|permission|subagent)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -121,6 +121,9 @@ const HOOKS = Object.freeze([
   { event: "SubagentStart", handler: "subagent", providers: CLAUDE },
   { event: "SubagentStop", handler: "subagent", providers: CLAUDE },
   { event: "SessionStart", handler: "subagent", providers: CLAUDE },
+  // Los que Codex abre por su cuenta (HK2, 1.8.6): el aviso trae el id de verdad y, al terminar, su registro.
+  { event: "SubagentStart", handler: "codexSubagent", providers: CODEX },
+  { event: "SubagentStop", handler: "codexSubagent", providers: CODEX },
 ]);
 
 /** Los hooks que instala un proveedor, en el orden del modelo. */
@@ -158,7 +161,7 @@ const HOOK_GUARANTEES = Object.freeze({
   session: { handlers: ["session", "codexSession"], description: t("sesión del orchestrator abierta con el session_id del host") },
   context: { handlers: ["context"], description: t("reanclaje de next al abrir, tras compactar y en cada turno; en Claude Code, también al volver un subagente") },
   autonomy: { handlers: ["autonomy", "codexAutonomy"], description: t("presencia del propietario, decisión de seguir al terminar el turno y el mando que se suelta al cerrar la sesión") },
-  subagent: { handlers: ["subagent"], description: t("registro de subagentes vivos y sus métricas") },
+  subagent: { handlers: ["subagent", "codexSubagent"], description: t("registro de subagentes vivos y sus métricas") },
   usage: { handlers: ["usage", "codexUsage"], description: t("consumo de la sesión principal en el registro de consumo, al terminar cada turno") },
   limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
   claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
@@ -222,6 +225,7 @@ export const HANDLERS = Object.freeze({
   session: { file: "claude-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   codexSession: { file: "codex-session-hook.mjs", template: "claude-cli-hook.mjs", command: "session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
   subagent: { file: "claude-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", timeout: 30, orchestration: true },
+  codexSubagent: { file: "codex-subagent-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:subagent:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
   usage: { file: "claude-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },
   codexUsage: { file: "codex-usage-hook.mjs", template: "claude-cli-hook.mjs", command: "metrics:session:hook", args: ["--host", "codex"], timeout: 30, orchestration: true },
   failure: { file: "claude-failure-hook.mjs", template: "claude-cli-hook.mjs", command: "session:failure:hook", args: ["--host", "claude"], timeout: 30, orchestration: true },

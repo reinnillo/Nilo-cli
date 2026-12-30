@@ -53,6 +53,7 @@ const INPUTS = Object.freeze({
   autonomy: { hook_event_name: "UserPromptSubmit", session_id: "S-EXT", prompt: "hola" },
   codexAutonomy: { hook_event_name: "UserPromptSubmit", session_id: "S-EXT", prompt: "hola" },
   subagent: { hook_event_name: "SubagentStart", session_id: "S-EXT", agent_id: "agente-1", agent_type: "nilo-developer" },
+  codexSubagent: { hook_event_name: "SubagentStart", session_id: "S-EXT", agent_id: "agente-2", agent_type: "default" },
   usage: { hook_event_name: "Stop", session_id: "S-EXT", stop_hook_active: false },
   failure: { hook_event_name: "StopFailure", session_id: "S-EXT", error: "rate_limit", last_assistant_message: "You've hit your 5-hour limit · resets 8:10pm (UTC)" },
   codexUsage: { hook_event_name: "Stop", session_id: "S-EXT", turn_id: "t-1", stop_hook_active: false, transcript_path: null, model: "gpt-6.1-terra" },
@@ -72,7 +73,7 @@ test("con la variable del run externo, los hooks de orquestación no responden n
   const handlers = Object.entries(HANDLERS).filter(([, definition]) => definition.template !== "claude-statusline.mjs");
   assert.deepEqual(handlers.map(([name]) => name).sort(), Object.keys(INPUTS).sort(), "cada handler tiene su entrada en la prueba");
   const orchestration = handlers.filter(([, definition]) => definition.orchestration).map(([name]) => name).sort();
-  assert.deepEqual(orchestration, ["autonomy", "codexAutonomy", "codexSession", "codexUsage", "context", "failure", "session", "subagent", "usage"]);
+  assert.deepEqual(orchestration, ["autonomy", "codexAutonomy", "codexSession", "codexSubagent", "codexUsage", "context", "failure", "session", "subagent", "usage"]);
   for (const [name, definition] of handlers) {
     const external = { ...process.env, [EXTERNAL_ENV]: "ext-prueba" };
     const plain = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== EXTERNAL_ENV));

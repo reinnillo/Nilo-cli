@@ -16,6 +16,7 @@ import { CHAT_ENV, UNATTENDED_ENV, tokenWarnings } from "#autonomy/machine";
 import { autonomyReport } from "#autonomy/report";
 import { unattendedAuthority } from "#autonomy/activation";
 import { inspectionNotice } from "#knowledge/inspection-triage";
+import { codexLaunchHook } from "#agents/delegation-store";
 import { recallForPrompt } from "#agents/memory-delivery";
 import { sessionPurpose, unclaimedWork, worksTheQueue } from "#agents/session-purpose";
 import { settleStatusline } from "#agents/statusline";
@@ -222,8 +223,8 @@ async function runAutonomyHook({ project = ".", input = {}, env = process.env, d
   const root = await resolveProject(project);
   const event = input.hook_event_name;
   if (event === "UserPromptSubmit") {
-    // Codex también avisa del encargo de un subagente: no lo escribió el propietario (HK1, 1.8.6).
-    if (input.agent_id) return {};
+    // Codex también avisa del encargo de un subagente: no lo escribió el propietario (HK1, 1.8.6), pero dice qué agente es (HK2).
+    if (input.agent_id) { await codexLaunchHook({ project: root, input }); return {}; }
     // La prompt de una sesión desatendida es la de `wake`, no un mensaje del propietario (W2, 21.6.0): no es presencia.
     if (!env[UNATTENDED_ENV]) {
       await recordPresence(root, input.session_id, { snapshot: await stateSnapshot(root), chat: Boolean(env[CHAT_ENV]) });

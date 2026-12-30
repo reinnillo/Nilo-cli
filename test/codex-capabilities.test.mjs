@@ -57,8 +57,7 @@ test("una delegación no se anuncia lanzada sin evidencia de creación del host"
   assert.equal(delegation.status, "PREPARED");
   assert.equal(delegation.dispatched_at, undefined);
   assert.equal(delegation.launch.tool, "collaboration.spawn_agent");
-  assert.match(delegation.launch.arguments.message, /espera.*mensaje/i);
-  assert.doesNotMatch(delegation.launch.arguments.message, /nilo claim/);
+  assert.equal(delegation.launch.arguments.message, delegation.launch_prompt, "el primer mensaje ya lleva el encargo (HK2, 1.8.6)");
   assert.match(delegation.launch.arguments.task_name, /^[a-z0-9_]+$/);
   assert.equal("model" in delegation.launch.arguments, false);
   await assert.rejects(createDelegation({ ...params, agentId: "dev-2" }), /DELEGATION-PREPARED/);
@@ -73,10 +72,8 @@ test("una delegación no se anuncia lanzada sin evidencia de creación del host"
   assert.equal(launched.runtime_agent_id, "agent-1");
   await assert.rejects(createDelegation({ ...params, agentId: "dev-2" }), /DELEGATION-OPEN/);
   assert.equal(launched.launch_evidence.source, "caller_report");
-  assert.deepEqual(launched.followup, { tool: "collaboration.followup_task",
-    arguments: { target: "agent-1", message: delegation.launch_prompt } });
   const repeated = await confirmDelegationLaunch({ project: root, delegationId: delegation.delegation_id, sessionId: "CAP-2", runtimeAgentId: "agent-1" });
-  assert.deepEqual(repeated.followup, launched.followup);
+  assert.deepEqual(repeated, launched);
   await assert.rejects(confirmDelegationLaunch({ project: root, delegationId: delegation.delegation_id, sessionId: "CAP-2", runtimeAgentId: "agent-2" }), /no está preparada/);
   // Volver a delegar al mismo subagente vivo no se rechaza como duplicado (A3, 20.1.0); la nueva queda preparada.
   assert.equal((await createDelegation(params)).status, "PREPARED");

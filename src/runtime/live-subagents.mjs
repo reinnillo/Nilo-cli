@@ -28,8 +28,8 @@ import { t } from "#core/texts";
  * quien lleva un encargo (`delegationLife`), lo anuncie su host o no.
  */
 
-/** El único host que anuncia sus subagentes con hooks. */
-const HOST = "claude";
+/** ¿Anunció el host al agente de este encargo? Claude Code, a todos; Codex (HK2, 1.8.6), a los que consta que avisó: sus hooks pueden estar sin aprobar. */
+const announced = (delegation, owner) => owner.provider === "claude" || (owner.provider === "codex" && delegation.launch_evidence?.source === "host_hook");
 
 export function liveSubagentsPath(root, sessionId) {
   const safe = safeSessionName(sessionId);
@@ -116,7 +116,7 @@ export async function delegationLife(delegation, { registry, runs, closed, env =
   const life = lifeOf({ started_at: delegation.relaunched_at ?? delegation.dispatched_at,
     ...(owner?.host && !owner.ended_at ? { host: owner.host, space: owner.space } : {}) }, owner);
   // Donde el host anuncia a los suyos, uno que no consta ya no se sabe si sigue; en las demás CLI sólo habla la sesión.
-  return life === "live" && owner.provider === HOST ? "unknown" : life;
+  return life === "live" && announced(delegation, owner) ? "unknown" : life;
 }
 
 async function writeRegistry(path, sessionId, agents) {
@@ -136,14 +136,14 @@ async function writeRegistry(path, sessionId, agents) {
  * sesión, y sólo el entorno del hook sabe cuál es: se guarda al arrancar (CU3, 1.7.4),
  * con el programa que lo lleva, sin el que no puede seguir (UP1, 1.8.0).
  */
-export async function trackSubagent({ project = ".", input = {}, now = new Date(), env = process.env } = {}) {
+export async function trackSubagent({ project = ".", input = {}, provider = "claude", now = new Date(), env = process.env } = {}) {
   const root = await resolveProject(project);
   const path = liveSubagentsPath(root, input.session_id);
   if (!path) return { tracked: false, reason: t("sin session_id") };
   const event = input.hook_event_name;
   if (!["SessionStart", "SubagentStart", "SubagentStop"].includes(event)) return { tracked: false, reason: t`evento ${event ?? t("ausente")}` };
-  // Sólo Claude Code anuncia sus subagentes. Una máquina cuyas cuentas no se pueden leer no deja al agente sin registrar.
-  const account = event === "SubagentStart" ? await sessionAccount(HOST, env).catch(() => null) : null;
+  // Una máquina cuyas cuentas no se pueden leer no deja al agente sin registrar.
+  const account = event === "SubagentStart" ? await sessionAccount(provider, env).catch(() => null) : null;
   const lock = `subagents-${safeSessionName(input.session_id)}`;
   return withLock(harnessPaths(root).locks, lock, async () => {
     // Escribir el registro nuevo junto a uno antiguo partiría el estado de la sesión en dos.
@@ -152,9 +152,9 @@ export async function trackSubagent({ project = ".", input = {}, now = new Date(
     const others = agents.filter((agent) => agent.agent_id !== (input.agent_id ?? null));
     const next = event === "SubagentStart" && input.agent_id
       ? [...others, { agent_id: input.agent_id, agent_type: input.agent_type ?? null, role: subagentRole(input.agent_type),
-        provider: HOST, account,
+        provider, account,
         background: typeof input.background === "boolean" ? input.background : null,
-        host: hostProcess(HOST), space: pidSpace(), started_at: now.toISOString() }]
+        host: hostProcess(provider), space: pidSpace(), started_at: now.toISOString() }]
       : event === "SubagentStop" ? others : agents;
     await writeRegistry(path, input.session_id, next);
     return { tracked: true, event, live: next.length, seen: others.length < agents.length };
@@ -214,8 +214,8 @@ export async function retireSubagents(root, { closed = new Set(), env = process.
       const certain = agent.host && agent.space === pidSpace();
       let ended = life === "ended" || (!certain && closed.has(agent.agent_id));
       if (!ended && !certain && platform === "win32" && agent.space === pidSpace()) {
-        hosts ??= (await listing()).filter((entry) => agentProgram(entry) === HOST);
-        ended = !hosts.some((host) => host.start <= Date.parse(agent.started_at) + CLOCK_MARGIN_MS);
+        hosts ??= (await listing()).map((entry) => ({ start: entry.start, program: agentProgram(entry) }));
+        ended = !hosts.some((host) => host.program === (agent.provider ?? "claude") && host.start <= Date.parse(agent.started_at) + CLOCK_MARGIN_MS);
       }
       if (ended) gone.add(`${agent.agent_id} ${agent.started_at}`);
     }

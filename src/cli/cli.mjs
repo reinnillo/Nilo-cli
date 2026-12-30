@@ -396,6 +396,7 @@ export async function runCli(args) {
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
     const input = JSON.parse(raw || "{}");
+    const provider = options.host ?? "claude";
     const stopping = input.hook_event_name === "SubagentStop";
     // Con su trabajo escrito y sin entregar no se va aún (FE2, 1.7.4): se le para una vez, con la orden, y conserva su claim.
     // Un fallo al mirarlo no cambia su final: se registra como los demás.
@@ -410,13 +411,14 @@ export async function runCli(args) {
     }
     // El registro de vivos, los claims y las métricas son independientes: uno que falla
     // no se lleva al otro, y el fallo queda en el log del hook (código distinto de 0).
-    const results = await Promise.allSettled([trackSubagent({ project: options.project, input }),
+    const results = await Promise.allSettled([trackSubagent({ project: options.project, input, provider }),
       // El subagente que termina suelta lo que no entregó (L3, 9.0.0).
-      stopping ? releaseAgentClaims({ project: options.project, agentId: input.agent_id }) : null]);
+      stopping ? releaseAgentClaims({ project: options.project, agentId: input.agent_id })
+        : provider === "codex" ? (await import("#agents/delegation-store")).codexLaunchHook({ project: options.project, input }) : null]);
     // La medición va después: sin transcript, sólo cuenta un agente que Nilo conocía (MS1, 1.7.4).
     const [tracked, claims] = results.map((result) => result.value);
     results.push(...await Promise.allSettled([stopping
-      ? recordSubagentMetrics({ project: options.project, input, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
+      ? recordSubagentMetrics({ project: options.project, input, provider, known: tracked?.seen === true || Boolean(claims?.released.length) }) : null]));
     // Lo que el agente cambiara por la terminal en sus permisos o hooks, el gate no lo vio (PX2, 1.8.0).
     if (stopping) results.push(...await Promise.allSettled([checkProtection(await resolveProject(options.project), { seen: t`al terminar ${[input.agent_type, input.agent_id].filter(Boolean).join(" ")}` })]));
     if (looked) results.push(looked);

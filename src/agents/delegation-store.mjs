@@ -10,6 +10,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { withControl } from "#work/control";
 import { confirmCapability } from "#agents/session-capability";
+import { rolloutMeta } from "#agents/codex-host";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
 import { scopedText } from "#core/read-scope";
@@ -201,6 +202,28 @@ export async function launchHook({ project = ".", input = {} } = {}) {
   return { confirmed: confirmed.delegation_id };
 }
 
+/** El nombre con que Codex abre al agente de una delegación: lleva su id, así que dice de cuál es sin deducirlo. */
+export const launchTaskName = (delegationId) => `nilo_${delegationId.replaceAll("-", "")}`;
+const namedTask = (delegation, name) => String(name).split("/").at(-1) === launchTaskName(delegation.delegation_id);
+
+/**
+ * El arranque de un agente que Codex abrió por su cuenta (HK2, 1.8.6): su aviso trae el `agent_id` de verdad, el que ven los
+ * demás hooks, y no el nombre que devuelve la herramienta y que la sesión copiaba. De qué delegación es lo dice el nombre de su
+ * tarea, que está en su registro (`SubagentStart`), o, en la herramienta anterior, que no lo guarda, el prompt que recibe
+ * (`UserPromptSubmit`). Sin una de las dos no se liga nada: dos pueden arrancar a la vez. Contrastado con 0.180.0.
+ */
+export async function codexLaunchHook({ project = ".", input = {} } = {}) {
+  if (typeof input.agent_id !== "string" || !input.agent_id || typeof input.session_id !== "string") return { confirmed: null };
+  const root = await resolveProject(project);
+  const own = (await listDelegations(root, { includeArchived: false })).filter((entry) => entry.session_id === input.session_id && !entry.external_run && !SETTLED_DELEGATION.has(entry.status));
+  if (!own.length) return { confirmed: null };
+  const path = input.hook_event_name === "SubagentStart" ? (await rolloutMeta(input.transcript_path))?.source?.subagent?.thread_spawn?.agent_path : null;
+  const delegation = path ? own.find((entry) => namedTask(entry, path)) : delegationOfPrompt(own, input.prompt);
+  if (!delegation) return { confirmed: null };
+  const confirmed = await confirmDelegationLaunch({ project: root, delegationId: delegation.delegation_id, sessionId: input.session_id, runtimeAgentId: input.agent_id, source: "host_hook" });
+  return { confirmed: confirmed.delegation_id };
+}
+
 /** Una delegación que ya cerró no arranca: cómo acabó y la orden para encargarlo otra vez. */
 function settledError(delegation) {
   const target = delegation.block ? `--block ${delegation.block}` : delegation.plan ? `--plan ${delegation.plan}` : `--id ${delegation.work_item_id}`;
@@ -252,6 +275,8 @@ export async function confirmFromClaim(root, { owner, role, units, block = null,
  * Registra el arranque de una delegación: lo dice el hook del host o, donde no lo
  * hay, quien lanzó al agente. No lo verifica por sí misma. Una delegación cuyo
  * agente terminó sin entregar admite el que la relanza; con uno trabajando, no.
+ * Lo que dice el host manda sobre lo que alguien declaró, y declarar después el
+ * nombre de la tarea no cambia el id que ya consta (HK2, 1.8.6).
  */
 export async function confirmDelegationLaunch({ project = ".", delegationId, sessionId, runtimeAgentId, source = "caller_report", ended = false } = {}) {
   assertString(delegationId, "delegation-id");
@@ -259,9 +284,6 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
   assertString(runtimeAgentId, "runtime-agent-id");
   if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error(t("delegation-id inválido"));
   const root = await resolveProject(project);
-  const withFollowup = (entry) => entry.launch?.tool === "collaboration.spawn_agent"
-    ? { ...entry, followup: { tool: "collaboration.followup_task", arguments: { target: runtimeAgentId, message: entry.launch_prompt } } }
-    : entry;
   return withControl(root, async () => {
     const directory = agentPaths(root).delegations;
     const path = join(directory, `${delegationId}.json`);
@@ -269,16 +291,18 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
     if (current.session_id !== sessionId) throw new Error(t("session no corresponde a la delegación"));
     // Lo mismo dicho otra vez, también si su encargo ya cerró: un auditor en primer plano juzga antes de que vuelva la herramienta.
     if (current.runtime_agent_id === runtimeAgentId && current.status !== "PREPARED") {
-      return withFollowup(current.status === "DISPATCHED" && ended ? await writeLaunch(root, current, { runtimeAgentId, source, ended }) : current);
+      return current.status === "DISPATCHED" && ended ? writeLaunch(root, current, { runtimeAgentId, source, ended }) : current;
     }
     if (SETTLED_DELEGATION.has(current.status)) throw settledError(current);
-    if (current.status === "DISPATCHED" && current.runtime_agent_id && !current.agent_ended_at) {
+    const working = current.status === "DISPATCHED" && Boolean(current.runtime_agent_id) && !current.agent_ended_at;
+    if (working && source === "caller_report" && namedTask(current, runtimeAgentId)) return current;
+    if (working && !(source === "host_hook" && current.launch_evidence?.source === "caller_report")) {
       throw new Error(t`la delegación no está preparada: ya consta lanzada con ${current.runtime_agent_id}`);
     }
     const collision = (await readDirectory(directory, { includeArchived: false })).some((entry) => entry.delegation_id !== delegationId
       && entry.session_id === sessionId && entry.status === "DISPATCHED" && entry.runtime_agent_id === runtimeAgentId);
     if (collision) throw new Error(t("runtime-agent-id ya pertenece a otra delegación activa"));
-    return withFollowup(await writeLaunch(root, current, { runtimeAgentId, source, ended }));
+    return writeLaunch(root, current, { runtimeAgentId, source, ended });
   });
 }
 

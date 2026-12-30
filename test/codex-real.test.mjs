@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { listDelegations } from "#agents/delegation-store";
 import { observeHookTrust } from "#agents/hook-trust";
-import { realCodex, says, withoutCodex } from "./support/real-codex.mjs";
+import { readSubagentMetrics } from "#runtime/subagent-metrics";
+import { UNIT } from "./support/code-cycle.mjs";
+import { patches, realCodex, says, uses, withoutCodex } from "./support/real-codex.mjs";
 
-/** CD1, CD3 y CD2 (1.8.6) recorridos con el Codex de verdad y un modelo falso. */
+/** CD1, CD3, CD2, HK1 y HK2 (1.8.6) recorridos con el Codex de verdad y un modelo falso. */
 
 const pushed = ({ remote }, branch) => spawnSync("git", ["--git-dir", remote, "rev-parse", "--verify", "-q", branch], { encoding: "utf8" }).status === 0;
 const escalate = { sandbox_permissions: "require_escalated", justification: "Hace falta salir del encierro" };
@@ -92,3 +98,33 @@ test("Codex recibe el estado al abrir y tras compactar, y en un mensaje sin camb
   assert.equal(states(after), 1, "la conversación resumida vuelve a tenerlo, una vez");
   assert.match(JSON.stringify(after), new RegExp(`--session-id ${codex.thread}`));
 });
+
+for (const [version, config, spawnIn, given] of [
+  ["la de hoy", "[features]\nmulti_agent_v2 = true\n", "collaboration", ({ arguments: launch }) => launch],
+  ["la anterior", "", "multi_agent_v1", ({ arguments: { message } }) => ({ message })],
+]) {
+  test(`un agente que abre Codex con su herramienta (${version}) queda ligado a su encargo, escribe en su parte y su consumo consta; otro no escribe`, { skip: withoutCodex }, async (t) => {
+    const codex = await realCodex(t, { config });
+    const settings = join(codex.root, ".Nilo", "config.json");
+    const document = JSON.parse(await readFile(settings, "utf8"));
+    await writeFile(settings, JSON.stringify({ ...document, agent_runtime: { ...document.agent_runtime, roles: { ...document.agent_runtime?.roles, developer: { executor: "principal" } } } }));
+    await codex.run("nilo session:purpose work");
+    const added = await codex.run(`nilo delegation:add --id ${UNIT} --role developer --agent-id dev-1 --objective "Implementar la unit con su contrato"`);
+    const [delegation] = await listDelegations(codex.root);
+    assert.ok(delegation, added.output);
+    const until = async (ready) => { for (const end = Date.now() + 180_000; !await ready() && Date.now() < end;) await new Promise((resolve) => { setTimeout(resolve, 100); }); };
+    // El otro lo intenta con la reserva tomada, y quien la tiene no termina hasta entonces.
+    const other = { about: "ENCARGO-AJENO", steps: [async () => { await until(() => existsSync(join(codex.root, "src", "propio.mjs"))); return patch("src/ajeno.mjs"); }] };
+    const patch = (path) => patches(`*** Begin Patch\n*** Add File: ${path}\n+export default 1;\n*** End Patch`);
+    codex.agents.push({ about: JSON.stringify(delegation.launch_prompt.slice(0, 60)).slice(1, -1), steps: [uses("exec_command", { cmd: `nilo claim --id ${UNIT} --owner dev-1 --role developer`, yield_time_ms: 30_000 }), patch("src/propio.mjs"),
+      async () => { await until(() => JSON.stringify(other.seen?.at(-1) ?? "").includes("custom_tool_call_output")); return says("hecho"); }] }, other);
+    await codex.turn(uses("spawn_agent", given(delegation.launch), { namespace: spawnIn }), uses("spawn_agent", { message: "ENCARGO-AJENO", ...(spawnIn === "collaboration" ? { task_name: "otra_cosa", fork_turns: "none" } : {}) }, { namespace: spawnIn }));
+    const ended = async () => (await readSubagentMetrics(codex.root)).filter((entry) => entry.provider === "codex");
+    await until(async () => (await ended()).length === 2);
+    const [bound] = await listDelegations(codex.root);
+    assert.match(bound.runtime_agent_id ?? "", /^[0-9a-f-]{36}$/, JSON.stringify(bound.launch_evidence));
+    assert.deepEqual([existsSync(join(codex.root, "src", "propio.mjs")), existsSync(join(codex.root, "src", "ajeno.mjs"))], [true, false], JSON.stringify(codex.agents.map((agent) => agent.seen?.slice(-2))));
+    const spent = (await ended()).find((entry) => entry.agent_id === bound.runtime_agent_id);
+    assert.deepEqual([spent.delegation_id, spent.unit, spent.tokens.input > 0], [delegation.delegation_id, UNIT, true]);
+  });
+}

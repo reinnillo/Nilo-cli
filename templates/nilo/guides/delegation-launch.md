@@ -5,14 +5,12 @@ reported_available --runtime RUNTIME --evidence TEXT`. If you cannot delegate, r
 
 Launching a unit is one command and one call. `delegation:add` opens its code cycle if missing (`code_run`) and returns
 `PREPARED` and `launch`: it does not yet prove that an agent was born. Call that surface's tool with its arguments,
-without changing the prompt: Nilo records the start on its own when the agent takes its claim and, in Claude Code, also
-through the `delegation_id` it carries; it works the same launched in the foreground, in the background or with a message
+without changing the prompt: Nilo records the start on its own, through the `delegation_id` it carries and when the agent
+takes its claim; it works the same launched in the foreground, in the background or with a message
 to an agent that already exists. If `next` asks to resolve the preparation, record the real id with
 `nilo delegation:started --session-id ID --delegation-id ID --runtime-agent-id ID`. If it fails, close the preparation
-with `delegation:complete --outcome BLOCKED`. In `collaboration` the first message asks the agent to wait; after
-recording the id, send the `followup` call the record returns. The wait depends on the subagent obeying: it is not a
-host block. The model is inherited; do not force a model or effort. In Claude Code
-the call uses the role's native type, description and prompt.
+with `delegation:complete --outcome BLOCKED`. In `collaboration` the model is inherited; do not force a model or effort.
+In Claude Code the call uses the role's native type, description and prompt.
 - Who runs each role is the owner's decision (`ROLES.md`; by default, developer and explorer are the other CLI), and
   `executor` says it in the step and in the delegation, with its account. With `external-cli`, `delegation:add` launches
   its run and leaves it `DISPATCHED`; call no tool. Follow its status with its `status_command`. If `executor.surface`

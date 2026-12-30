@@ -54,7 +54,7 @@ Uso:
     en /hooks (otra vez si cambian). .codex/rules/nilo.rules (tambien en el .gitignore) deja correr las ordenes de
     Nilo fuera del encierro de Codex, como en Claude Code. En Codex el PreToolUse protege escritura y Git; la identidad y credenciales
     de un run de rol salen de su entorno. El estado llega al abrir, tras compactar y, si cambio, en cada mensaje.
-    No hay registro equivalente de subagentes.
+    Nilo reconoce a los agentes que Codex abre por su cuenta.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
   nilo report [--project PATH]
@@ -985,7 +985,7 @@ Uso:
     con su formato, buscable y en el indice.
   nilo claim:hook [--project PATH]
     Uso interno del hook PostToolUse de Bash: liga a su agent_id el claim que un subagente acaba de tomar con nilo claim.
-  nilo metrics:subagent:hook [--project PATH]
+  nilo metrics:subagent:hook [--host claude|codex] [--project PATH]
     Uso interno de los hooks SubagentStart, SubagentStop y SessionStart: lee su entrada por stdin, mantiene el
     registro de subagentes vivos de la sesion y, al terminar uno, registra sus metricas y suelta los claims ligados a el.
   nilo metrics:session:hook --host claude|codex [--project PATH]

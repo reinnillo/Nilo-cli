@@ -18,7 +18,7 @@ import { exists } from "#core/paths";
 import { memoryContext, memoryPaths, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
 import { writeJsonAtomic } from "#core/json";
 import { providerStatePath } from "#agents/external-providers";
-import { confirmDelegationLaunch, resetMemoryContext } from "#agents/delegation-store";
+import { resetMemoryContext } from "#agents/delegation-store";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "harness-role-matrix-"));
@@ -68,9 +68,7 @@ test("la memoria llega a los cuatro mensajes de rol, con y sin brief", async (t)
     assert.equal(combination.received, "unknown");
     let message;
     if (external) message = dispatched;
-    else if (host === "claude") message = delegation.launch.arguments.prompt;
-    else message = (await confirmDelegationLaunch({ project: data.root, sessionId: session.session_id,
-      delegationId: delegation.delegation_id, runtimeAgentId: "simulado" })).followup.arguments.message;
+    else message = delegation.launch.arguments[host === "claude" ? "prompt" : "message"];
     assert.equal((message.match(/Marca común de memoria/g) ?? []).length, 1, `${host} externo=${external}`);
   }
 });

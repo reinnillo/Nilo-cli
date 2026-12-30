@@ -1,4 +1,5 @@
 {
+ "la delegación {0} está preparada y no consta que su agente arrancara: lánzalo con la llamada de su launch (el arranque se anota solo; si no consta, delegation:started) o ciérrala como bloqueada": "delegation {0} is prepared and there is no record that its agent started: launch it with the call in its launch (the start is recorded on its own; if it is not, delegation:started) or close it as blocked",
  "lo que un cierre dejó por terminar": "what a closing left to finish",
  " (Puedes elegir más de una: escríbelas en «Otra».)": " (You can choose more than one: type them in \"Other\".)",
  " (Recomendada)": " (Recommended)",
@@ -679,7 +680,6 @@
  "la confirmación del perfil del propietario": "the owner profile confirmation",
  "la delegación está parada desde {0}: ": "the delegation has been stopped since {0}: ",
  "la delegación {0} de otra sesión sigue preparada; no crees otra hasta resolverla": "delegation {0} of another session is still prepared; do not create another until it is resolved",
- "la delegación {0} está preparada y no consta que su agente arrancara: lánzalo con la llamada de su launch (en Claude Code el arranque se anota solo; en otro host, delegation:started) o ciérrala como bloqueada": "delegation {0} is prepared and there is no record that its agent started: launch it with its launch call (in Claude Code the start is noted automatically; on another host, delegation:started) or close it as blocked",
  "la documentación del proyecto": "the project documentation",
  "la escalación": "the escalation",
  "la escritura": "the write",

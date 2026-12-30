@@ -258,15 +258,18 @@ Delegar una unit de código a su rol abre su ciclo si falta (`code_run`, 1.7.0):
 `PREPARED` y sólo pasa a `DISPATCHED` cuando consta el identificador que
 devolvió el host. En Claude Code lo anota el hook PostToolUse de `Agent`
 (`delegation:hook`), que une el agente a su delegación por el `delegation_id`
-de su `launch_prompt`, nunca por el rol ni por el orden; en Codex no hay ese hook
-y se registra con `nilo delegation:started --session-id ID --delegation-id ID
---runtime-agent-id ID`. Una preparación que falla se cierra con
+de su `launch_prompt`, nunca por el rol ni por el orden. En Codex (1.8.6) lo
+anota su `SubagentStart`: trae el `agent_id` que ven los demás hooks, y el nombre
+de la tarea, que lleva el `delegation_id`, está en el registro del agente; la
+herramienta anterior de Codex no lo guarda, y ahí lo dice el prompt que recibe.
+Sin una de las dos no se liga nada. Donde no hay hook se registra con `nilo
+delegation:started --session-id ID --delegation-id ID --runtime-agent-id ID`; lo
+que dice el host manda sobre lo declarado. Una preparación que falla se cierra con
 `delegation:complete --outcome BLOCKED`. Lo demás se cierra solo: la de una
 unit al llegar a `DONE` o al terminar su ciclo sin arreglo, la del auditor con
-su veredicto y la del debugger con su diagnóstico. En colaboración
-el primer mensaje pide al subagente esperar y el trabajo va en el `followup`
-que devuelve el registro; la espera depende de que el subagente obedezca, no
-es un bloqueo del host. Se rechaza otra preparación pendiente y un agente
+su veredicto y la del debugger con su diagnóstico. Hasta 1.8.5 el primer mensaje
+a un agente de Codex le pedía esperar a que constara su id; desde 1.8.6 lleva ya
+su encargo, como en Claude Code. Se rechaza otra preparación pendiente y un agente
 distinto con otra delegación viva del mismo rol y alcance; volver a delegar al
 mismo subagente vivo sigue permitido.
 
@@ -395,8 +398,8 @@ Codex usa la superficie `collaboration`: `launch` le
 da `collaboration.spawn_agent` con `task_name` y `message`, y el modelo se
 hereda; `--model` no aplica. La integración de Codex (`.codex/hooks.json` y
 `.codex/config.toml`) abre su sesión al arrancar, le da el paso que toca al
-abrir, tras compactar y, en cada mensaje, sólo lo que cambió (1.8.6), y lleva la
-autonomía. No hay en Codex registro equivalente de subagentes.
+abrir, tras compactar y, en cada mensaje, sólo lo que cambió (1.8.6), registra
+los agentes que abre y lo que gastan, y lleva la autonomía.
 El `PreToolUse` instalado aplica el gate de escritura y la guarda de Git a las
 herramientas que reconoce; la identidad y las credenciales de un run de rol se
 resuelven desde su entorno.
@@ -666,7 +669,7 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `session` | hook | hook |
 | `context` | hook | hook |
 | `autonomy` | hook | hook |
-| `subagent` | hook | no soportado |
+| `subagent` | hook | hook |
 | `limit` | hook | hook |
 | `usage` | hook | hook |
 | `claim` | hook | hook |
@@ -680,8 +683,8 @@ Los eventos de Codex se contrastaron con Codex CLI 0.159.0 y 0.180.0
 (Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
 `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`,
 `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd` e `Interrupt`. Nilo usa
-`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop` y `SessionEnd`; los
-demás existen en el host y Nilo no los instala, así que no se le atribuyen. El
+`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `SubagentStart`,
+`SubagentStop`, `Stop` y `SessionEnd`; los demás existen en el host y Nilo no los instala, así que no se le atribuyen. El
 `PreToolUse` de Codex (`apply_patch|Bash`) es la protección del run de un rol
 (22.8.0): gate de escritura y guarda de Git con la misma política que Claude.
 Desde 1.8.6 también completa las credenciales de una orden de Nilo, si ese Codex
@@ -710,7 +713,7 @@ que actualizar no pide aprobar de nuevo.
 | Codex CLI 0.159.0, Windows | run de un rol en un proyecto de confianza: `apply_patch` dentro de la reserva pasa, fuera la extiende, sobre `.Nilo/config.json` se deniega; `git add` y `git commit` se deniegan y `git status` no; `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde sin `--sandbox` fijo | ejecución real con `codex exec` en un proyecto temporal de confianza (hooks sin aprobación persistida, `--dangerously-bypass-hook-trust` sólo en la prueba) | verificado |
 | Codex, Windows y POSIX | cada hook de `.codex/hooks.json` por PowerShell (`commandWindows`) o `sh` (`command`) con arranque, reanudación, limpieza, compactación, turno y cierre; salida contra lo que Codex acepta; CLI desaparecido | `test/codex-hooks-host.test.mjs` (simulación del host; se omite con el motivo si falta el shell) | simulado |
 | Codex CLI 0.159.0 y 0.180.0, Windows | hooks sin aprobar y aprobados, orden delicada con sí, con no y con `never`, y encerrado en el proyecto: Nilo, git y la orden aprobada | `test/codex-real.test.mjs`: el Codex de verdad con un modelo falso, sin cuenta; se omite si no hay Codex | verificado |
-| Codex | subagentes por la superficie de colaboración | — | pendiente: sin evidencia de host real; la garantía no se afirma |
+| Codex CLI 0.180.0, Windows | un agente abierto por Codex, con las dos versiones de su herramienta: queda ligado a su delegación, escribe en su reserva y no en otra, y su consumo consta | `test/codex-real.test.mjs` | verificado |
 | App de escritorio de Codex, macOS y Linux reales | — | — | pendiente |
 | Claude Code | hooks, write gate, credenciales y subagentes | `test/claude-hooks.test.mjs`, `test/credential-hook.test.mjs` y `test/codex-lifecycle.test.mjs` con los handlers generados | simulado |
 | Claude Code, Windows sin Git Bash | hooks en exec form lanzados sin shell; guardas de shell sobre la herramienta `PowerShell`; statusline bajo PowerShell y Git Bash | `test/claude-hooks.test.mjs` (los hooks y la statusline se ejecutan como los lanza el host) | simulado; el recorrido limpio de 1.3.0 mostró que la forma anterior no corría |

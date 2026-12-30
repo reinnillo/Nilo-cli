@@ -156,6 +156,7 @@ test("VA1: un encargo cuenta mientras su run, su subagente o su sesión den señ
     ["de un Nilo que no guardaba quién lo llevaba", { runtime_agent_id: "a-anterior" }, "unknown"],
     ["Claude, que lo habría anunciado", { runtime_agent_id: "a-otro", session_id: "claude-abierta" }, "unknown"],
     ["Codex con su sesión abierta", { runtime_agent_id: "c-1", session_id: "codex-abierta" }, "live"],
+    ["Codex, que sí lo anunció", { runtime_agent_id: "c-1", session_id: "codex-abierta", launch_evidence: { source: "host_hook" } }, "unknown"],
     ["Codex sin saber su programa", { runtime_agent_id: "c-1", session_id: "codex-sin-programa" }, "live"],
     ["Codex tras /clear", { runtime_agent_id: "c-1", session_id: "codex-con-clear" }, "live"],
     ["Codex que dijo que terminó", { runtime_agent_id: "c-1", session_id: "codex-terminada" }, "ended"],

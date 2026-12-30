@@ -21,7 +21,7 @@ import { isOpenStatus } from "#work/unit-states";
 import { unitLocations } from "#work/unit-storage";
 import { retireSubagents } from "#runtime/live-subagents";
 import { updateMessage } from "#runtime/update-record";
-import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, recordDelegationTiming, settledAgents } from "#agents/delegation-store";
+import { agentPaths, listDelegations, memoryContextPath, readDirectory, readMemoryContextRecord, sessionInitiative, launchTaskName, recordDelegationTiming, settledAgents } from "#agents/delegation-store";
 import { delegationCovers } from "#agents/delegation-scope";
 import { installedNativeProfile, nativeProfileName } from "#agents/native-profiles";
 import { providerGuarantees, readAgentIntegration, settleRelocation } from "#agents/hooks";
@@ -377,7 +377,7 @@ export function delegationLaunch(profile, options = {}) {
 async function externalLaunch(root, { provider, account, role, risk }) {
   const roleProfile = await projectRoleProfile(root, provider, role, { risk, account });
   const launch = profileLaunch(provider, { model: roleProfile.model, effort: roleProfile.thinking });
-  return { roleProfile, inherited: false, installed: null, launchProfile: { ...roleProfile, surface: "external-cli" },
+  return { roleProfile, installed: null, launchProfile: { ...roleProfile, surface: "external-cli" },
     settings: { model: launch.model, effort: launch.effort, model_source: "profile", effort_source: launch.effort ? "profile" : "inherited",
       effort_applied: launch.applied.effort !== "inherited" } };
 }
@@ -493,7 +493,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   if (external && model !== undefined) throw new Error(t("DELEGATION-MODEL-UNSUPPORTED: el modelo de un rol en la otra CLI es el de su perfil"));
   // Un subagente gasta de la cuenta de la sesión que lo lanza; si no consta cuál es, no se dice ninguna (CU3, 1.7.4).
   const account = external ? executor.account : await sessionAccount(executor.provider, env).catch(() => null);
-  const { roleProfile, inherited, installed, launchProfile, settings: effective } = external
+  const { roleProfile, installed, launchProfile, settings: effective } = external
     ? await externalLaunch(root, { provider: executor.provider, account: executor.account, role, risk })
     : await effectiveLaunch(root, { provider: session.provider, surface: capability.runtime, role, risk, model });
   const routing = executionRoute ? {
@@ -513,11 +513,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     objective, titles: delegated.map((entry) => entry.title).filter(Boolean), goals: delegated.map((entry) => entry.goal).filter(Boolean), writePaths: block ? block.write_set : item?.write_set ?? [] });
   const launchPrompt = subagentLaunchPrompt({ role, id, block, plan: plan ?? null, briefCommand, objective, agentId, delegationId,
     delivery: await deliveryPath(root, role, { id, block, item, opensRun, stabilizes: Boolean(unstableAudit(cycle?.run)?.left > 0) }), memory: memory.context });
-  const initialMessage = inherited
-    ? t`${SUBAGENT_MARKER.replace("<rol>", role)}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.`
-    : launchPrompt;
   const launch = external ? { tool: LAUNCH_SURFACES["external-cli"].tool, provider: executor.provider }
-    : delegationLaunch({ ...launchProfile, taskName: `nilo_${delegationId.replaceAll("-", "")}`, message: initialMessage, description: t`Trabajar ${role}` }, { installed });
+    : delegationLaunch({ ...launchProfile, taskName: launchTaskName(delegationId), message: launchPrompt, description: t`Trabajar ${role}` }, { installed });
   if (!launch) throw new Error(t("DELEGATION-BLOCKED: no hay contrato de lanzamiento para esta superficie"));
   const delegation = {
     schema_version: "1.0.0",

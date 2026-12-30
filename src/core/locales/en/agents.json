@@ -581,7 +581,6 @@
  "{0} {1} salió con código {2}{3}": "{0} {1} exited with code {2}{3}",
  "{0}, el proveedor de la sesión, la tiene: la hacen tus subagentes y no se pide nada": "{0}, the session's provider, has it: your subagents do it and nothing is requested",
  "{0}, {1} de tokens{2}": "{0}, {1} tokens{2}",
- "{0}. No ejecutes comandos ni cambies archivos; espera el mensaje de inicio del coordinador.": "{0}. Do not run commands or change files; wait for the coordinator's start message.",
  "{0}.effort: max no lo admite la sesión de Claude Code (effortLevel); usa high": "{0}.effort: the Claude Code session does not accept max (effortLevel); use high",
  "{0}.effort: {1} no es un esfuerzo admitido ({2})": "{0}.effort: {1} is not an accepted effort ({2})",
  "{0}.executor: el orchestrator es la sesión principal, no se delega": "{0}.executor: the orchestrator is the main session, it is not delegated",

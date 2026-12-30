@@ -102,5 +102,5 @@ export async function effectiveLaunch(root, { provider, surface, role, risk = nu
   const installed = provider === "claude" ? await installedNativeProfile(root, role) : null;
   const launchProfile = { ...roleProfile, model: resolvedModel, surface };
   const expected = provider === "claude" ? await projectRoleProfile(root, "claude", role) : undefined;
-  return { roleProfile, inherited, installed, launchProfile, settings: launchSettings(launchProfile, { installed, ...(expected ? { expected } : {}) }) };
+  return { roleProfile, installed, launchProfile, settings: launchSettings(launchProfile, { installed, ...(expected ? { expected } : {}) }) };
 }

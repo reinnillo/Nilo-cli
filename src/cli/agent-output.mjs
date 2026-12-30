@@ -34,12 +34,11 @@ const RUNTIME = ".Nilo/runtime";
 /**
  * `launch_prompt` ya lleva el `brief_command` (R2, 5.14.5), y `launch` es la
  * llamada completa de la superficie declarada (C2, 21.0.0). Cuando la llamada ya
- * lleva ese texto como su prompt, se entrega una sola copia; `followup` es lo que
- * `delegation:started` devuelve para enviarlo en colaboración.
+ * lleva ese texto como su prompt o su mensaje, se entrega una sola copia.
  */
 function delegation(value) {
-  const projected = essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt", "model", "effort", "launch", "followup"]);
-  if (value.launch?.arguments?.prompt === value.launch_prompt) delete projected.launch_prompt;
+  const projected = essentials(value, ["to_role", "agent_id", "planning_context", "block", "work_item_ids", "launch_prompt", "model", "effort", "launch"]);
+  if ([value.launch?.arguments?.prompt, value.launch?.arguments?.message].includes(value.launch_prompt)) delete projected.launch_prompt;
   return { ...projected, ref: `${RUNTIME}/agents/delegations/${value.delegation_id}.json` };
 }
 
@@ -98,8 +97,7 @@ const CODE_RUN = async () => codeRun((await import("#quality/candidate-plan")).d
 /** Las proyecciones que no necesitan ningún módulo de trabajo. */
 const PROJECTIONS = Object.freeze({
   "delegation:add": delegation,
-  // Tras registrar el id del host sólo falta, en colaboración, enviar el trabajo con `followup`.
-  "delegation:started": (value) => essentials(value, ["to_role", "agent_id", "followup"]),
+  "delegation:started": (value) => essentials(value, ["to_role", "agent_id"]),
   "delegation:complete": (value) => essentials(value, ["to_role", "agent_id"]),
   // El pedido pequeño (VF4, 1.7.0): qué unit nació y, sobre todo, la llamada con que se lanza.
   "work:quick": (value) => ({ ...value, unit: pick(value.unit, ["id", "assigned_role", "risk", "write_set", "tests", "warnings", "advisory"]),

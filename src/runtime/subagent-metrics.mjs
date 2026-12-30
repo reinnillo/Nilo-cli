@@ -4,7 +4,7 @@ import { delegationOfPrompt, listDelegations } from "#agents/delegation-store";
 import { modelMismatch } from "#agents/roles";
 import { t } from "#core/texts";
 import { lastModel, responseUsage } from "#runtime/transcript-usage";
-import { addTokens, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
+import { addTokens, codexRolloutUsage, contextTokens, emptyTokens, totalTokens } from "#runtime/usage-formats";
 import { readUsage, recordUsage } from "#runtime/usage-ledger";
 import { getWorkItem } from "#work/work-items";
 import { recordReads, summarizeReads, transcriptReads, withReadFiles } from "#runtime/transcript-reads";
@@ -19,7 +19,7 @@ import { sessionAccount } from "#autonomy/machine";
  * contexto pico. Sin datos no se puede decidir qué rol o qué brief optimizar.
  * Aquí sólo se mide: ningún límite ni bloqueo.
  *
- * El hook SubagentStop de Claude Code da el transcript del subagente y cada
+ * El hook SubagentStop de Claude Code, y el de Codex (HK2, 1.8.6), da el transcript del subagente y cada
  * parada deja una medición en el registro de consumo (`#runtime/usage-ledger`,
  * L2, 22.1.0) con `source: subagent`. Un subagente que se detiene y se reanuda
  * para varias veces, y cada parada trae su transcript acumulado: el registro se
@@ -74,19 +74,41 @@ export function transcriptMetrics(text) {
 }
 
 /**
+ * Lo mismo de un subagente de Codex (HK2, 1.8.6), desde el registro que da su aviso de fin (contrastado con 0.180.0): los tokens
+ * son los acumulados de su conversación, que empieza con él. Sin turnos medidos, `tokens` es null.
+ */
+export function codexTranscriptMetrics(text) {
+  const tools = {};
+  let first = null;
+  let last = null;
+  let peak = 0;
+  for (const line of String(text).split("\n")) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.timestamp && !Number.isNaN(Date.parse(entry.timestamp))) { first ??= entry.timestamp; last = entry.timestamp; }
+    const { type, name, info } = entry?.payload ?? {};
+    if (entry?.type === "response_item" && ["function_call", "custom_tool_call"].includes(type) && name) tools[name] = (tools[name] ?? 0) + 1;
+    if (entry?.type === "event_msg" && type === "token_count") peak = Math.max(peak, info?.last_token_usage?.input_tokens ?? 0);
+  }
+  const usage = codexRolloutUsage(text);
+  return { started_at: first, ended_at: last, duration_ms: first && last ? Date.parse(last) - Date.parse(first) : null, turns: usage?.turns ?? null,
+    tools: Object.fromEntries(Object.entries(tools).sort(([left], [right]) => left.localeCompare(right))), tokens: usage?.tokens ?? null, peak_context: peak, model: usage?.model ?? null };
+}
+
+/**
  * El fin de un subagente cuyo transcript no existe (MS1, 1.7.4). Claude Code
  * termina también agentes suyos, que ni anuncia al arrancar ni dejan transcript:
  * de ésos no hay nada que medir. Uno que Nilo conoce (`known`, o el de una
  * delegación) queda sin medir, con su motivo, y cuenta en la cobertura.
  */
-async function recordWithoutTranscript(root, input, { known, env }) {
+async function recordWithoutTranscript(root, input, { known, provider, env }) {
   const agentId = input.agent_id ?? null;
   const delegation = agentId ? (await listDelegations(root)).find((entry) => entry.runtime_agent_id === agentId) ?? null : null;
   if (!known && !delegation) return { recorded: false, reason: t("un agente del host que Nilo no lanzó, sin transcript") };
   // Una parada anterior sí se midió: sus tokens son lo último que se sabe, y no se borran.
   const previous = agentId ? (await readSubagentMetrics(root)).find((entry) => entry.agent_id === agentId) ?? null : null;
   if (previous?.tokens) return { recorded: false, reason: t("su última parada ya está medida") };
-  const line = await recordUsage(root, { source: "subagent", provider: "claude", account: await sessionAccount("claude", env), agent_id: agentId,
+  const line = await recordUsage(root, { source: "subagent", provider, account: await sessionAccount(provider, env), agent_id: agentId,
     agent_type: input.agent_type ?? null, session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null,
     role: delegation?.to_role ?? null, unit: delegation?.work_item_id ?? null, stops: (previous?.stops ?? 0) + 1,
     unmeasured: t`el transcript del subagente no existe: ${input.agent_transcript_path}` });
@@ -97,34 +119,35 @@ async function recordWithoutTranscript(root, input, { known, env }) {
  * `nilo metrics:subagent:hook`: registra el subagente que terminó. La respuesta
  * del hook es siempre vacía. `known` dice si Nilo lo vio arrancar o le soltó un claim.
  */
-export async function recordSubagentMetrics({ project = ".", input = {}, known = false, env = process.env } = {}) {
+export async function recordSubagentMetrics({ project = ".", input = {}, known = false, provider = "claude", env = process.env } = {}) {
   const root = await resolveProject(project);
   if (!input.agent_transcript_path) return { recorded: false, reason: t("sin agent_transcript_path") };
   let transcript;
   try { transcript = await readFile(input.agent_transcript_path, "utf8"); }
   catch (error) {
     if (error.code !== "ENOENT") throw error;
-    return recordWithoutTranscript(root, input, { known, env });
+    return recordWithoutTranscript(root, input, { known, provider, env });
   }
-  const metrics = transcriptMetrics(transcript);
-  const delegation = metrics.prompt ? delegationOfPrompt(await listDelegations(root), metrics.prompt) : null;
-  const { prompt: _prompt, ...measured } = metrics;
+  const { prompt = null, ...measured } = provider === "codex" ? codexTranscriptMetrics(transcript) : transcriptMetrics(transcript);
   const agentId = input.agent_id ?? null;
-  await recordTranscriptTiming(root, transcript, { provider: "claude", identity: agentId, path: input.agent_transcript_path,
+  // En Codex la delegación ya consta por su id desde que arrancó.
+  const delegation = prompt ? delegationOfPrompt(await listDelegations(root), prompt)
+    : provider === "codex" && agentId ? (await listDelegations(root)).filter((entry) => entry.runtime_agent_id === agentId).at(-1) ?? null : null;
+  await recordTranscriptTiming(root, transcript, { provider, identity: agentId, path: input.agent_transcript_path,
     session_id: input.session_id ?? null, unit: delegation?.work_item_id ?? null, delegation: delegation?.delegation_id ?? null });
   const previous = agentId === null ? null : (await readSubagentMetrics(root)).find((entry) => entry.agent_id === agentId) ?? null;
   // Una delegación de bloque no tiene `work_item_id`: lleva su bloque y las units que cubre.
   const units = delegation?.work_item_id ? [delegation.work_item_id] : delegation?.work_item_ids ?? [];
   const initiative = units.length ? (await getWorkItem(root, units[0]).catch(() => null))?.initiative_id ?? null : null;
-  const line = await recordUsage(root, { source: "subagent", provider: "claude", account: await sessionAccount("claude", env), agent_id: agentId, agent_type: input.agent_type ?? null,
+  const line = await recordUsage(root, { source: "subagent", provider, account: await sessionAccount(provider, env), agent_id: agentId, agent_type: input.agent_type ?? null,
     session_id: input.session_id ?? null, delegation_id: delegation?.delegation_id ?? null, role: delegation?.to_role ?? null, initiative,
     unit: delegation?.work_item_id ?? null, ...(delegation?.block ? { block: delegation.block, units: delegation.work_item_ids ?? [] } : {}),
     // Perfil, esfuerzo y ejecutor de su delegación (M0, 22.5.0): sin delegación, sin ellos.
     ...(delegation ? { profile: delegation.role_profile?.profile ?? null, effort: delegation.effort ?? null,
-      executor: `${delegation.executor?.provider ?? "claude"}:${delegation.executor?.surface ?? "subagent"}` } : {}),
+      executor: `${delegation.executor?.provider ?? provider}:${delegation.executor?.surface ?? "subagent"}` } : {}),
     expected_model: delegation?.model ?? null, model_source: delegation?.model_source ?? null,
-    model_mismatch: modelMismatch("claude", delegation?.model, measured.model),
-    stops: (previous?.stops ?? 0) + 1, ...measured, ...(agentId ? { reads: await recordReads(root, `agent:${agentId}`, transcriptReads(transcript.split("\n"), { provider: "claude", root })) } : {}) });
+    model_mismatch: modelMismatch(provider, delegation?.model, measured.model),
+    stops: (previous?.stops ?? 0) + 1, ...measured, ...(agentId ? { reads: await recordReads(root, `agent:${agentId}`, transcriptReads(transcript.split("\n"), { provider, root })) } : {}) });
   return { recorded: true, line };
 }
 

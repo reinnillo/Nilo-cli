@@ -23,9 +23,9 @@ async function fakeModel(reply) {
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (chunk) => { raw += chunk; });
-    request.on("end", () => {
+    request.on("end", async () => {
       if (request.method !== "POST" || !request.url.includes("responses")) { response.writeHead(200, { "content-type": "application/json" }); response.end('{"models":[],"data":[]}'); return; }
-      const items = reply(JSON.parse(raw));
+      const items = await reply(JSON.parse(raw));
       response.writeHead(200, { "content-type": "text/event-stream" });
       const say = (event) => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
       say({ type: "response.created", response: { id: "r" } });
@@ -40,6 +40,8 @@ async function fakeModel(reply) {
 
 let calls = 0;
 export const says = (text) => ({ type: "message", role: "assistant", id: `m${calls += 1}`, content: [{ type: "output_text", text }] });
+/** Un parche de `apply_patch`, que en Codex es una herramienta de texto libre. */
+export const patches = (text) => ({ type: "custom_tool_call", id: `p${calls += 1}`, call_id: `c${calls}`, name: "apply_patch", input: text });
 export const uses = (name, given, more = {}) => ({ type: "function_call", id: `f${calls += 1}`, call_id: `c${calls}`, name, ...more, arguments: JSON.stringify(given) });
 
 /** Un `codex app-server` y cómo hablarle. `asked` son las preguntas que haría a su usuario; contesta `answer()`. */
@@ -69,9 +71,10 @@ function appServer({ cwd, env, answer }) {
     waiting.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)));
     send({ id, method, params });
   });
-  const until = async (method, ms = 60_000) => {
+  /** Espera a que lo diga la conversación `thread`: los agentes que abre tienen la suya, y también la terminan. */
+  const until = async (method, thread, ms = 180_000) => {
     for (const from = Date.now(); Date.now() - from < ms;) {
-      if (events.some((event) => event.method === method)) return;
+      if (events.some((event) => event.method === method && event.params?.threadId === thread)) return;
       await new Promise((resolve) => { setTimeout(resolve, 25); });
     }
     throw new Error(`Codex no dijo ${method} en ${ms / 1000} s`);
@@ -100,7 +103,16 @@ export async function realCodex(t, { sandbox = "danger-full-access", approval = 
   Object.assign(env, { PATH: [bin, dirname(process.env.NILO_TEST_REAL_CODEX), ...path].join(delimiter), CODEX_HOME: home, NILO_HOME: join(base, "nilo"), TEMP: temporary, TMP: temporary, TMPDIR: temporary });
   let next = [];
   const seen = [];
-  const model = await fakeModel((body) => { seen.push(body); const step = next.shift(); return step ? [typeof step === "function" ? step(body) : step] : [says("listo")]; });
+  // Lo que hace cada agente que se abra: los pasos de `agents` cuyo texto lleva su encargo. Quien lo abrió lo tiene en su propia llamada.
+  const agents = [];
+  const agentSteps = (input) => (input.some((item) => item.type === "function_call" && item.name.endsWith("spawn_agent")) ? null
+    : agents.find(({ about }) => input.some((item) => item.type !== "function_call_output" && JSON.stringify(item).includes(about))) ?? null);
+  const model = await fakeModel(async (body) => {
+    const agent = agentSteps(body.input);
+    if (!agent) seen.push(body); else agent.seen = body.input;
+    const step = (agent?.steps ?? next).shift();
+    return step ? [typeof step === "function" ? await step(body) : step] : [says("listo")];
+  });
   const settings = `model = "gpt-5.5"\nmodel_provider = "falso"\ncheck_for_update_on_startup = false\n${config}\n[analytics]\nenabled = false\n\n[model_providers.falso]\nname = "falso"\nbase_url = "http://127.0.0.1:${model.port}/v1"\nwire_api = "responses"\nrequest_max_retries = 0\nstream_max_retries = 0\n\n`
     + `[windows]\nsandbox = "unelevated"\n\n[projects.'${root}']\ntrust_level = "trusted"\n`;
   await writeFile(join(home, "config.toml"), settings);
@@ -121,7 +133,7 @@ export async function realCodex(t, { sandbox = "danger-full-access", approval = 
     next = steps;
     server.events.length = 0;
     await server.request("turn/start", { threadId: thread.id, input: [{ type: "text", text: "sigue", text_elements: [] }] });
-    await server.until("turn/completed");
+    await server.until("turn/completed", thread.id);
     return seen.at(-1).input;
   };
   /** Una orden de shell: lo que el modelo lee de ella y las preguntas que Codex le hizo al usuario. */
@@ -136,7 +148,7 @@ export async function realCodex(t, { sandbox = "danger-full-access", approval = 
   const compact = async () => {
     server.events.length = 0;
     await server.request("thread/compact/start", { threadId: thread.id });
-    await server.until("turn/completed");
+    await server.until("turn/completed", thread.id);
   };
-  return { base, root, remote, env, home, thread: thread.id, server, seen, turn, run, compact };
+  return { base, root, remote, env, home, thread: thread.id, server, seen, agents, turn, run, compact };
 }
