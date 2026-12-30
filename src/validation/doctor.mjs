@@ -11,6 +11,7 @@ import { scmFor } from "#core/scm";
 import { headId as snapshotHead } from "#core/snapshot";
 import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
+import { reachableRemedy } from "#governance/project-guards";
 import { agentReach } from "#governance/agent-reach";
 import { PROTECTION_REMEDY, checkProtection, describeProtection, pendingProtection } from "#governance/host-protection";
 import { minimumFreeMemory } from "#agents/admission";
@@ -127,7 +128,7 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
     const integration = await agentIntegrationStatus(root);
     checks.push(integration.status === "current"
       ? { id: "agent-integration", status: "PASS", detail: t("hooks, statusline y perfiles como los genera esta versión") }
-      : { id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command });
+      : reachableRemedy({ id: "agent-integration", status: "WARN", ...(integration.code ? { code: integration.code } : {}), detail: integration.detail, command: integration.command }));
     // El tamaño de la memoria no es un fallo (MEM2, 1.4.0): se informa de él y de lo que la vista deja fuera.
     let memoryIssue; let size = ""; let essential = null;
     try {

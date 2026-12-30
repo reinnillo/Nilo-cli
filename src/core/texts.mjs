@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync, readdirSync } from "node:fs";
-import { agentLanguage, ownerLanguage, reader } from "#core/language";
+import { LANGUAGES, agentLanguage, ownerLanguage, reader } from "#core/language";
 import { written } from "#core/text-format";
 
 export { either, p } from "#core/text-format";
@@ -32,6 +32,7 @@ export function speakTo(reader) { audience = reader; spoken.clear(); }
 
 function current() {
   const listener = other.getStore() ?? audience ?? reader();
+  if (listener.language) return listener.language;
   if (!spoken.has(listener)) spoken.set(listener, listener === "agent" ? agentLanguage() : ownerLanguage().language);
   return spoken.get(listener);
 }
@@ -40,8 +41,25 @@ function current() {
 export const locale = () => (current() === "es" ? "es" : "en-US");
 
 /** Lo que `build` escribe, para otro lector, también si tarda: la pregunta que un agente deja al propietario, o lo que un chat pide a un agente. */
-export const toOwner = (build) => other.run("owner", build);
-export const toAgent = (build) => other.run("agent", build);
+const speaking = (listener, build) => (other.getStore()?.language ? build() : other.run(listener, build));
+export const toOwner = (build) => speaking("owner", build);
+export const toAgent = (build) => speaking("agent", build);
+
+/**
+ * Lo que `build` escribe en cada idioma de Nilo (ID1, 1.8.5). Lo instalado se reconoce comparándolo con esto y no con lo que
+ * escribiría este proceso: lo pudo instalar otro que hablaba distinto, y cada uno daría por malo lo del otro.
+ */
+export const inEveryLanguage = (build) => Object.keys(LANGUAGES).map((language) => other.run({ language }, build));
+
+/** Un texto para agentes que se prepara una vez por idioma. */
+export function forAgent(build) {
+  const made = new Map();
+  return () => toAgent(() => {
+    const language = current();
+    if (!made.has(language)) made.set(language, build());
+    return made.get(language);
+  });
+}
 
 export const t = (...args) => written(args, current() === "es" ? null : catalog(current()));
 

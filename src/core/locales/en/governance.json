@@ -1,4 +1,5 @@
 {
+ "{0}. Desde el chat no se puede arreglar: que el propietario corra `{1}` en la carpeta del proyecto, fuera del chat": "{0}. This cannot be fixed from the chat: ask the owner to run `{1}` in the project folder, outside the chat",
  "# Perfil del propietario (proyecto)": "# Owner profile (project)",
  "# Perfil del propietario (usuario)": "# Owner profile (user)",
  ": Nilo ya no usa clave del propietario": ": Nilo no longer uses an owner key",

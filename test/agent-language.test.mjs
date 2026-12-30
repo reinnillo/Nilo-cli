@@ -39,6 +39,8 @@ test("con el propietario en español, lo instalado y lo que un agente recibe va 
   };
   // El nombre del proyecto y lo que se planificó los escribió una persona o una prueba.
   const own = (text) => spanishIn(text.replaceAll("Hasta DONE", "Shop").split("\n").filter((line) => !/"(?:goal|title|purpose|release|question|summary|scope|outcome|exit_criteria)":/.test(line)).join("\n"));
+  // La prueba instaló en español, y lo que ya dice Nilo en otro idioma no se reescribe (ID1, 1.8.5): se quita para que lo escriba esta orden.
+  for (const path of ["AGENTS.md", ".Nilo/ROLES.md", ".Nilo/ownership.json", ".Nilo/roles", ".Nilo/prompts", ".claude/agents"]) await rm(join(root, path), { recursive: true, force: true });
   const upgraded = nilo(["upgrade", "--apply"]);
   assert.equal(upgraded.status, 0, upgraded.text);
   for (const path of ["AGENTS.md", ".Nilo/ROLES.md", ".Nilo/UPGRADES.md", ".Nilo/ownership.json", ".Nilo/roles/catalog.json", ...(await readdir(join(root, ".Nilo", "prompts"))).map((name) => `.Nilo/prompts/${name}`)]) {

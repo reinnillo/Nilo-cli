@@ -71,6 +71,7 @@ import { isOwnerAlias, isOwnerName, loadOwnerProfile, ownerProfileBlockers } fro
 import { gitIdentityBlockers } from "#install/git-identity";
 import { contextVerdict, measureSessionContext } from "#agents/session-context";
 import { agentIntegrationStatus, readAgentIntegration } from "#agents/hooks";
+import { reachableRemedy } from "#governance/project-guards";
 import { relocationNotice } from "#agents/relocation";
 import { openView } from "#runtime/view-registry";
 import { externalInput, externalNeedStep, recordProceedingWithout, unitRunsStep } from "#agents/external-need";
@@ -1016,7 +1017,7 @@ async function blockersFor(root, { repositories }) {
       blockers.push({ code: integration.code ?? "AGENT-INTEGRATION-STALE", detail: integration.detail, command: integration.command, cause: waitCause("agent-integration") });
     }
   }
-  return { blockers };
+  return { blockers: blockers.map((blocker) => reachableRemedy(blocker)) };
 }
 
 /**

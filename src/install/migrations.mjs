@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
-import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
+import { renderRolePrompt, harnessSchemas, renderTemplate, settledText } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { VERSION, installedProduct } from "#core/version";
 import { olderNumbering, releaseAtLeast, releaseName, releaseOfProduct } from "#core/release-order";
@@ -341,6 +341,7 @@ async function buildTargets(root, config, scm = null) {
   });
   // 12.1.0 (G1): sin repositorio que lo contenga, el proyecto pasa a medirse con instantáneas.
   if (scm) nextConfig.scm = { ...nextConfig.scm, provider: "none" };
+  const settled = async (path, render) => target(root, path, await settledText(join(root, path), render));
   const targets = [
     target(root, ".Nilo/config.json", `${JSON.stringify(nextConfig, null, 2)}\n`),
     ...(scm?.records ?? []).map((record) => target(root, record.path, record.content, "runtime-state")),
@@ -348,9 +349,9 @@ async function buildTargets(root, config, scm = null) {
     ...(await harnessSchemas(context)).map(({ name, content }) => target(root, `.Nilo/schema/${name}`, content)),
     ...(await instructionAdapters(context, root)).filter((adapter) => !adapter.unmanaged)
       .map((adapter) => target(root, adapter.relativePath, adapter.content, "integration")),
-    target(root, ".Nilo/roles/catalog.json", `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
-    target(root, ".Nilo/ownership.json", `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
-    target(root, ".Nilo/ROLES.md", await renderRolesDocument(nextConfig.agent_runtime)),
+    await settled(".Nilo/roles/catalog.json", () => `${JSON.stringify(roleCatalogDocument(), null, 2)}\n`),
+    await settled(".Nilo/ownership.json", () => `${JSON.stringify(ownershipDocument(), null, 2)}\n`),
+    await settled(".Nilo/ROLES.md", () => renderRolesDocument(nextConfig.agent_runtime)),
     target(root, ".Nilo/docs/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", await renderTemplate("nilo/UPGRADE-2.0.1-EXECUTION-ROLLBACK-STORAGE.md", context), "documentation"),
   ];
   if (!(await exists(join(root, ".Nilo/work/work-plan.json")))) {
@@ -358,7 +359,7 @@ async function buildTargets(root, config, scm = null) {
   }
   targets.push(...await findingLifecycleTargets(root));
   for (const role of ROLE_IDS) {
-    targets.push(target(root, `.Nilo/prompts/${role}.md`, await renderRolePrompt(role, context)));
+    targets.push(await settled(`.Nilo/prompts/${role}.md`, () => renderRolePrompt(role, context)));
   }
   // 5.13.0: el procedimiento sale de los prompts a guías bajo demanda.
   for (const topic of GUIDE_TOPICS) {

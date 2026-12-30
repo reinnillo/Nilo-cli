@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { ownerDecisionBlock, roleContractBlock, subagentGuardLine } from "#agents/roles";
-import { t } from "#core/texts";
+import { inEveryLanguage, t } from "#core/texts";
 
 const templatesRoot = new URL("../../templates/", import.meta.url);
 
@@ -25,6 +25,15 @@ export async function renderTemplate(relativePath, context) {
     .replaceAll("{{DATE}}", context.date)
     .replaceAll("{{DOCS_ROOT}}", context.docsRoot)
     .replaceAll("{{SUBAGENT_GUARD}}", subagentGuardLine());
+}
+
+/**
+ * Lo que tiene que decir el fichero `path`: lo instalado si es lo que `render` escribe en alguno de los idiomas de Nilo, y si
+ * no, lo de ahora (ID1, 1.8.5). Actualizar no reescribe un fichero sólo porque este proceso hable otro idioma.
+ */
+export async function settledText(path, render) {
+  const installed = await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return null; throw error; });
+  return installed !== null && (await Promise.all(inEveryLanguage(render))).includes(installed) ? installed : render();
 }
 
 /**

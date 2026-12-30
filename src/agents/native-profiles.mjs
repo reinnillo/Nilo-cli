@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DELEGATE_ROLE_IDS, GENERATED_PROFILE_MARKER, isGeneratedProfile } from "#agents/roles";
 import { projectRoleProfile } from "#agents/model-profile";
-import { t, toAgent } from "#core/texts";
+import { inEveryLanguage, t, toAgent } from "#core/texts";
 
 /**
  * Perfiles nativos de subagente de Claude Code (M3, 14.0.0): `.claude/agents/nilo-<rol>.md`.
@@ -37,19 +37,19 @@ async function expectedProfiles(root) {
     const profile = await projectRoleProfile(root, "claude", role);
     const prompt = await readText(join(root, ".Nilo", "prompts", `${role}.md`));
     if (prompt === null) { missing.push(role); continue; }
-    const content = [
+    const render = () => [
       "---", `name: ${nativeProfileName(role)}`, toAgent(() => t`description: Rol Nilo ${role}; úsalo sólo para trabajo delegado de este rol.`),
       `model: ${profile.model}`, `effort: ${profile.thinking}`, "---", "",
       GENERATED_PROFILE_MARKER, "", prompt.trimEnd(), "",
     ].join("\n");
-    profiles.push({ role, model: profile.model, effort: profile.thinking, path: nativeProfilePath(root, role), content });
+    profiles.push({ role, model: profile.model, effort: profile.thinking, path: nativeProfilePath(root, role), content: render(), written: inEveryLanguage(render) });
   }
   return { profiles, missing };
 }
 
 /**
  * Qué hay que escribir (`write`: los perfiles generados que faltan o que ya no
- * dicen lo que la matriz y el prompt dicen), qué es del propietario
+ * dicen lo que la matriz y el prompt dicen, en ningún idioma de Nilo), qué es del propietario
  * (`preserved`) y qué rol no tiene prompt del que sacarlo (`missing`).
  */
 export async function nativeProfilesPlan(root) {
@@ -58,7 +58,7 @@ export async function nativeProfilesPlan(root) {
   const { profiles, missing } = await expectedProfiles(root);
   for (const entry of profiles) {
     const current = await readText(entry.path);
-    if (current === entry.content) continue;
+    if (entry.written.includes(current)) continue;
     if (current !== null && !isGeneratedProfile(current)) { preserved.push(entry); continue; }
     write.push(entry);
   }

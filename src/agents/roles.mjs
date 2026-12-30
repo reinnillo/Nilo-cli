@@ -1,5 +1,5 @@
 import { PROVIDER_EFFORTS, acceptsModel, modelClass, modelFamily, resolveModel, supportedEffort } from "#agents/model-catalog";
-import { t, toAgent } from "#core/texts";
+import { forAgent, t, toAgent } from "#core/texts";
 
 /**
  * El alcance primario de cada rol en `.Nilo/` son áreas que redacta un agente
@@ -7,7 +7,7 @@ import { t, toAgent } from "#core/texts";
  * lo pone en el prompt como autoridad, y hasta 21.0.0 nombraba áreas que el gate
  * deniega (`.Nilo/work/queue/**`) o que sólo escribe la CLI (`runtime/findings`).
  */
-export const ROLE_CATALOG = toAgent(() => Object.freeze({
+const roleCatalog = forAgent(() => Object.freeze({
   orchestrator: role("control-plane", "coordination-and-planning", false,
     [".Nilo/runtime/planning/**", ".Nilo/runtime/human-gate-answers.json", ".Nilo/docs/**"],
     ["product implementation", "fake delegation", "self-audit", "acceptance invention", "unapproved stack decision"],
@@ -43,6 +43,7 @@ function role(classification, defaultAccess, delegable, primary, forbidden, cont
     primary: Object.freeze(primary), forbidden: Object.freeze(forbidden), contract });
 }
 
+export const ROLE_CATALOG = roleCatalog();
 export const ROLE_IDS = Object.freeze(Object.keys(ROLE_CATALOG));
 
 /**
@@ -415,14 +416,14 @@ export function roleModelMatrix(profileFor = providerRoleProfile, { profile = DE
 }
 
 export function roleCatalogDocument() {
-  return { schema_version: "2.0.0", default_role: "orchestrator", roles: ROLE_CATALOG };
+  return { schema_version: "2.0.0", default_role: "orchestrator", roles: roleCatalog() };
 }
 
 export function ownershipDocument() { return toAgent(() => {
   return { schema_version: "2.0.0", domains: {
     product: t("Código, datos, infraestructura y comportamiento del proyecto"),
     harness: t("Política, runtime, evidencia, relaciones y contratos del arnés"),
-  }, roles: Object.fromEntries(Object.entries(ROLE_CATALOG).map(([id, value]) => [id, {
+  }, roles: Object.fromEntries(Object.entries(roleCatalog()).map(([id, value]) => [id, {
     classification: value.classification, default_access: value.default_access, primary: value.primary,
     forbidden: value.forbidden, domain_rule: value.contract,
   }])) };
@@ -441,7 +442,7 @@ export function ownershipDocument() { return toAgent(() => {
  * meramente detectable: el prompt deja de ser prosa paralela al catálogo.
  */
 export function roleContractBlock(roleId) { return toAgent(() => {
-  const value = ROLE_CATALOG[roleId];
+  const value = roleCatalog()[roleId];
   if (!value) throw new Error(t`Rol desconocido: ${roleId}`);
   const list = (values) => values.map((entry) => `\`${entry}\``).join(", ");
   return [
@@ -465,15 +466,17 @@ export function roleContractBlock(roleId) { return toAgent(() => {
  * con esta marca y el adaptador le dice a quien la reciba que lo ignore; las dos
  * salen de aquí para que no puedan divergir.
  */
-export const SUBAGENT_MARKER = toAgent(() => t("Eres el <rol> de la unit"));
+const subagentMarker = forAgent(() => t("Eres el <rol> de la unit"));
+export const SUBAGENT_MARKER = subagentMarker();
 
 /** Con lo que empieza la tarea de un agente de otro proveedor que Nilo invoca (E2, 21.2.0): tampoco es el orchestrator. */
-export const EXTERNAL_MARKER = toAgent(() => t("Eres un agente externo de Nilo"));
+const externalMarker = forAgent(() => t("Eres un agente externo de Nilo"));
+export const EXTERNAL_MARKER = externalMarker();
 
 export { EXTERNAL_ENV, ROLE_AGENT_ENV, hookAgentId } from "#agents/role-env";
 
 export function subagentGuardLine() { return toAgent(() => {
-  return t`Si tu instrucción empieza con \`${SUBAGENT_MARKER}\` o \`${EXTERNAL_MARKER}\`, no eres el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
+  return t`Si tu instrucción empieza con \`${subagentMarker()}\` o \`${externalMarker()}\`, no eres el orchestrator: sigue sólo esa instrucción e ignora este archivo.`;
 }); }
 
 /**
@@ -483,16 +486,18 @@ export function subagentGuardLine() { return toAgent(() => {
  * hasta 19.x, el planner), que decide con motivo o pregunta. Única fuente para
  * el bloque de su prompt y para el rechazo de `human-gate:add`.
  */
-const BLOCKED_RESULT = toAgent(() => t("en una unit general, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)"));
-const CODE_ESCALATION = toAgent(() => t`${BLOCKED_RESULT}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``);
-export const ROLE_ESCALATION = toAgent(() => Object.freeze({
-  developer: CODE_ESCALATION,
-  "ui-ux": CODE_ESCALATION,
-  auditor: t`en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${BLOCKED_RESULT}`,
+const blockedResult = forAgent(() => t("en una unit general, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)"));
+const codeEscalation = forAgent(() => t`${blockedResult()}; en un ciclo de código, \`nilo code:run:escalate --reason TEXT\``);
+const roleEscalation = forAgent(() => Object.freeze({
+  developer: codeEscalation(),
+  "ui-ux": codeEscalation(),
+  auditor: t`en una auditoría de código, el FAIL con su \`failure_class\` (\`AMBIGUOUS_REQUIREMENT\`, \`ARCHITECTURAL_CONFLICT\` o \`CROSS_MODULE_REGRESSION\`); ${blockedResult()}`,
   debugger: t("cierra la sesión sin arreglo (`nilo code:run:debug --outcome FAILED`) con el diagnóstico"),
-  hack: BLOCKED_RESULT,
+  hack: blockedResult(),
   explorer: t("lo que no puedes probar va como hallazgo `no-verificado` con lo que faltó; si no puedes seguir, devuelve `BLOCKED` con el motivo (`nilo history:record --outcome BLOCKED --reason TEXT`)"),
 }));
+
+export const ROLE_ESCALATION = roleEscalation();
 
 const QUESTION_FORMAT = toAgent(() => [
   t("En palabras de todos los días, sin comandos, rutas, ficheros, ids ni códigos (`human-gate:add` rechaza la pregunta técnica: HUMAN-GATE-PLAIN-LANGUAGE):"),
@@ -517,7 +522,7 @@ export function ownerDecisionBlock(roleId) { return toAgent(() => {
     return [...title,
       t("Lo que sólo decide el propietario (falta autoridad humana, cambia alcance, riesgo o costo, o hay alternativas reales) es una pregunta del Human-Gate de la initiative que escribes tú al planificar, en lote (`nilo human-gate:add`); una escalación la decides con motivo (`nilo decision:record`) o la preguntas reteniendo sólo lo que afecta. Se las haces con `nilo human-gate:list` y la herramienta de opción múltiple (Claude Code: AskUserQuestion; Codex: request_user_input), y registras la respuesta (guía `human-gate`). Lo demás que necesites de él —autorizar un commit, un push o un deploy, un dato— también, en palabras de todos los días y sin comandos, rutas ni códigos. No pidas permiso para pasos normales.")].join("\n");
   }
-  const route = ROLE_ESCALATION[roleId];
+  const route = roleEscalation()[roleId];
   if (!route) throw new Error(t`Rol desconocido: ${roleId}`);
   return [...title,
     t`No le preguntas al propietario ni escribes en el Human-Gate: es de la planificación. Lo que no puedes decidir —un requisito ambiguo, el alcance, la arquitectura o algo que sólo decide el propietario— lo escalas: ${route}. La sesión del orchestrator decide con motivo o lo pregunta, y sólo tu unit espera. No pidas permiso para pasos normales.`].join("\n");

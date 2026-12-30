@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { usageError } from "#core/error-class";
 import { createFileSafely, mergeGitignore } from "#core/files";
-import { t } from "#core/texts";
+import { inEveryLanguage, t } from "#core/texts";
 import { renderRolePrompt, harnessSchemas, renderTemplate } from "#install/templates";
 import { GUIDE_TOPICS, guideTemplate } from "#agents/guides";
 import { sha256 } from "#core/json";
@@ -85,8 +85,10 @@ export function managedContentMatches(entry, content) {
 
 /** Conserva el contenido ajeno activo; sólo sustituye un bloque identificable de Nilo. */
 export async function instructionAdapters(context, root) {
-  const desired = [{ relativePath: "AGENTS.md", content: await renderTemplate("root/INSTRUCTIONS.md", context) },
-    { relativePath: "CLAUDE.md", content: CLAUDE_IMPORT }];
+  const render = () => renderTemplate("root/INSTRUCTIONS.md", context);
+  const desired = [{ relativePath: "AGENTS.md", content: await render() }, { relativePath: "CLAUDE.md", content: CLAUDE_IMPORT }];
+  // El mismo adaptador en otro idioma de Nilo está bien como está (ID1, 1.8.5).
+  const written = { "AGENTS.md": await Promise.all(inEveryLanguage(render)), "CLAUDE.md": [CLAUDE_IMPORT] };
   if (!root) return desired;
   let manifest = null;
   try { manifest = JSON.parse(await readFile(join(root, ".Nilo", "manifest.json"), "utf8")); }
@@ -98,7 +100,8 @@ export async function instructionAdapters(context, root) {
     adapter.expected_sha256 = sha256(previous);
     const starts = previous.split(INSTRUCTION_START).length - 1;
     const ends = previous.split(INSTRUCTION_END).length - 1;
-    const block = `${INSTRUCTION_START}\n${adapter.content.trimEnd()}\n${INSTRUCTION_END}`;
+    const asBlock = (content) => `${INSTRUCTION_START}\n${content.trimEnd()}\n${INSTRUCTION_END}`;
+    const block = asBlock(adapter.content);
     const entry = manifest?.managed?.find((item) => item.path === adapter.relativePath);
     if (starts || ends) {
       const range = instructionBlockRange(previous);
@@ -106,10 +109,11 @@ export async function instructionAdapters(context, root) {
       if (!managedContentMatches(entry, previous)) {
         throw new Error(t`El bloque de ${adapter.relativePath} no verificable con el manifiesto; conserva y revisa sus instrucciones`);
       }
-      adapter.content = previous.slice(0, range.start) + block + previous.slice(range.end);
+      const settled = written[adapter.relativePath].map(asBlock).includes(previous.slice(range.start, range.end));
+      adapter.content = settled ? previous : previous.slice(0, range.start) + block + previous.slice(range.end);
       continue;
     }
-    if (previous === adapter.content) { if (!entry) adapter.unmanaged = true; continue; }
+    if (written[adapter.relativePath].includes(previous)) { adapter.content = previous; if (!entry) adapter.unmanaged = true; continue; }
     if (entry && sha256(previous) === entry.sha256) continue;
     if (entry) throw new Error(t`${adapter.relativePath} gestionado fue modificado; conserva y revisa sus instrucciones antes de actualizar`);
     adapter.content = `${previous}${previous.endsWith("\n") || !previous ? "" : "\n"}\n${block}\n`;

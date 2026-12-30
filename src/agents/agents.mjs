@@ -1,4 +1,4 @@
-import { either, p, t, toAgent, toOwner } from "#core/texts";
+import { either, inEveryLanguage, p, t, toAgent, toOwner } from "#core/texts";
 import { PROJECT_DOCKER_NOTE, dockerEnvironment, exportedLines } from "#execution/docker-access";
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -734,7 +734,7 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   if (catalog) {
     compareIds(Object.keys(catalog.roles ?? {}), ROLE_IDS, "role catalog ids", errors);
     if (catalog.default_role !== "orchestrator") errors.push(t("role catalog default_role debe ser orchestrator"));
-    if (canonicalJson(catalog) !== canonicalJson(roleCatalogDocument())) errors.push(t("role catalog difiere del runtime instalado"));
+    if (!inEveryLanguage(() => canonicalJson(roleCatalogDocument())).includes(canonicalJson(catalog))) errors.push(t("role catalog difiere del runtime instalado"));
   }
   try {
     const ownership = await readJson(ownershipPath);
@@ -749,8 +749,11 @@ export async function roleMatrixDoctor(project = ".", { profileFor = providerRol
   // y el prompt que el agente sí lee podía no mencionarlos.
   for (const role of ROLE_IDS) {
     const content = await readFile(join(promptRoot, `${role}.md`), "utf8").catch(() => "");
-    if (!content.includes(roleContractBlock(role))) errors.push(t`prompt ${role}: no declara el contrato del catálogo`);
-    if (!content.includes(ownerDecisionBlock(role))) errors.push(t`prompt ${role}: no declara el protocolo de decisiones del propietario`);
+    // Los dos bloques en un mismo idioma, el que sea (ID1, 1.8.5): lo que falta se cuenta en el que más tiene.
+    const [contract, decisions] = inEveryLanguage(() => [roleContractBlock(role), ownerDecisionBlock(role)].map((block) => content.includes(block)))
+      .sort((left, right) => right.filter(Boolean).length - left.filter(Boolean).length)[0];
+    if (!contract) errors.push(t`prompt ${role}: no declara el contrato del catálogo`);
+    if (!decisions) errors.push(t`prompt ${role}: no declara el protocolo de decisiones del propietario`);
   }
   // El procedimiento salió de los prompts a guías que `next` nombra cuando el
   // estado las pide (X2): una guía que falta es un paso que no llega.

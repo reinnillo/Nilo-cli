@@ -1,14 +1,14 @@
 import { join } from "node:path";
 import { writeManagedFile } from "#core/paths";
-import { t, toAgent } from "#core/texts";
+import { forAgent, t, toAgent } from "#core/texts";
 import { renderTemplate } from "#install/templates";
 import { DEFAULT_LAUNCH_MEMORY, DELEGATE_ROLE_IDS, LAUNCH_MEMORY, PROFILE_RISKS, chosenExecutor, defaultRoleExecutor, parseExecutor, providerRoleProfile, roleModelMatrix } from "#agents/roles";
 import { resolveModelProfile } from "#agents/profile-store";
 
 /** Cómo se lee cada ejecutor de un rol (EJ1, 1.6.0). */
-const EXECUTOR_LABEL = toAgent(() => Object.freeze({ principal: t("la sesión principal"), other: t("la CLI que no es la principal") }));
+const executorNames = forAgent(() => Object.freeze({ principal: t("la sesión principal"), other: t("la CLI que no es la principal") }));
 /** Una lista se lee en su orden (MC6, 1.7.3): `claude:trabajo; si no, codex`. */
-const executorLabel = (value) => (parseExecutor(value) ?? []).map((entry) => (entry.choice ? EXECUTOR_LABEL[entry.choice] : entry.account ? `${entry.provider}:${entry.account}` : entry.provider)).join(t("; si no, "));
+const executorLabel = (value) => (parseExecutor(value) ?? []).map((entry) => (entry.choice ? executorNames()[entry.choice] : entry.account ? `${entry.provider}:${entry.account}` : entry.provider)).join(t("; si no, "));
 
 /** La gama si el perfil la nombra (MD1, 1.6.1): el modelo vigente depende de la CLI de cada máquina, y este fichero no. Lo que el propietario asignó está en la config y se nombra (MD2). */
 const modelName = (entry) => (entry.assigned_to ? `${entry.family} (${entry.assigned_to})` : entry.family ?? entry.model);

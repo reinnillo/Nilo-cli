@@ -1,6 +1,8 @@
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { t } from "#core/texts";
+import { insideWall } from "#core/wall";
 
 const real = (path) => { try { return realpathSync(path); } catch { return null; } };
 
@@ -26,4 +28,16 @@ export async function projectGuards(root) {
   }
   for (const path of [join(root, ".mcp.json"), join(root, ".git", "hooks")]) if (existsSync(path)) guards.push({ path, writable: false });
   return guards;
+}
+
+/** Los comandos de Nilo que escriben en lo protegido: dentro del encierro fallan. */
+const WRITES_GUARDED = /^nilo (?:agents:(?:integration|hooks:sync)|git:hooks:install|upgrade)\b/;
+
+/**
+ * Un aviso con un remedio que se puede seguir donde se lee (ID1, 1.8.5): dentro del encierro del chat, el que escribe en lo
+ * protegido es para el propietario y va sin orden, que el agente correría una y otra vez.
+ */
+export function reachableRemedy({ command, ...notice }, { walled = insideWall() } = {}) {
+  if (!walled || !WRITES_GUARDED.test(command ?? "")) return command === undefined ? notice : { ...notice, command };
+  return { ...notice, detail: t`${notice.detail}. Desde el chat no se puede arreglar: que el propietario corra \`${command}\` en la carpeta del proyecto, fuera del chat`, owner_decision: true };
 }
