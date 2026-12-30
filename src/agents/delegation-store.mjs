@@ -143,15 +143,14 @@ export async function settledAgents(root) {
 const SETTLED_DELEGATION = new Set(["COMPLETED", "BLOCKED", "FAILED"]);
 
 /** El agente terminó, no su encargo: las rondas futuras necesitan DISPATCHED. */
-export async function markHolderDelegationsEnded(root, { agentIds = [], owners = [] } = {}) {
-  return withControl(root, async () => {
-    for (const delegation of await listDelegations(root, { includeArchived: false })) {
-      if (delegation.status !== "DISPATCHED" || delegation.agent_ended_at
-        || !(agentIds.includes(delegation.runtime_agent_id) || owners.includes(delegation.agent_id))) continue;
-      await writeJsonAtomic(join(agentPaths(root).delegations, `${delegation.delegation_id}.json`),
-        { ...delegation, agent_ended_at: new Date().toISOString() });
-    }
-  });
+export async function holderDelegations(root, { agentIds = [], owners = [] } = {}) {
+  return (await listDelegations(root, { includeArchived: false })).filter((delegation) => delegation.status === "DISPATCHED" && !delegation.agent_ended_at
+    && (agentIds.includes(delegation.runtime_agent_id) || owners.includes(delegation.agent_id)));
+}
+
+/** Las marca, con `control` ya tomado. `at`: cuándo terminó, que puede ser antes (CA1, 1.8.5). */
+export async function markHolderDelegationsEnded(root, holders, at = new Date().toISOString()) {
+  for (const delegation of await holderDelegations(root, holders)) await writeJsonAtomic(join(agentPaths(root).delegations, `${delegation.delegation_id}.json`), { ...delegation, agent_ended_at: at });
 }
 
 /**

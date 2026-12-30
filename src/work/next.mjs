@@ -20,6 +20,8 @@ import { launchBatch } from "#work/launch";
 import { admissionCause, externalCause, waitCause, waitStep } from "#work/wait-cause";
 import { ownerStep } from "#work/owner-words";
 import { recoverClaims } from "#work/claims";
+import { finishClosings } from "#work/control";
+import { closingDue, openClosings } from "#work/closings";
 import { expiredClaimNotice, readClaimState } from "#work/claim-liveness";
 import { readHistory } from "#work/history-store";
 import { blockDecided, isOpenStatus } from "#work/unit-states";
@@ -1302,7 +1304,7 @@ async function externalRunsInFlight(root) {
  * la sesión del propietario.
  */
 /** Los efectos de una decisión que no dejó nada que aplicar: el punto de partida de cada una. */
-export const noNextEffects = () => ({ stale: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, memoryImport: false, explorationOffer: null, normOffer: [], unowned: null });
+export const noNextEffects = () => ({ stale: false, closings: false, staleBlocks: false, proceeding: [], runs: [], unattended: [], streamNotice: false, notesImport: false, memoryImport: false, explorationOffer: null, normOffer: [], unowned: null });
 
 export async function nextDecision(options = {}, { onStage = null } = {}) {
   const effects = noNextEffects();
@@ -1351,6 +1353,8 @@ export async function recordNextTurn(project, { startedAt, endedAt, bytes, sessi
 
 export async function applyNextEffects(project, effects, { unattended = false } = {}) {
   const root = await resolveProject(project);
+  // Un cierre que encontró a Nilo ocupado se termina aquí si nadie lo hizo antes (CA1, 1.8.5).
+  if (effects.closings) await finishClosings(root);
   if (effects.claims) await recoverClaims(root);
   if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
   // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0), y el terminado queda marcado (VL1, 1.8.4).
@@ -1444,6 +1448,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   const interruptedRuns = await staleRuns(root);
   effects.stale = interruptedRuns.length > 0;
   effects.staleBlocks = await blockRunsToSettle(root);
+  effects.closings = (await openClosings(root)).some((closing) => closingDue(closing));
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);

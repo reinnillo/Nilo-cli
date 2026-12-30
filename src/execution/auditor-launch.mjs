@@ -47,7 +47,7 @@ export async function launchAuditor({ root, block, sessionId, env = process.env,
         run_id: delegation.external_run, next: delegation.launch.status_command };
     }, { timeoutMs: 20_000 });
   } catch (error) {
-    return { launched: false, reason: error.message };
+    return { launched: false, reason: error.message, ...(error.code === "LOCK-BUSY" ? { busy: true } : {}) };
   }
 }
 

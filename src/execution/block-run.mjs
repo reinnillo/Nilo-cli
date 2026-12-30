@@ -14,6 +14,8 @@ import { ROLE_AGENT_ENV } from "#agents/roles";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
 import { releaseHolderClaims } from "#work/claims";
+import { readLiveClaims } from "#work/claim-liveness";
+import { blockRunClosing, forgetClosing, noteClosing, updateClosing } from "#work/closings";
 import { BLOCK_RUN_HEARTBEAT_MS, blockRunAhead, blockRunDirectory, liveBlockRuns, newBlockRunId, readBlockRun, readBlockRunRecord, writeBlockRun } from "#work/block-runs";
 import { settleStaleBlockRuns } from "#work/block-run-settle";
 
@@ -35,6 +37,9 @@ import { settleStaleBlockRuns } from "#work/block-run-settle";
  * cerrarse, lanza el de las entregas que llegaron o quedaron libres mientras
  * tanto (VF2, 1.7.0): ninguna espera a que alguien lo pida.
  */
+
+/** Lo que impidió lanzar, con `busy` si fue que Nilo estaba ocupado: eso se termina después (CA1, 1.8.5). */
+const heldBack = (error) => ({ launched: false, reason: error.message, ...(error.code === "LOCK-BUSY" ? { busy: true } : {}) });
 
 const summary = (run) => ({ schema_version: "1.0.0", run_id: run.run_id, kind: run.kind, block: run.block, ...(run.units ? { units: run.units } : {}), status: run.status,
   started_at: run.started_at, ...(run.finished_at ? { finished_at: run.finished_at } : {}),
@@ -94,7 +99,7 @@ export async function launchReadyUnits({ root, block, sessionId, env = process.e
     const { run_id: runId, status, error, next } = await launchBlockRun({ project: root, kind: "accept", block, sessionId, env, detach });
     return { launched: status === "RUNNING", block, run_id: runId, ...(error ? { reason: error } : {}), ...(next ? { next } : {}) };
   } catch (error) {
-    return { launched: false, block, reason: error.message };
+    return { ...heldBack(error), block };
   }
 }
 
@@ -106,7 +111,8 @@ async function launchRisky({ root, block, sessionId, env, detach, auditor }) {
   const untested = [];
   for (const unit of await freeAuditorUnits(root, block)) if (!auditTarget(await readUnitCodeRun(root, unit)).entry?.acceptance_run) untested.push(unit);
   if (untested.length) {
-    const { status, run_id: runId, next } = await launchBlockRun({ project: root, kind: "check", block, sessionId, env, detach }).catch((error) => ({ error: error.message }));
+    const { status, run_id: runId, next, busy } = await launchBlockRun({ project: root, kind: "check", block, sessionId, env, detach }).catch(heldBack);
+    if (busy) return { check: { launched: false, busy } };
     if (status === "RUNNING") return { check: { launched: true, run_id: runId, units: untested, next } };
   }
   const audited = await auditor({ root, block, sessionId, env });
@@ -172,13 +178,18 @@ async function launchFollowing(root, run, { env, detach, auditor }) {
 /**
  * `nilo code:block:supervise --run ID` (interno): el dueño de la vida del run.
  * Late, espera su turno en el bloque, juzga y deja el veredicto o el error en el
- * registro; al cerrarse suelta el claim del bloque que siga vivo a su nombre y
- * lanza lo que quedó listo.
+ * registro; al cerrarse hace lo que falta (`finishBlockRun`).
  */
 export async function superviseBlockRun({ project = ".", runId, runCommand, beatMs = BLOCK_RUN_HEARTBEAT_MS, turnMs = 1_000, env = process.env, detach = detachBlockSupervisor, auditor = launchAuditor } = {}) {
   const root = await resolveProject(project);
   let current = await readBlockRunRecord(root, runId);
   if (!current) throw new Error(t`BLOCK-RUN-UNKNOWN: no hay un run de bloque ${runId} en este proyecto`);
+  // Ya juzgó, y su cierre quedó a medias: sólo falta eso (CA1, 1.8.5).
+  const unfinished = await blockRunClosing(root, runId);
+  if (unfinished) {
+    if (current.status === "RUNNING") await settleStaleBlockRuns(root);
+    return finishBlockRun(root, await readBlockRun(root, runId), unfinished, { env, detach, auditor });
+  }
   if (current.status !== "RUNNING") return summary(current);
   let queue = Promise.resolve();
   const write = (patch) => {
@@ -203,12 +214,29 @@ export async function superviseBlockRun({ project = ".", runId, runCommand, beat
   } finally {
     clearInterval(timer);
   }
+  // Lo que falta después del veredicto se apunta antes de darlo: si esto se corta o Nilo está ocupado, otro lo termina.
+  const closing = await noteClosing(root, { block_run: runId });
   await write({ ...ending, finished_at: new Date().toISOString() });
-  // Cerrado el run, su claim deja de estar protegido: lo que el cierre no soltó (un FAIL de auditoría ya lo soltó; un error, no) se suelta aquí.
-  if (current.claim_id) await releaseHolderClaims({ project: root, claimIds: [current.claim_id], via: "block-run-closed" });
-  const following = await launchFollowing(root, current, { env, detach, auditor });
-  return { ...summary(current), ...(following ? { following } : {}) };
+  return finishBlockRun(root, current, closing, { env, detach, auditor });
 }
+
+/**
+ * Lo que sigue al veredicto de un run: suelta el claim del bloque que siga vivo a su nombre y lanza lo que quedó listo. Si Nilo
+ * está ocupado, deja dicho que falta (`waiting`), y quien toma `control` arranca otra vez este supervisor para terminarlo.
+ */
+async function finishBlockRun(root, run, closing, { env, detach, auditor }) {
+  // Cerrado el run, su claim deja de estar protegido: lo que el cierre no soltó (un FAIL de auditoría ya lo soltó; un error, no) se suelta aquí.
+  if (run.claim_id) await releaseHolderClaims({ project: root, claimIds: [run.claim_id], via: "block-run-closed" });
+  // Con el bloque aún tomado, lo siguiente no se podría lanzar.
+  const held = Boolean(run.claim_id) && (await readLiveClaims(root)).some((claim) => claim.claim_id === run.claim_id);
+  const following = held ? null : await launchFollowing(root, run, { env, detach, auditor });
+  if (held || [following, following?.check, following?.auditor].some((entry) => entry?.busy)) await updateClosing(root, { ...closing, waiting: true });
+  else await forgetClosing(root, closing);
+  return { ...summary(run), ...(following ? { following } : {}) };
+}
+
+/** Arranca de nuevo el supervisor de un run ya cerrado, para que termine su cierre. En su propia unidad: la del run puede no haber acabado de irse. */
+export const detachClosing = (root, runId) => detachBlockSupervisor(root, runId, process.env, { unit: `nilo-block-${runId}-${Date.now().toString(36)}` });
 
 /** `nilo code:block:status --run ID [--wait]`: el estado y, terminado, el veredicto. Con `wait`, espera hasta `timeoutMs`. */
 export async function blockRunStatus({ project = ".", runId, wait = false, timeoutMs = 540_000, pollMs = 2_000, now = () => Date.now() } = {}) {

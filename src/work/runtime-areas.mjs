@@ -38,6 +38,7 @@ export const RUNTIME_AREAS = Object.freeze({
   reservations: area("live", t("reservas de rutas"), "own", { unit: true }),
   locks: area("live", t("candados"), "own"),
   "block-runs": area("live", t("auditorías en marcha"), "own"),
+  closings: area("live", t("lo que un cierre dejó por terminar"), "own"),
   chat: area("live", t("copias donde trabaja el chat"), "own"),
   persona: area("live", t("la sesión de la cuenta de prueba mientras se usa"), "own"),
   "filesystem-probe": area("live", t("la prueba del disco mientras corre"), "own"),

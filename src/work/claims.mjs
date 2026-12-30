@@ -5,6 +5,7 @@ import { claimError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { withControl } from "#work/control";
+import { forgetClosing, noteClosing, openClosings, updateClosing } from "#work/closings";
 import { either, p, t } from "#core/texts";
 import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWorkItem } from "#work/work-items";
 import { CLAIM_STARTS, blockDecided, claimRule, isClosed } from "#work/unit-states";
@@ -27,7 +28,7 @@ import { blockAuditState, blockAwaitsDiagnosis, separableUnits, unitsJudgedBy } 
 import { hookAgentId } from "#agents/roles";
 import { phaseGate, phaseNotOpenError } from "#work/work-plan";
 import { recordStage } from "#runtime/timing-ledger";
-import { confirmFromClaim, listDelegations, markHolderDelegationsEnded, readAgentSession } from "#agents/delegation-store";
+import { confirmFromClaim, holderDelegations, listDelegations, markHolderDelegationsEnded, readAgentSession } from "#agents/delegation-store";
 import { carryInitiative } from "#agents/session-carry";
 import { delegationCovers } from "#agents/delegation-scope";
 import { expiredClaimNotice, isClaimLive, readClaimState, readLiveClaims } from "#work/claim-liveness";
@@ -209,6 +210,7 @@ const takenExtension = (root, item, paused) => (paused.extensions.length ? retai
 export async function resumeClaim({ project = ".", agentId = null, claimId = null, owner = null, unit = null, block = null } = {}) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
+  await keepWorking(root, { agentId, claimId });
   const mine = ({ claim }) => (claimId ? claim.claim_id === claimId && claim.owner === owner : Boolean(agentId) && claim.agent_id === agentId);
   const named = (entries) => new Set(entries.filter(({ claim }) => (!unit || claim.work_item_id === unit) && (!block || claim.block === block)).map(({ claim }) => claim.claim_id));
   // Sin candado, lo normal: nadie está en pausa.
@@ -240,8 +242,17 @@ export async function resumeClaim({ project = ".", agentId = null, claimId = nul
   });
 }
 
+/** El agente que paró y sigue no pierde lo suyo por un fin de turno que se quedó apuntado (CA1, 1.8.5): deja de estarlo. */
+export async function keepWorking(root, { agentId = null, claimId = null }) {
+  if (!agentId && !claimId) return;
+  for (const closing of await openClosings(root)) {
+    if (closing.release?.via === PAUSE && closing.release.claims.some((claim) => (agentId && claim.agent_id === agentId) || (claimId && claim.claim_id === claimId))) await forgetClosing(root, closing);
+  }
+}
+
 /** Antes de decidir sobre lo que hace un agente: si no tiene ninguna unit y dejó una en pausa, la recupera. */
 export async function resumeIdleAgent(root, agentId) {
+  await keepWorking(root, { agentId });
   if (!agentId || !(await readPaused(harnessPaths(root))).some(({ claim }) => claim.agent_id === agentId)) return;
   if (!(await readLiveClaims(root)).some((claim) => claim.agent_id === agentId)) await resumeClaim({ project: root, agentId });
 }
@@ -450,25 +461,37 @@ async function mutateOwnedClaim({ project, id, claimId, owner, holderEnded = fal
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
   return withControl(paths.root, async () => {
-    let claimPath = unitFile(paths.claims, id);
-    let claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
-    // Los claims de planificación no tienen work-item id. Aceptar su contexto
-    // evita obligar al operador a conocer el nombre interno planning-<uuid>.
-    if (!claim && await exists(paths.claims)) {
-      for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
-        const candidatePath = join(paths.claims, name);
-        const candidateClaim = await readJson(candidatePath);
-        if (candidateClaim.work_item_id === null && candidateClaim.planning_context === id && candidateClaim.claim_id === claimId) {
-          claimPath = candidatePath; claim = candidateClaim; break;
-        }
+    const found = await claimFile(paths, id, claimId);
+    if (!found) throw new Error(t`No hay claim activo para ${id}`);
+    await ownsClaim(root, found.claim, { claimId, owner, holderEnded, strict: true });
+    return operation({ root, paths, ...found });
+  });
+}
+
+/** El claim que hay en `id`, sea de quien sea, con su fichero; o null. */
+async function claimFile(paths, id, claimId) {
+  let claimPath = unitFile(paths.claims, id);
+  let claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
+  // Los claims de planificación no tienen work-item id. Aceptar su contexto
+  // evita obligar al operador a conocer el nombre interno planning-<uuid>.
+  if (!claim && await exists(paths.claims)) {
+    for (const name of (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json"))) {
+      const candidatePath = join(paths.claims, name);
+      const candidateClaim = await readJson(candidatePath);
+      if (candidateClaim.work_item_id === null && candidateClaim.planning_context === id && candidateClaim.claim_id === claimId) {
+        claimPath = candidatePath; claim = candidateClaim; break;
       }
     }
-    if (!claim) throw new Error(t`No hay claim activo para ${id}`);
-    if (claim.claim_id !== claimId || claim.owner !== owner) throw new Error(t("El claim no pertenece al solicitante"));
-    if (!holderEnded && !await isClaimLive(root, claim)) throw new Error(t("El claim expiro y requiere recovery"));
-    const claimKey = claim.work_item_id ? unitKey(claim.work_item_id) : `planning-${claim.claim_id}`;
-    return operation({ root, paths, claimPath, claim, claimKey });
-  });
+  }
+  return claim && { claimPath, claim, claimKey: claim.work_item_id ? unitKey(claim.work_item_id) : `planning-${claim.claim_id}` };
+}
+
+/** ¿Es de quien lo pide y sigue vivo? Con `strict`, por qué no. */
+async function ownsClaim(root, claim, { claimId, owner, holderEnded, strict = false }) {
+  const why = claim.claim_id !== claimId || claim.owner !== owner ? t("El claim no pertenece al solicitante")
+    : !holderEnded && !await isClaimLive(root, claim) ? t("El claim expiro y requiere recovery") : null;
+  if (why && strict) throw new Error(why);
+  return why === null;
 }
 
 /** Los claims del bloque con esa credencial: los que tomó `claim --block`. */
@@ -523,25 +546,92 @@ async function handedOffClaim(project, id, claimId, owner) {
   return null;
 }
 
+/** Suelta un claim, con `control` tomado: lo aparta y su unit vuelve a su estado. */
+async function putDown({ paths, claimPath, claim, claimKey }, via) {
+  // Un claim de planificación no representa un work-item y por eso su id
+  // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
+  // resolvemos y validamos la unidad antes de mover el claim: un error no
+  // puede revocar una autoridad por accidente.
+  if (claim.work_item_id !== null) await getWorkItem(paths.root, claim.work_item_id);
+  await mkdir(paths.recovery, { recursive: true });
+  const releasedPath = join(paths.recovery, `${Date.now()}-${claimKey}-released.json`);
+  const released = { ...claim, released_at: new Date().toISOString(), ...(via ? { released_via: via } : {}) };
+  await rename(claimPath, releasedPath);
+  if (via) await writeJsonAtomic(releasedPath, released);
+  return afterPutDown(paths, released, releasedPath, via);
+}
+
+/** Lo que sigue a apartar el claim. Repetirlo no cambia nada: un corte entre lo uno y lo otro se termina así. */
+async function afterPutDown(paths, released, releasedPath, via) {
+  const item = released.work_item_id === null ? null : (await getWorkItem(paths.root, released.work_item_id)).item;
+  await recordClaimTiming(paths.root, released, released.released_at, "RELEASED");
+  if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, item.id, { status: released.previous_status ?? "READY" }, null, { event: "release", actor: released.owner });
+  if (item && via === PAUSE) await keepPaused(paths, released, await readExtensions(paths.root, item.id));
+  if (item) await settleReservation(paths.root, item);
+  return { ...released, released: true, released_path: releasedPath };
+}
+
+/**
+ * Hace una suelta apuntada (CA1, 1.8.5), con `control` tomado; la llama quien lo toma (`#work/control`). De cada claim, sólo si
+ * sigue siendo ése: si la unit la tomó otro, no se hace nada. Devuelve lo soltado, o `error` si no se pudo por otra causa, que
+ * queda en el apunte.
+ */
+export async function settleRelease(root, closing) {
+  const paths = harnessPaths(root);
+  const { claims, agent_ids: agentIds = [], owners = [], via } = closing.release;
+  const released = [];
+  try {
+    for (const { id, claim_id: claimId } of claims) {
+      const found = await claimFile(paths, id, claimId);
+      if (found) { if (found.claim.claim_id === claimId) released.push(await putDown({ paths, ...found }, via)); continue; }
+      const half = await releasedClaim(paths, claimId, id);
+      if (half) released.push(await afterPutDown(paths, half.claim, half.path, via));
+    }
+    if (agentIds.length || owners.length) await markHolderDelegationsEnded(root, { agentIds, owners }, closing.at);
+  } catch (error) {
+    await updateClosing(root, { ...closing, error: error.message });
+    return { released, error };
+  }
+  await forgetClosing(root, closing);
+  return { released };
+}
+
+/** El claim `claimId` de `id` que ya se apartó, con su fichero, o null. */
+async function releasedClaim(paths, claimId, id) {
+  if (!(await exists(paths.recovery))) return null;
+  for (const name of (await readdir(paths.recovery)).filter((entry) => entry.endsWith(`-${unitKey(id)}-released.json`) || entry.endsWith(`-planning-${claimId}-released.json`))) {
+    const path = join(paths.recovery, name);
+    const claim = await readJson(path).catch(() => null);
+    if (claim?.claim_id === claimId && (claim.work_item_id ?? claim.planning_context) === id) return { path, claim: { released_at: new Date().toISOString(), ...claim } };
+  }
+  return null;
+}
+
+/** Apunta la suelta y la hace. Con Nilo ocupado queda apuntada, y la hace quien lo tiene ocupado: `pending`. */
+async function closeRelease(root, release) {
+  const closing = await noteClosing(root, { release });
+  try {
+    const outcome = await withControl(root, (outcomes) => outcomes.get(closing.closing_id));
+    if (outcome?.error) throw outcome.error;
+    return { pending: false, released: outcome?.released ?? null };
+  } catch (error) {
+    if (error.code !== "LOCK-BUSY") throw error;
+    return { pending: true, released: null };
+  }
+}
+
 export async function releaseClaim({ project = ".", id, claimId, owner, via = null, holderEnded = false }) {
   try {
-    return await mutateOwnedClaim({ project, id, claimId, owner, holderEnded }, async ({ paths, claimPath, claim, claimKey }) => {
-      // Un claim de planificación no representa un work-item y por eso su id
-      // (`planning-<uuid>`) no satisface el patrón de unidades. Para los demás,
-      // resolvemos y validamos la unidad antes de mover el claim: un error no
-      // puede revocar una autoridad por accidente.
-      const item = claim.work_item_id === null ? null : (await getWorkItem(paths.root, claim.work_item_id)).item;
-      await mkdir(paths.recovery, { recursive: true });
-      const releasedPath = join(paths.recovery, `${Date.now()}-${claimKey}-released.json`);
-      const released = { ...claim, released_at: new Date().toISOString(), ...(via ? { released_via: via } : {}) };
-      await rename(claimPath, releasedPath);
-      if (via) await writeJsonAtomic(releasedPath, released);
-      await recordClaimTiming(paths.root, claim, released.released_at, "RELEASED");
-      if (item?.status === "IN_PROGRESS") await updateWorkItem(paths.root, id, { status: claim.previous_status ?? "READY" }, null, { event: "release", actor: claim.owner });
-      if (item && via === PAUSE) await keepPaused(paths, released, await readExtensions(paths.root, item.id));
-      if (item) await settleReservation(paths.root, item);
-      return { ...released, released: true, released_path: releasedPath };
-    });
+    // El fin de una fase (`via`) no tiene quien lo repita: se apunta antes (CA1, 1.8.5). Quien lo pide a mano, sí.
+    if (via) {
+      const root = await resolveProject(project);
+      const found = await claimFile(harnessPaths(root), id, claimId);
+      if (found && await ownsClaim(root, found.claim, { claimId, owner, holderEnded })) {
+        const { pending, released } = await closeRelease(root, { claims: [{ id, claim_id: claimId, agent_id: found.claim.agent_id ?? null }], via });
+        return released?.[0] ?? { ...found.claim, released: !pending, ...(pending ? { pending: true } : {}) };
+      }
+    }
+    return await mutateOwnedClaim({ project, id, claimId, owner, holderEnded }, (held) => putDown(held, via));
   } catch (error) {
     const handedOff = await handedOffClaim(project, id, claimId, owner);
     if (handedOff) return { ...handedOff, released: true, already: true };
@@ -568,7 +658,8 @@ export async function releaseAgentClaims({ project = ".", agentId } = {}) {
  * vía para el subagente que termina (SubagentStop) y para la sesión desatendida
  * que muere con sus subagentes dentro (AU3, 1.3.0): su unit vuelve a su estado
  * anterior y la siguiente sesión la retoma. El fin suelta también el claim que
- * superó su TTL mientras el titular vivía. Devuelve las units soltadas.
+ * superó su TTL mientras el titular vivía. Devuelve las units soltadas: ninguna si Nilo
+ * estaba ocupado, que las suelta quien lo tiene ocupado (CA1, 1.8.5).
  * `claimIds` suelta claims por su id (el de un run de bloque muerto, BL2).
  * El claim del bloque que juzga un run vivo es del run (BL2, 1.3.0): lo suelta
  * su cierre, no el fin del agente que lo lanzó ni el de su sesión.
@@ -586,14 +677,11 @@ export async function releaseHolderClaims({ project = ".", agentIds = [], owners
       .map((name) => readJson(join(paths.claims, name)).catch(() => null))))
       .filter((claim) => claim && (agents.has(claim.agent_id) || names.has(claim.owner) || ids.has(claim.claim_id)) && !except.has(claim.claim_id))
     : [];
-  const released = [];
-  for (const claim of held) {
-    const id = claim.work_item_id ?? claim.planning_context;
-    await releaseClaim({ project: root, id, claimId: claim.claim_id, owner: claim.owner, via, holderEnded: true });
-    released.push(id);
-  }
-  await markHolderDelegationsEnded(root, { agentIds, owners });
-  return released;
+  const holders = { agentIds: [...agents], owners: [...names] };
+  if (!held.length && !(await holderDelegations(root, holders)).length) return [];
+  const claims = held.map((claim) => ({ id: claim.work_item_id ?? claim.planning_context, claim_id: claim.claim_id, agent_id: claim.agent_id ?? null }));
+  const { pending } = await closeRelease(root, { claims, agent_ids: holders.agentIds, owners: holders.owners, via });
+  return pending ? [] : claims.map((claim) => claim.id);
 }
 
 /**
