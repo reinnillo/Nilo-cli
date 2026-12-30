@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { UNIT_REF, assertString } from "#core/json";
-import { withLock } from "#core/lock";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
+import { resolveProject } from "#core/paths";
 import { t } from "#core/texts";
 import { findCodeRun } from "#execution/code-run";
 import { assertNoCrossInitiativeWait } from "#work/initiative-dependencies";
@@ -101,7 +101,7 @@ export async function splitInitiative({ project = ".", initiative: originId, uni
   const why = (reason ?? t`partida de ${originId}: ${title.trim()}`).trim();
   assertString(why, "reason", { min: 12 });
   const ids = requestedUnits(originId, units);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     await assertStoreIntegrity(root, { initiatives: [originId] });
     const origin = await readInitiativeTree(root, originId);
     if (!origin) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${originId}`);

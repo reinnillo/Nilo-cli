@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { usageError } from "#core/error-class";
 import { INITIATIVE_SLUG, NOTE_ID, describePattern, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { t } from "#core/texts";
 import { citeSources } from "#knowledge/entry-files";
 import { assertNotesLinkable } from "#knowledge/notes";
@@ -65,7 +65,7 @@ export async function saveStreams(project, registry) {
 
 export async function acknowledgeStreamNotice(project) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const registry = await readStreams(root);
     if (registry.legacy_notice_pending) await saveStreams(root, { ...registry, legacy_notice_pending: false });
   });

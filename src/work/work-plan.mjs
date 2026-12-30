@@ -28,7 +28,7 @@ import { archiveSettledDelegations } from "#agents/delegation-store";
 import { archiveSettledRuns } from "#agents/external-runs";
 import { archiveSettledUnattended } from "#autonomy/unattended-store";
 import { archiveSettledBlockRuns } from "#work/block-runs";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 
 export { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
 import { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
@@ -116,7 +116,7 @@ export async function assignStream({ project = ".", stream, title, initiatives =
   const root = await resolveProject(project); const paths = harnessPaths(root);
   const ids = typeof initiatives === "string" ? initiatives.split(",").map((id) => id.trim()).filter(Boolean) : initiatives;
   if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== "string" || !INITIATIVE_ID.test(id))) throw new Error(t("STREAM-INITIATIVES-REQUIRED: declara --initiatives A,B"));
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const prepared = await prepareStream(root, { id: stream, ...(title === undefined ? {} : { title }) });
     const changes = [];
     for (const id of [...new Set(ids)]) {
@@ -825,7 +825,7 @@ export async function readWorkPlan(project = ".") {
 
 export async function writeWorkPlan({ project = ".", plan, sessionId, ...credentials }) {
   const root = await resolveProject(project); const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
   let registry = await readStreams(root); let changedRegistry = false;
   // Nilo numera los nodos nuevos y rechaza un id que no asignó (7.0.0).
   const numbered = { ...assertObject(plan, "work-plan"), initiatives: [] };

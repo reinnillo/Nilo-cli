@@ -1,5 +1,5 @@
-import { withLock } from "#core/lock";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
+import { resolveProject } from "#core/paths";
 import { assertAttended } from "#autonomy/machine";
 import { t } from "#core/texts";
 import { readStreams, saveStreams } from "#work/stream-registry";
@@ -38,7 +38,7 @@ export async function pauseStreams({ project = ".", streams, all = false, except
   if (all && ids(streams).length) throw new Error(t("STREAM-PAUSE-SCOPE: o --stream ID[,ID…] o --all [--except ID], no los dos"));
   if (!all && except !== null) throw new Error(t("STREAM-PAUSE-SCOPE: --except va con --all"));
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const registry = await readStreams(root);
     const kept = except === null ? [] : findStreams(registry, ids(except)).map((stream) => stream.id);
     const chosen = new Set(all ? registry.streams.filter((stream) => !stream.paused && !kept.includes(stream.id)).map((stream) => stream.id)
@@ -59,7 +59,7 @@ export async function pauseStreams({ project = ".", streams, all = false, except
 export async function resumeStream({ project = ".", stream, env = process.env } = {}) {
   assertAttended(env, t("retomar un frente"));
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const registry = await readStreams(root);
     const [found] = findStreams(registry, ids(stream).slice(0, 1));
     if (!found.paused) throw new Error(t`STREAM-NOT-PAUSED: el frente ${found.id} no está en pausa`);

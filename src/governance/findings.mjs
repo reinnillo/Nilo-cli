@@ -8,7 +8,7 @@ import { scmFor } from "#core/scm";
 import { exists, harnessPaths, isDerivedView, resolveProject, safeRelativePath, underRoot } from "#core/paths";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { unitDirectory, unitFile } from "#work/unit-ref";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { requireApprover } from "#governance/owner-profile";
 import { evidenceAttestations } from "#governance/evidence-attestation";
 import { auditorIndependence } from "#work/candidate";
@@ -84,7 +84,7 @@ export async function createFinding({
 
   const root = await resolveProject(project);
   const harness = harnessPaths(root);
-  return withLock(harness.locks, "control", async () => {
+  return withControl(root, async () => {
     const { item: source } = await getWorkItem(root, id);
     const claimPath = unitFile(harness.claims, id);
     const claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
@@ -273,7 +273,7 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
   if (!evidence.length) throw new Error(t("finding:resolve requiere evidencia nueva"));
   const root = await resolveProject(project);
   const harness = harnessPaths(root);
-  return withLock(harness.locks, "control", async () => {
+  return withControl(root, async () => {
     const { item } = await getWorkItem(root, id);
     if (item.kind === "code") {
       throw new Error(t(p`FINDING-RESOLVE-BY-BLOCK-AUDIT: ${id} es de código: el auditor verifica ${findingId} corregido en la auditoría de su bloque, `,
@@ -313,7 +313,7 @@ export async function resolveFinding({ project = ".", id, findingId, claimId, ow
 export async function resolveVerifiedFinding({ project = ".", id, findingId, auditor, block, observed, evidence }) {
   const root = await resolveProject(project);
   const harness = harnessPaths(root);
-  return withLock(harness.locks, "control", async () => {
+  return withControl(root, async () => {
     const { findingPath, finding } = await openDirectFinding(root, harness, id, findingId);
     return writeResolution(root, findingPath, finding, { candidate: await scmFor(root).candidate(), resolved_at: new Date().toISOString(), resolved_by: auditor,
       evidence: [], block_audit: { block, observed, evidence } });
@@ -360,7 +360,7 @@ export async function acceptFindingLimitation({
   const root = await resolveProject(project);
   const approver = await requireApprover(root, approvedBy, t("approved-by debe ser texto no vacío"));
   const harness = harnessPaths(root);
-  return withLock(harness.locks, "control", async () => {
+  return withControl(root, async () => {
     const findingPath = join(unitDirectory(harness.findings, id), `${findingId}.json`);
     if (!(await exists(findingPath))) throw new Error(t`Finding inexistente: ${findingId}`);
     const finding = await readJson(findingPath);

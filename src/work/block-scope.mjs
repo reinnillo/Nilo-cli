@@ -1,6 +1,6 @@
 import { assertString } from "#core/json";
-import { withLock } from "#core/lock";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
+import { resolveProject } from "#core/paths";
 import { p, t } from "#core/texts";
 import { liveBlockRun } from "#work/block-runs";
 import { parseBlockRef } from "#work/blocks";
@@ -32,7 +32,7 @@ export async function expandBlockScope({ project = ".", block: ref, add, reason,
   const authority = await requirePlanningAuthority(root, { ...identity, sessionId, touches: [initiativeId] });
   assertString(reason, "reason", { min: 12 });
   const added = normalizeScope(add);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const stored = await readInitiativeTree(root, initiativeId);
     if (!stored) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${initiativeId}`);

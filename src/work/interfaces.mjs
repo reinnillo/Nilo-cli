@@ -1,5 +1,5 @@
 import { INITIATIVE_ID, assertObject, assertString } from "#core/json";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { either, p, t } from "#core/texts";
 import { isGlobalHealthCommand, saveContractValidation } from "#quality/quality-validations";
 import { detectCycles } from "#work/dependency-graph";
@@ -31,7 +31,7 @@ async function withInterfaces({ project, initiative, sessionId, identity, event 
   const root = await resolveProject(project);
   assertString(initiative, "initiative", { pattern: INITIATIVE_ID });
   const authority = await requirePlanningAuthority(root, { ...identity, sessionId, touches: [initiative] });
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     await assertStoreIntegrity(root, { initiatives: [initiative] });
     const stored = await readInitiativeTree(root, initiative);
     if (!stored) throw new Error(t`INITIATIVE-UNKNOWN: no hay initiative activa ${initiative}`);

@@ -8,7 +8,7 @@ import { getWorkItem } from "#work/work-items";
 import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { confirmCapability } from "#agents/session-capability";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
@@ -76,7 +76,7 @@ export async function readMemoryContextRecord(root, sessionId) {
 export async function resetMemoryContext({ project = ".", sessionId } = {}) {
   const root = await resolveProject(project);
   const path = memoryContextPath(root, sessionId);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     if (!(await exists(join(agentPaths(root).sessions, `${sessionId}.json`)))) throw new Error(t`Sesión inexistente: ${sessionId}`);
     await rm(path, { force: true });
     return { status: "reset", session_id: sessionId, effect: t("la siguiente reanudación prepara de nuevo el índice completo") };
@@ -144,7 +144,7 @@ const SETTLED_DELEGATION = new Set(["COMPLETED", "BLOCKED", "FAILED"]);
 
 /** El agente terminó, no su encargo: las rondas futuras necesitan DISPATCHED. */
 export async function markHolderDelegationsEnded(root, { agentIds = [], owners = [] } = {}) {
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     for (const delegation of await listDelegations(root, { includeArchived: false })) {
       if (delegation.status !== "DISPATCHED" || delegation.agent_ended_at
         || !(agentIds.includes(delegation.runtime_agent_id) || owners.includes(delegation.agent_id))) continue;
@@ -263,7 +263,7 @@ export async function confirmDelegationLaunch({ project = ".", delegationId, ses
   const withFollowup = (entry) => entry.launch?.tool === "collaboration.spawn_agent"
     ? { ...entry, followup: { tool: "collaboration.followup_task", arguments: { target: runtimeAgentId, message: entry.launch_prompt } } }
     : entry;
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const directory = agentPaths(root).delegations;
     const path = join(directory, `${delegationId}.json`);
     const current = await readJson(path);
@@ -289,7 +289,7 @@ export async function completeDelegation({ project = ".", delegationId, outcome,
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError(t("evidence debe ser una lista"));
   const root = await resolveProject(project);
   if (!/^[A-Za-z0-9._-]+$/.test(delegationId)) throw new Error(t("delegation-id inválido"));
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const path = join(agentPaths(root).delegations, `${delegationId}.json`);
     if (!(await exists(path))) throw new Error(t`Delegación inexistente: ${delegationId}`);
     const current = await readJson(path);
@@ -330,7 +330,7 @@ export async function settleCycleDelegations(root, unitId, { evidence = [], cont
       if (delegation.work_item_id === unitId && delegation.status === "DISPATCHED") await writeCompletion(root, delegation, { outcome: "BLOCKED", evidence });
     }
   };
-  return controlHeld ? settle() : withLock(harnessPaths(root).locks, "control", settle);
+  return controlHeld ? settle() : withControl(root, settle);
 }
 
 /**
@@ -360,7 +360,7 @@ export async function closedWork(root, delegation, { closing = null } = {}) {
 export async function completeUnitDelegations({ project = ".", id, evidence = [] } = {}) {
   assertString(id, "id");
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const completed = [];
     for (const delegation of await listDelegations(root, { includeArchived: false })) {
       if (delegation.status !== "DISPATCHED" || !(await closedWork(root, delegation, { closing: id }))) continue;

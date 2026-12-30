@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { assertString, readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { getWorkItem, newRunId, updateWorkItem } from "#work/work-items";
 import { runtimeTiming } from "#runtime/telemetry";
 import { ROLE_IDS, isCodeRole, retiredRoleError } from "#agents/roles";
@@ -209,7 +209,7 @@ async function appendHistoryEvent({ project, id, role, outcome, runId, agentId, 
   if (!Array.isArray(evidence) || evidence.some((entry) => typeof entry !== "string")) throw usageError(t("evidence debe ser una lista de textos"));
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  const recorded = await withLock(paths.locks, "control", async () => {
+  const recorded = await withControl(paths.root, async () => {
     const { item } = await getWorkItem(root, id);
     const historyPath = historyLocations(paths, id).current;
     const history = (await readHistoryAt(paths, id)) ?? {

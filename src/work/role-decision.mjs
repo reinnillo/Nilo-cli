@@ -1,6 +1,6 @@
 import { UNIT_REF, assertString } from "#core/json";
-import { harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
 import { t } from "#core/texts";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
@@ -30,7 +30,7 @@ export async function recordDecision({ project = ".", id, sessionId, decision, r
   if (typeof decision !== "string" || decision.trim().length < 12) throw new Error(t("ROLE-DECISION-REQUIRED: --decision dice qué se decidió y por qué"));
   const root = await resolveProject(project);
   const { session } = await requirePlanningAuthority(root, { ...credentials, sessionId, unitId: id });
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const { item } = await getWorkItem(root, id);
     const entry = { role: ORCHESTRATOR_ACTOR, agent_id: ORCHESTRATOR_ACTOR, session_id: session.session_id, decision: decision.trim(),
       decided_at: new Date().toISOString() };

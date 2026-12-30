@@ -10,7 +10,7 @@ import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { blockDeliveryPath, unitDeliveryPath } from "#execution/delivery-input";
 import { unitFile } from "#work/unit-ref";
 import { RECEIVER } from "#core/improve-ledger";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { getWorkItem, listWorkItems } from "#work/work-items";
 import { resolveExecutionRoute } from "#work/execution-profile";
 import { readLiveClaims } from "#work/claim-liveness";
@@ -152,7 +152,7 @@ export async function declareSubagentCapability({ project = ".", sessionId, stat
   if (!Array.isArray(evidence) || evidence.some((value) => typeof value !== "string" || !value.trim())
     || (state === "reported_available" && !evidence.length)) throw new Error(t("evidence debe explicar qué comprobó el llamador"));
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const path = join(agentPaths(root).sessions, `${sessionId}.json`);
     const session = await readJson(path);
     if (state === "reported_available" && LAUNCH_SURFACES[runtime]?.provider !== session.provider) {
@@ -206,7 +206,7 @@ function memoryDeliveryFailure(error) {
 }
 
 async function prepareSessionMemory(root, sessionId, source, snapshot, { native = false } = {}) {
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const path = memoryContextPath(root, sessionId);
     const current = await readMemoryContextRecord(root, sessionId) ?? {};
     const hash = snapshot.context ? sha256(snapshot.context) : null;
@@ -555,7 +555,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     prepared_at: new Date().toISOString(),
   };
   delegation.timing_started_at = delegation.prepared_at;
-  await withLock(harnessPaths(root).locks, "control", async () => {
+  await withControl(root, async () => {
     const latestSession = await readJson(sessionPath);
     if (!detached && (!canDelegate(latestSession.subagent_capability) || latestSession.subagent_capability.runtime !== capability.runtime)) {
       throw delegationBlocked(latestSession);

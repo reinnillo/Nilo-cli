@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { writeJsonAtomic } from "#core/json";
-import { withLock } from "#core/lock";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
+import { resolveProject } from "#core/paths";
 import { UNATTENDED_ENV } from "#autonomy/machine";
 import { agentPaths, readAgentSession } from "#agents/delegation-store";
 import { liveLeases, releaseLease, takeLease } from "#agents/relay-state";
@@ -113,7 +113,7 @@ export async function setSessionPurpose({ project = ".", sessionId, purpose, str
   const live = listed ? await liveInitiativeIds(root) : [];
   const unknown = (listed ?? []).filter((id) => !live.includes(id));
   if (unknown.length) throw purposeError("SESSION-PURPOSE-INITIATIVES", t`no hay initiative viva ${unknown.join(", ")}; nilo work:plan da las que hay`);
-  const updated = await withLock(harnessPaths(root).locks, "control", async () => {
+  const updated = await withControl(root, async () => {
     const session = await readAgentSession(root, sessionId);
     if (!session) throw purposeError("SESSION-NOT-FOUND", t`no hay sesión ${sessionId}: la abre el hook de SessionStart`);
     if (session.unattended) throw purposeError("SESSION-PURPOSE-UNATTENDED", t("una sesión desatendida es de trabajo: su propósito no cambia"));

@@ -1,7 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { sha256, writeJsonAtomic } from "#core/json";
-import { withLock } from "#core/lock";
-import { harnessPaths } from "#core/paths";
+import { withControl } from "#work/control";
 import { agentPaths, memoryContextPath, readDirectory, readMemoryContextRecord } from "#agents/delegation-store";
 import { t } from "#core/texts";
 import { pathMatchesPattern } from "#execution/code-unit";
@@ -67,7 +66,7 @@ async function recallForMessage(root, sessionId, prompt, manual) {
   if (used >= MEMORY_RECALL.session + MEMORY_RECALL.names) return "";
   const recall = await recallRelated(root, { text: prompt, exclude: record?.recalled ?? {}, inView: fullLinesInView(record), covered: manual.names, budget: Math.min(MEMORY_RECALL.bytes, PROMPT_CHARS - manual.text.length), label: t("tu mensaje"), namesOnly: used >= MEMORY_RECALL.session });
   if (sessionId && Object.keys(recall.delivered).length) {
-    await withLock(harnessPaths(root).locks, "control", async () => {
+    await withControl(root, async () => {
       const current = await readMemoryContextRecord(root, sessionId).catch(() => null) ?? { index_hash: null, entries: {} };
       await writeJsonAtomic(memoryContextPath(root, sessionId), { ...current, recalled: { ...(current.recalled ?? {}), ...recall.delivered }, recalled_chars: (current.recalled_chars ?? 0) + recall.context.length });
     });

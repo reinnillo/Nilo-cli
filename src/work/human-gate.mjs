@@ -5,7 +5,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { INITIATIVE_ID, assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { initiativeDirectory, unitLocation, unitLocations } from "#work/unit-storage";
 import { ORCHESTRATOR_ACTOR, requirePlanningAuthority } from "#work/planning-authority";
 import { unitFile } from "#work/unit-ref";
@@ -222,7 +222,7 @@ export async function addQuestions(root, initiativeId, questions, { source, open
   questions.forEach((input, index) => assertPlainLanguage(input, t`la pregunta ${index + 1}`));
   // La orden exacta que se autoriza la pone Nilo tal cual, y no es prosa (PX1, 1.8.0): va en el texto, que es lo que se enseña en todas partes.
   if (source === "nilo") questions = questions.map(({ order, ...input }) => (order ? { ...input, question: t`«${order}»: ${input.question}` } : input));
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     await assertLiveInitiative(root, initiativeId);
     const { gate, added } = appendQuestions(await readHumanGate(root, initiativeId), questions,
       { units: await initiativeUnits(root, initiativeId), source, openedBy });
@@ -302,7 +302,7 @@ function answerFor(question, { choice, other, note }, { via, from }, now) {
  */
 export async function answerQuestions(root, initiativeId, answers, { via = null, from = {} } = {}) {
   if (!Array.isArray(answers) || !answers.length) throw new Error(t("HUMAN-GATE-ANSWER-REQUIRED: no hay respuestas que registrar"));
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const gate = await readHumanGate(root, initiativeId);
     const now = new Date().toISOString();
     const byId = new Map(gate.questions.map((question) => [question.id, question]));
@@ -491,7 +491,7 @@ export async function answerHumanGate({ project = ".", initiative, answers, anno
  * respondida, por la misma vía que cualquier otra.
  */
 export async function linkAuthorization(root, initiativeId, questionId, unitId) {
-  return withLock(harnessPaths(root).locks, "control", async () => {
+  return withControl(root, async () => {
     const gate = await readHumanGate(root, initiativeId);
     const question = gate.questions.find((entry) => entry.id === questionId);
     if (!question || question.kind !== "authorization") throw new Error(t`HUMAN-GATE-QUESTION-UNKNOWN: ${initiativeId} no tiene la autorización ${questionId}`);

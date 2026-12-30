@@ -14,7 +14,7 @@ import { detachedEnvironment, processIdentity } from "#core/process-table";
 import { killTree, superviseProcess } from "#core/processes";
 import { systemRun } from "#core/system";
 import { insideWall } from "#core/wall";
-import { cliInputPath, exists, harnessPaths, resolveProject } from "#core/paths";
+import { cliInputPath, exists, resolveProject } from "#core/paths";
 import { agentPaths, sessionInitiative } from "#agents/delegation-store";
 import { externalRunDirectory, externalRunPath, externalRunsDirectory, externalRunSummary, listExternalRuns, markStaleRuns, newExternalRunId, producedFiles, readExternalRun, undelivered, writeExternalRun } from "#agents/external-runs";
 import { CHAT_WALL, awaitingFix, confinementRemedy, diagnoseConfinement, systemHost } from "#agents/external-confinement";
@@ -28,7 +28,7 @@ import { ensureExternalConsent, ensureUnconfinedConsent, externalConsentVerdict,
 import { getWorkItem } from "#work/work-items";
 import { codexRateLimits, exhaustedUntil, joinUsage, outputUsage } from "#runtime/usage-formats";
 import { readCodexRollout } from "#agents/codex-rollout";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { admitDelegation } from "#agents/admission";
 import { recordUsage } from "#runtime/usage-ledger";
 import { CUT_ENDINGS, EXTERNAL_AGENTS, EXTERNAL_PROVIDERS, externalAgent, profileLaunch, providerHas, providersWith } from "#agents/external-catalog";
@@ -577,7 +577,7 @@ export async function runExternalAgent({ project = ".", sessionId, initiative: n
     runner: null, heartbeat_at: new Date().toISOString(), delivered_at: null,
   };
   // La admisión única (C1, 22.5.0), bajo el candado: el run se escribe sólo si cabe en los runs de su proveedor y en la máquina.
-  await withLock(harnessPaths(root).locks, "control", async () => {
+  await withControl(root, async () => {
     const verdict = await admitDelegation(root, { kind: "external-run", provider, account: record.account,
       unit: record.work_item_id ?? null, initiative: record.initiative_id ?? null });
     if (!verdict.admitted) throw new Error(t`EXTERNAL-ADMISSION: ${verdict.why}; no se creó ningún run`);

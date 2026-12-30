@@ -1,8 +1,8 @@
 import { p, t } from "#core/texts";
 import { interfaceHolds } from "#work/interfaces";
 import { UNIT_REF, assertString } from "#core/json";
-import { withLock } from "#core/lock";
-import { harnessPaths, resolveProject } from "#core/paths";
+import { withControl } from "#work/control";
+import { resolveProject } from "#core/paths";
 import { creatorOf, planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { getWorkItem, validateWorkItem } from "#work/work-items";
 import { endRunByPlanning, findCodeRun, withRunLock } from "#execution/code-run";
@@ -141,7 +141,7 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
   assertString(id, "id", { pattern: UNIT_REF });
   assertString(reason, "reason", { min: 12 });
   // El turno del run va antes que `control` (TU1, 1.8.2).
-  return withRunLock(root, id, () => withLock(harnessPaths(root).locks, "control", async () => {
+  return withRunLock(root, id, () => withControl(root, async () => {
     const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
     // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });

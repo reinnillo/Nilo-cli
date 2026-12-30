@@ -3,7 +3,7 @@ import { p, t } from "#core/texts";
 import { parseCommand } from "#execution/execution";
 import { assertString, describedPattern, readJson } from "#core/json";
 import { harnessPaths, resolveProject, writeManagedJson } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 
 const VALIDATION_ID = describedPattern(/^[a-z0-9][a-z0-9._-]+$/,
   t("minúsculas, 2 o más caracteres de a-z, 0-9, punto, guion o guion bajo"));
@@ -179,7 +179,7 @@ export async function addQualityValidation({ project = ".", id, category, scope,
   if (!apply) throw usageError(t("quality:validation:add requiere --apply"));
 
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     if (validations.some((entry) => entry.id === id)) throw new Error(t`Ya existe una validacion con id ${id}`);
@@ -197,7 +197,7 @@ export async function addQualityValidation({ project = ".", id, category, scope,
 export async function saveContractValidation(project, { initiative, id, command, create = true }) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     const validation = { id: contractValidationId(initiative, id), category: CONTRACT_CATEGORY, scope: ".", command, interface: `${initiative}/${id}` };
@@ -214,7 +214,7 @@ export async function saveContainerValidation(project, { id, container }) {
   assertString(id, "id", { pattern: VALIDATION_ID });
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     const taken = validations.find((entry) => entry.id === id);
@@ -231,7 +231,7 @@ export async function removeQualityValidation({ project = ".", id, apply = false
 
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const config = await readJson(paths.config);
     const validations = readValidations(config);
     const removed = validations.find((entry) => entry.id === id);

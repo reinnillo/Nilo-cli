@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { usageError } from "#core/error-class";
 import { INITIATIVE_ID, NOTE_ID, UNIT_REF, UPPER_ID, assertObject, describePattern, assertString, assertStringArray } from "#core/json";
 import { exists, harnessPaths, resolveProject, scopedRelativePath } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { ASSIGNABLE_ROLE_IDS, CODE_ROLES, DEFAULT_CODE_ROLE, isCodeRole, retiredRoleError } from "#agents/roles";
 import { p, t } from "#core/texts";
 import { assertInitiativeAvailable, ensureInitiative, previewInitiativeUnit, registerInitiativeUnit, removeUnitFile, unitFileName, unitLocation, unitLocations, unregisteredInitiatives, writeUnit } from "#work/unit-storage";
@@ -544,7 +544,7 @@ async function createWorkItem(root, { id, goal, risk, readSet = [], writeSet = [
   if (dryRun) {
     return { dry_run: true, written: false, ...stamped(item), definition_review: definition, placement: locateUnitInTree(preview.tree, item.id) };
   }
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     // Crear escribe la unit y el árbol: ninguno de la initiative puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
     const locked = await previewInitiativeUnit(root, initiativeId, shape, placement);

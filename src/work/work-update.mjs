@@ -3,7 +3,7 @@ import { p, t } from "#core/texts";
 import { interfaceHolds } from "#work/interfaces";
 import { isClaimLive } from "#work/claim-liveness";
 import { UNIT_REF, assertString, canonicalJson, readJson, sha256 } from "#core/json";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { planningActor, requirePlanningAuthority } from "#work/planning-authority";
 import { join } from "node:path";
@@ -329,7 +329,7 @@ export async function updateWorkUnit({ project = ".", id, spec, reason, agentId,
   }
   const paths = harnessPaths(root);
   // El turno del run va antes que `control` (TU1, 1.8.2).
-  return withRunLock(root, id, () => withLock(paths.locks, "control", async () => {
+  return withRunLock(root, id, () => withControl(paths.root, async () => {
     const { item, path, initiative_id: initiativeId } = await getWorkItem(root, id);
     // Lo que se cambia se juzga sobre lo que escribieron los comandos, no sobre una edición a mano.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });

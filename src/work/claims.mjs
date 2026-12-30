@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { claimError } from "#core/error-class";
 import { assertString, readJson, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
-import { withLock } from "#core/lock";
+import { withControl } from "#work/control";
 import { either, p, t } from "#core/texts";
 import { getWorkItem, outsideWriteRetention, unitWriteOutsideProblem, updateWorkItem } from "#work/work-items";
 import { CLAIM_STARTS, blockDecided, claimRule, isClosed } from "#work/unit-states";
@@ -157,7 +157,7 @@ export async function claimWorkItem({ project = ".", id, owner, role, ttlSeconds
   // antes del lock: si falta, Nilo añade la pregunta, y eso escribe con su propio lock.
   const activeTest = role === "hack" && (await getWorkItem(root, id)).item.security?.mode === "active"
     ? await activeTestAuthorization(root, id) : null;
-  const claiming = (stabilizing) => withLock(paths.locks, "control", async () => {
+  const claiming = (stabilizing) => withControl(paths.root, async () => {
     if (role === "auditor") await assertAuditedByBlock(root, id, owner);
     const { active, released } = await settleExpired(paths);
     const admitted = await admitClaim(root, paths, active, { id, owner, role, activeTest, returning: stabilizing });
@@ -213,7 +213,7 @@ export async function resumeClaim({ project = ".", agentId = null, claimId = nul
   const named = (entries) => new Set(entries.filter(({ claim }) => (!unit || claim.work_item_id === unit) && (!block || claim.block === block)).map(({ claim }) => claim.claim_id));
   // Sin candado, lo normal: nadie está en pausa.
   if (named((await readPaused(paths)).filter(mine)).size !== 1) return { resumed: [], refused: null };
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const entries = (await readPaused(paths)).filter(mine);
     const [id] = named(entries);
     const own = entries.filter(({ claim }) => claim.claim_id === id);
@@ -280,7 +280,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
   }
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const block = await readBlock(root, ref);
     const state = await blockAuditState(root, block.ref);
     // El debugger entra al bloque sólo cuando su suite falló y espera diagnóstico (H2, 9.0.0).
@@ -449,7 +449,7 @@ export async function assertClaimable(root, { units, owner, role, opensRun = fal
 async function mutateOwnedClaim({ project, id, claimId, owner, holderEnded = false }, operation) {
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     let claimPath = unitFile(paths.claims, id);
     let claim = (await exists(claimPath)) ? await readJson(claimPath) : null;
     // Los claims de planificación no tienen work-item id. Aceptar su contexto
@@ -607,7 +607,7 @@ export async function bindClaim({ project = ".", claimId, agentId }) {
   assertString(claimId, "claim-id"); assertString(agentId, "agent-id");
   const root = await resolveProject(project);
   const paths = harnessPaths(root);
-  return withLock(paths.locks, "control", async () => {
+  return withControl(paths.root, async () => {
     const bound = [];
     let held = null;
     for (const name of (await exists(paths.claims)) ? (await readdir(paths.claims)).filter((entry) => entry.endsWith(".json")) : []) {
@@ -682,7 +682,7 @@ export async function listClaims(project = ".") {
 /** Suelta los claims vencidos y dice cuáles eran. */
 export async function recoverClaims(project = ".") {
   const root = await resolveProject(project);
-  return withLock(harnessPaths(root).locks, "control", async () => (await settleExpired(harnessPaths(root))).released);
+  return withControl(root, async () => (await settleExpired(harnessPaths(root))).released);
 }
 
 export async function requireExecutionClaim(project, id, { claimId, owner, role } = {}) {
