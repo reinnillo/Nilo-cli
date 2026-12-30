@@ -61,7 +61,8 @@ const AYER = new Date(Date.now() - 86_400_000).toISOString();
  * 251 initiatives, 1.174 delegaciones, 546 sesiones y 374 runs externos):
  * `count` registros asentados en cada almacén que sólo crece —delegaciones
  * cerradas, sesiones, runs externos terminados y entregados de units que ya no
- * están, sesiones desatendidas terminadas y nombradas— y `count / 5`
+ * están, sesiones desatendidas terminadas y nombradas, juicios de bloque
+ * terminados (VL1, 1.8.4)— y `count / 5`
  * initiatives archivadas con cuatro units, con su diario. Lo vivo no cambia: una
  * decisión tiene que responder lo mismo y costar lo mismo.
  */
@@ -87,6 +88,11 @@ async function historiaAsentada(root, count) {
     await mkdir(join(paths.runtime, "unattended", unattended), { recursive: true });
     await writeFile(join(paths.runtime, "unattended", unattended, "session.json"), JSON.stringify({ session_id: unattended, status: "COMPLETED",
       started_at: AYER, finished_at: AYER, announced_at: AYER }));
+    // Como los deja una versión anterior a 1.8.4: terminados y sin marca, con el veredicto entero dentro.
+    const judged = `blk-h${index.toString(36)}-${randomBytes(3).toString("hex")}`;
+    await mkdir(join(paths.runtime, "block-runs", judged), { recursive: true });
+    await writeFile(join(paths.runtime, "block-runs", judged, "run.json"), JSON.stringify({ run_id: judged, kind: "accept", block: "fixture/B-000", units: ["fixture/U-000"],
+      status: index % 2 ? "COMPLETED" : "FAILED", started_at: AYER, heartbeat_at: AYER, finished_at: AYER, claim_id: null, result: { verdict: "PASS", output: "x".repeat(20_000) } }));
   }
   const live = join(paths.queue, "fixture");
   const units = (await readdir(join(live, "units"))).slice(0, 4);

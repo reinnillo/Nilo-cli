@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { either, p, t } from "#core/texts";
 import { subagentModelWarnings } from "#runtime/subagent-metrics";
 import { settleStaleBlockRuns } from "#work/block-run-settle";
-import { unsettledBlockRuns } from "#work/block-runs";
+import { blockRunsToSettle } from "#work/block-runs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { recordStage } from "#runtime/timing-ledger";
@@ -1336,7 +1336,7 @@ export async function applyNextEffects(project, effects, { unattended = false } 
   const root = await resolveProject(project);
   if (effects.claims) await recoverClaims(root);
   if (effects.stale) await markStaleRuns(root, { detectedBy: "next" });
-  // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0).
+  // Un run de bloque cuyo supervisor murió suelta el claim del bloque (BL2, 1.3.0), y el terminado queda marcado (VL1, 1.8.4).
   if (effects.staleBlocks) await settleStaleBlockRuns(root);
   for (const { unit, record } of effects.proceeding) await recordProceedingWithout(root, unit, record);
   if (effects.runs.length) await markRunsAnnounced(root, effects.runs, { detectedBy: "next" });
@@ -1426,7 +1426,7 @@ async function decideNext({ project = ".", contextTokens, contextLimit, sessionI
   // Un run externo que perdió a quien lo lanzó se lee cortado (K2, 21.3.0); persistirlo es un efecto (V1, 22.4.1).
   const interruptedRuns = await staleRuns(root);
   effects.stale = interruptedRuns.length > 0;
-  effects.staleBlocks = (await unsettledBlockRuns(root)).length > 0;
+  effects.staleBlocks = await blockRunsToSettle(root);
   // En orden del árbol: fase, bloque y unit por su número (7.0.0). Una
   // unit fuera de todo árbol va detrás, por su id.
   const order = await workTreeOrder(root);

@@ -27,6 +27,7 @@ import { assertAttended } from "#autonomy/machine";
 import { archiveSettledDelegations } from "#agents/delegation-store";
 import { archiveSettledRuns } from "#agents/external-runs";
 import { archiveSettledUnattended } from "#autonomy/unattended-store";
+import { archiveSettledBlockRuns } from "#work/block-runs";
 import { withLock } from "#core/lock";
 
 export { readStreams, prepareStream, saveStreams } from "#work/stream-registry";
@@ -386,7 +387,7 @@ export async function liveInitiativeIds(root) {
 /**
  * Marca como archivado lo asentado de los almacenes de registros que sólo crecen
  * (N1, 1.0.25): delegaciones cerradas, runs externos terminados y entregados de
- * lo que ya no está vivo, y sesiones desatendidas terminadas y nombradas. Así
+ * lo que ya no está vivo, runs de bloque terminados (VL1, 1.8.4) y sesiones desatendidas terminadas y nombradas. Así
  * una decisión de `next` paga lo vivo y no la historia del proyecto. Corre al
  * final de cada archivado del trabajo, que es cuando algo deja de estar vivo, y
  * con él en `upgrade`, que pone al día un proyecto que ya tenía historia. Es
@@ -397,6 +398,7 @@ export async function archiveSettledRecords(root) {
   const liveInitiatives = new Set(await liveInitiativeIds(root));
   return { delegations: (await archiveSettledDelegations(root)).length,
     external_runs: (await archiveSettledRuns(root, { liveUnits, liveInitiatives })).length,
+    block_runs: await archiveSettledBlockRuns(root),
     unattended: (await archiveSettledUnattended(root)).length };
 }
 

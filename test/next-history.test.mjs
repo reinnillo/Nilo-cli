@@ -10,6 +10,8 @@ import { harnessPaths } from "#core/paths";
 import { ARCHIVED_SUFFIX } from "#core/archive-marks";
 import { listDelegations } from "#agents/delegation-store";
 import { listExternalRuns } from "#agents/external-runs";
+import { blockRunsToSettle, liveBlockRun, liveBlockRuns, readBlockRun, unsettledBlockRuns, writeBlockRun } from "#work/block-runs";
+import { settleStaleBlockRuns } from "#work/block-run-settle";
 import { listUnattended } from "#autonomy/unattended-store";
 import { archiveDoneWork, readStreams } from "#work/work-plan";
 import { pauseStreams } from "#work/stream-pause";
@@ -140,13 +142,13 @@ test("N1: el archivado marca sólo lo asentado y los listados completos lo sigue
   await writeFile(join(delegations, "cerrada-1.json"), JSON.stringify(cerrada));
 
   const { records } = await archiveDoneWork({ project: root });
-  assert.deepEqual(records, { delegations: 1, external_runs: 1, unattended: 1 });
+  assert.deepEqual(records, { delegations: 1, external_runs: 1, block_runs: 0, unattended: 1 });
   const marcas = async (directory) => (await readdir(directory)).filter((name) => name.endsWith(ARCHIVED_SUFFIX)).sort();
   assert.deepEqual(await marcas(delegations), [`cerrada-1${ARCHIVED_SUFFIX}`]);
   assert.deepEqual(await marcas(join(paths.runtime, "external")), [`ext-asentado-dddddd${ARCHIVED_SUFFIX}`]);
   assert.deepEqual(await marcas(join(paths.runtime, "unattended")), [`una-nombrada-aaaaaa${ARCHIVED_SUFFIX}`]);
   // Idempotente: lo marcado no se vuelve a abrir ni a marcar.
-  assert.deepEqual((await archiveDoneWork({ project: root })).records, { delegations: 0, external_runs: 0, unattended: 0 });
+  assert.deepEqual((await archiveDoneWork({ project: root })).records, { delegations: 0, external_runs: 0, block_runs: 0, unattended: 0 });
 
   // Lo que lee una decisión salta lo marcado; el listado completo es el de siempre.
   assert.equal((await listDelegations(root, { includeArchived: false })).length, abiertas);
@@ -156,6 +158,31 @@ test("N1: el archivado marca sólo lo asentado y los listados completos lo sigue
   assert.equal((await listExternalRuns(root)).length, 4);
   assert.deepEqual((await listUnattended(root, { includeArchived: false })).map((entry) => entry.session_id), ["una-sinnombrar-bbbbbb"]);
   assert.equal((await listUnattended(root)).length, 2);
+});
+
+test("VL1: un juicio de bloque terminado se marca y se salta; el que corre se ve y el cortado se asienta", async (t) => {
+  const root = await proyectoGrande(t, { units: UNITS });
+  const now = Date.now(), at = (ago) => new Date(now - ago).toISOString();
+  const directory = join(harnessPaths(root).runtime, "block-runs");
+  const marcas = async () => (await readdir(directory)).filter((name) => name.endsWith(ARCHIVED_SUFFIX)).map((name) => name.slice(0, -ARCHIVED_SUFFIX.length)).sort();
+  const run = (id, record) => ({ run_id: `blk-${id}`, kind: "accept", block: "fixture/B-000", units: [], claim_id: null, started_at: at(3_600_000), heartbeat_at: at(3_600_000), ...record });
+  // Terminado por una versión anterior: está escrito y no lleva marca.
+  await mkdir(join(directory, "blk-viejo-aaaaaa"), { recursive: true });
+  await writeFile(join(directory, "blk-viejo-aaaaaa", "run.json"), JSON.stringify(run("viejo-aaaaaa", { status: "COMPLETED" })));
+  await writeBlockRun(root, run("corre-bbbbbb", { status: "RUNNING", heartbeat_at: at(0) }));
+  await writeBlockRun(root, run("cortado-cccccc", { status: "RUNNING" }));
+  assert.deepEqual((await liveBlockRuns(root)).map((entry) => entry.run_id), ["blk-corre-bbbbbb"]);
+  assert.deepEqual((await unsettledBlockRuns(root)).map((entry) => entry.run_id), ["blk-cortado-cccccc"]);
+  assert.equal(await blockRunsToSettle(root), true);
+  assert.deepEqual((await settleStaleBlockRuns(root)).map((entry) => entry.run_id), ["blk-cortado-cccccc"]);
+  assert.deepEqual(await marcas(), ["blk-cortado-cccccc", "blk-viejo-aaaaaa"]);
+  assert.equal(await blockRunsToSettle(root), false, "asentado una vez, no hay nada más que hacer");
+  assert.equal((await readBlockRun(root, "blk-viejo-aaaaaa")).status, "COMPLETED", "por su id se lee como siempre");
+  // Se dio por muerto y volvió a latir: la máquina durmió y su supervisor sigue.
+  await writeBlockRun(root, run("cortado-cccccc", { status: "RUNNING", heartbeat_at: at(0), started_at: at(7_200_000) }));
+  assert.equal((await liveBlockRun(root, "fixture/B-000")).run_id, "blk-cortado-cccccc");
+  await writeBlockRun(root, run("corre-bbbbbb", { status: "FAILED" }));
+  assert.deepEqual(await marcas(), ["blk-corre-bbbbbb", "blk-viejo-aaaaaa"]);
 });
 
 test("N1: una initiative viva borrada por fuera de los comandos sigue saliendo como fuera de banda", async (t) => {

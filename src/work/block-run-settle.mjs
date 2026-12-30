@@ -1,7 +1,7 @@
 import { releaseHolderClaims } from "#work/claims";
-import { unsettledBlockRuns, withStaleCut, writeBlockRun } from "#work/block-runs";
+import { archiveSettledBlockRuns, unsettledBlockRuns, withStaleCut, writeBlockRun } from "#work/block-runs";
 
-/** Asienta los runs que murieron sin cerrarse: su registro dice INTERRUPTED y su claim se suelta. */
+/** Asienta los runs que murieron sin cerrarse: su registro dice INTERRUPTED y su claim se suelta. Marca los terminados que no lo estaban. */
 export async function settleStaleBlockRuns(root, { now = Date.now() } = {}) {
   const settled = [];
   for (const run of await unsettledBlockRuns(root, { now })) {
@@ -9,5 +9,6 @@ export async function settleStaleBlockRuns(root, { now = Date.now() } = {}) {
     if (run.claim_id) await releaseHolderClaims({ project: root, claimIds: [run.claim_id], via: "block-run-interrupted" });
     settled.push(cut);
   }
+  await archiveSettledBlockRuns(root);
   return settled;
 }

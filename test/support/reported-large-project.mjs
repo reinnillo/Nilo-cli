@@ -5,6 +5,7 @@ import { harnessPaths } from "#core/paths";
 import { unitFile } from "#work/unit-ref";
 import { adoptWorkStore } from "#work/store-journal";
 import { blockRecordPath } from "#work/block-record";
+import { archiveSettledBlockRuns } from "#work/block-runs";
 import { unitFileName } from "#work/unit-storage";
 import { markArchived } from "#core/archive-marks";
 import { proyectoGrande } from "./large-project.mjs";
@@ -68,6 +69,7 @@ export async function proyectoDelReporte(t) {
       follow_ups: [0, 1].map((number) => ({ id: `FU-${initiative}-${number}`, kind: "missing-validation",
         category: `pendiente-${number}`, units: [`${initiative}/U-000`] })) }));
   }
+  await archiveSettledBlockRuns(root);
   await adoptWorkStore(root);
   return root;
 }
