@@ -8,7 +8,7 @@ import { t } from "#core/texts";
 import { appendBlockEntry } from "#work/block-record";
 import { withdrawSkips } from "#work/live-closing";
 import { PROJECT_GATE } from "#work/human-gate";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { machineDockerEnvironment } from "#execution/docker-access";
 import { commandTimeoutMinutes } from "#execution/execution";
 import { liveTargets, readDeployState, recordLeftovers, recordLive, runShell } from "#execution/deploy";

@@ -8,7 +8,7 @@ import { onTermination } from "#core/processes";
 import { runOwned } from "#core/owned-command";
 import { t } from "#core/texts";
 import { PROJECT_GATE } from "#work/human-gate";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { machineDockerEnvironment } from "#execution/docker-access";
 import { askCommandAuthorization, carriedAuthorization, commandAuthorization, requireCommandAuthorization } from "#execution/authorized-command";
 

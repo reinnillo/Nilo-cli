@@ -12,7 +12,7 @@ import { insideWall } from "#core/wall";
 import { minimumFreeMemory } from "#agents/admission";
 import { machineDockerEnvironment, readProjectDocker } from "#execution/docker-access";
 import { mountSavedTree } from "#execution/block-tree";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { commandTimeoutMinutes } from "#execution/execution";
 import { useProjectDocker } from "#execution/project-docker";
 import { listQualityValidations, saveContainerValidation } from "#quality/quality-validations";

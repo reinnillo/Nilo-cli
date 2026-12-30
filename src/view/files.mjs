@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { exists, harnessPaths, resolveProject } from "#core/paths";
 import { t } from "#core/texts";
 import { SENSITIVE_NAMES } from "#core/untrusted-text";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { REPORT_FILE } from "#knowledge/exploration-report";
 import { MEMORY_DIRECTORY } from "#knowledge/memory";
 import { renderMarkdown } from "#view/markdown";

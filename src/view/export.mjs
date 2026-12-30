@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { resolveProject } from "#core/paths";
 import { t } from "#core/texts";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { projectActivity } from "#view/activity";
 import { renderShell, uiBundle } from "#view/bundle";
 import { niloFiles, readListed } from "#view/files";

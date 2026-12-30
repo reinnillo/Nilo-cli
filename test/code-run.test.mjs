@@ -15,8 +15,9 @@ import { recordHistory } from "#work/history";
 import { readHistory } from "#work/history-store";
 import {
   DEFAULT_MAX_ROUNDS, developerBrief, nextState, prioritizeReadFiles, openDebuggingTask, readCodeRun, readCodeRunLog, endRunByPlanning, codeRunPath,
-  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, redactSecrets, startCodeRun, tryAcceptance,
+  recordDebuggerRound as rawRecordDebuggerRound, recordDeveloperRound as rawRecordDeveloperRound, recoverCodeRun, startCodeRun, tryAcceptance,
 } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { createFinding } from "#governance/findings";
 import { auditBlock } from "#execution/block-audit";
 import { blockOf } from "#work/blocks";

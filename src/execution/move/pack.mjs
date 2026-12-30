@@ -11,7 +11,7 @@ import { humanReads } from "#core/terminal";
 import { t, toOwner } from "#core/texts";
 import { insideWall } from "#core/wall";
 import { UNATTENDED_ENV } from "#autonomy/machine";
-import { redactSecrets } from "#execution/code-run";
+import { redactSecrets } from "#execution/redact-secrets";
 import { spendAuthorization } from "#execution/authorized-command";
 import { machineDockerEnvironment } from "#execution/docker-access";
 import { DOCKER_IMAGE, docker as ask, machineDocker, rootlessOptions } from "#execution/project-docker";
