@@ -42,7 +42,7 @@ const NOT_THE_CALLER = new Set(["delegation:add", "write:gate", "next"]);
  * cambia o retira units, escribe árboles, el Human-Gate y las decisiones. Uno que ya trae
  * credenciales de un subagente no se completa: tiene su autor.
  */
-const SESSION_AUTHORITY = new Set(["delegation:add", "work:add", "work:quick", "work:update", "work:remove", "work:interface", "work:plan:write", "human-gate:add", "decision:record", "explore", "explore:classify", "explore:apply", "code:block:accept", "failures:dismiss", "failures:check"]);
+const SESSION_AUTHORITY = new Set(["session:purpose", "delegation:add", "work:add", "work:quick", "work:update", "work:remove", "work:interface", "work:plan:write", "human-gate:add", "decision:record", "explore", "explore:classify", "explore:apply", "code:block:accept", "failures:dismiss", "failures:check"]);
 
 /**
  * Las palabras de un comando de shell simple con su posición, o null si no lo
@@ -82,6 +82,20 @@ export function niloCommand(command) {
   const words = shellWords(command);
   if (!words || words.length < 2 || words[0].value !== "nilo" || !/^[a-z][a-z0-9:-]*$/.test(words[1].value)) return null;
   return { name: words[1].value, words };
+}
+
+/**
+ * Una orden de Nilo como Codex la entiende en Windows (CD2, 1.8.6): con una palabra que empieza por cifra y sigue con letras,
+ * como un id de sesión, no le aplica ninguna regla y la corre encerrada. Entre comillas simples sí. `null` si ya va bien.
+ */
+export function quotedIds(command) {
+  const parsed = niloCommand(command);
+  let next = String(command);
+  for (const { start, end } of parsed ? [...parsed.words].reverse() : []) {
+    const word = next.slice(start, end);
+    if (/^\d[\w.:-]*[a-z_][\w.:-]*$/i.test(word)) next = `${next.slice(0, start)}'${word}'${next.slice(end)}`;
+  }
+  return next === String(command) ? null : next;
 }
 
 /** El valor de un flag en las palabras del comando, o undefined si no está. */
@@ -153,8 +167,7 @@ async function agentCredentials(root, agentId, { id = null, block = null } = {})
  * Las credenciales de un comando de Nilo que corre dentro del run de un rol (K2,
  * 22.8.0): el run lleva `NILO_EXTERNAL_RUN` y el `agent_id` de su delegación
  * (`NILO_ROLE_AGENT`), y de ahí salen agente, claim y delegación, sea cual sea
- * el proveedor. El PreToolUse de Codex no puede reescribir un comando (sólo
- * deniega), así que la identidad no puede depender de un hook. Fuera de un run,
+ * el proveedor, sin depender de que su CLI corra los hooks. Fuera de un run,
  * o para un comando cuyos flags no nombran a quien llama, nada.
  */
 export async function runCredentials(project, { command, id = null, block = null, env = process.env } = {}) {

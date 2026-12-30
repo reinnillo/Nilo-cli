@@ -791,8 +791,12 @@ Uso:
   nilo tool:gate --host claude|codex [--project PATH]
     Uso interno del PreToolUse de Codex (y de cualquier host): lee la entrada de la herramienta por stdin y decide con una
     sola politica, la de todos los proveedores: las rutas que escribe (Edit, Write, apply_patch) por el gate de reservas
-    y el shell por la guarda de Git (identidad y, en el run de un rol, Git que muta). Responde en la forma del host: en
-    Codex, solo permissionDecision deny con su motivo; permitir es callar.
+    y el shell por la guarda de Git (identidad y, en el run de un rol, Git que muta). Responde en la forma del host. En
+    Codex, ademas, completa las credenciales de una orden de Nilo y cambia una delicada por la que se la pregunta al
+    propietario (delicate:run).
+  nilo delicate:run ID 'ORDEN'
+    Uso interno: la orden delicada que Codex pregunta en su ventana. La escribe el hook, nunca a mano; corre la original
+    una sola vez, y el texto entre comillas es solo para leerla.
   nilo credentials:hook [--project PATH]
     Uso interno del hook PreToolUse de Bash: completa --agent-id, --claim-id y --delegation-id de un comando de
     Nilo desde el claim vivo del agent_id que llama (y el --session-id de los comandos que firma la sesión

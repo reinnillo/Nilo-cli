@@ -3,6 +3,7 @@ import { codexHome } from "#agents/codex-rollout";
 import { dirname, join, resolve, sep } from "node:path";
 import { askCodexHooks, codexSessionOf } from "#agents/codex-host";
 import { agentPaths } from "#agents/delegation-store";
+import { tomlTables } from "#agents/codex-config";
 import { installedCodexHooks } from "#agents/hooks";
 import { EXTERNAL_ENV } from "#agents/roles";
 import { sha256 } from "#core/json";
@@ -22,46 +23,6 @@ import { t } from "#core/texts";
  */
 
 const REMEDY = t("confía el proyecto en Codex y aprueba los hooks de Nilo en su /hooks, una vez y por el propietario: Nilo no escribe esa confianza");
-
-/** Las claves de un encabezado de tabla TOML, con sus comillas resueltas: `projects.'C:\x'` → `["projects", "C:\\x"]`. */
-function headerKeys(header) {
-  const keys = [];
-  let index = 0;
-  while (index < header.length) {
-    const char = header[index];
-    if (char === "." || char === " ") { index += 1; continue; }
-    if (char === "'" || char === "\"") {
-      const close = header.indexOf(char, index + 1);
-      keys.push(header.slice(index + 1, close === -1 ? undefined : close));
-      index = close === -1 ? header.length : close + 1;
-    } else {
-      const end = header.slice(index).search(/[.\s]/);
-      keys.push(end === -1 ? header.slice(index) : header.slice(index, index + end));
-      index = end === -1 ? header.length : index + end;
-    }
-  }
-  return keys;
-}
-
-/** Un valor TOML sencillo: texto entre comillas, booleano o número. Lo demás, su texto. */
-function scalar(raw) {
-  const value = raw.replace(/\s+#.*$/, "").trim();
-  if (/^".*"$/.test(value) || /^'.*'$/.test(value)) return value.slice(1, -1);
-  if (value === "true" || value === "false") return value === "true";
-  return Number.isFinite(Number(value)) ? Number(value) : value;
-}
-
-/** Las tablas de un TOML con sus claves sencillas: `[{ keys, values }]`. Basta para leer lo que decide la confianza. */
-export function tomlTables(text) {
-  const tables = [{ keys: [], values: {} }];
-  for (const line of String(text ?? "").split(/\r?\n/)) {
-    const header = /^\s*\[([^[\]]+)\]\s*$/.exec(line);
-    if (header) { tables.push({ keys: headerKeys(header[1].trim()), values: {} }); continue; }
-    const pair = /^\s*([A-Za-z0-9_-]+|"[^"]*"|'[^']*')\s*=\s*(.+)$/.exec(line);
-    if (pair) tables.at(-1).values[pair[1].replace(/^["']|["']$/g, "")] = scalar(pair[2]);
-  }
-  return tables;
-}
 
 /** Una ruta tal como la compara la CLI en esta plataforma: en Windows, sin distinguir mayúsculas ni barras. */
 const comparable = (path, platform) => (platform === "win32" ? resolve(path).replaceAll("/", "\\").toLowerCase() : resolve(path));

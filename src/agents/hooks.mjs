@@ -9,7 +9,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { withLock } from "#core/lock";
 import { VERSION } from "#core/version";
-import { CODEX_RULES, codexRules } from "#agents/codex-rules";
+import { CODEX_RULES, codexRules, currentCodexRules } from "#agents/codex-rules";
 import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
 import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
@@ -48,7 +48,7 @@ const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_F
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
 /** La que pusieron versiones anteriores y ya cubre `*.key` (SE1, 1.8.5): se quita con las de Nilo. */
 const RETIRED_DENY = "Read(**/sesion.key)";
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage|after)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage|after|permission)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -74,8 +74,11 @@ const HOOKS = Object.freeze([
   { event: "PreCompact", handler: "context", providers: CLAUDE },
   { event: "PreToolUse", handler: "write", matcher: "Edit|Write|NotebookEdit", providers: CLAUDE },
   // La misma protección en Codex (K2, 22.8.0): sus ediciones (apply_patch) por el gate de reservas y su shell por la guarda
-  // de Git, con la política de `#agents/tool-policy`. Su PreToolUse sólo deniega, con motivo.
+  // de Git, con la política de `#agents/tool-policy`. Donde Codex lo admite, el mismo hook completa las credenciales y le
+  // deja la pregunta de una orden delicada a Codex (CD2, 1.8.6): un solo proceso por orden.
   { event: "PreToolUse", handler: "codexTool", matcher: "apply_patch|Bash", providers: CODEX },
+  // Lo que el propietario ya contestó no se le pregunta otra vez (CD2, 1.8.6). Nunca contesta por él.
+  { event: "PermissionRequest", handler: "codexPermission", matcher: "Bash", providers: CODEX },
   // Credenciales resueltas (S2, 14.0.0): completa las de un comando de Nilo desde el claim del agent_id.
   // La shell es Bash o, en Windows sin Git Bash, PowerShell (1.3.0): cada guarda ve las dos.
   { event: "PreToolUse", handler: "credentials", matcher: SHELL_MATCHER, providers: CLAUDE },
@@ -160,7 +163,7 @@ const HOOK_GUARANTEES = Object.freeze({
   claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
   memory: { handlers: ["memory"], description: t("la nota que el agente guarda con sus herramientas pasa a la memoria del proyecto") },
   manual: { handlers: ["page", "codexAfter"], description: t("páginas del manual que llegan solas al ejecutar una orden o tocar un fichero") },
-  credentials: { handlers: ["credentials"], description: t("credenciales completadas desde el claim de quien llama") },
+  credentials: { handlers: ["credentials", "codexTool"], description: t("credenciales completadas desde el claim de quien llama") },
   write: { handlers: ["write", "codexTool"], description: t("write gate de reservas (sólo deniega; permitir lo decide el host)") },
   git: { handlers: ["git", "codexTool"], description: t("identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta") },
 });
@@ -205,6 +208,7 @@ export const HANDLERS = Object.freeze({
   memory: { file: "claude-memory-hook.mjs", template: "claude-cli-hook.mjs", command: "memory:hook", match: "(^|[\\\\/])\\.Nilo[\\\\/]memory[\\\\/][^\\\\/]+\\.md$", timeout: 30 },
   // Corre en cada herramienta: decide en su propio proceso, sin arrancar la CLI.
   page: { file: "claude-page-hook.mjs", template: "claude-page-hook.mjs", module: "memory-touch", call: "touchHook", timeout: 10 },
+  codexPermission: { file: "codex-permission-hook.mjs", template: "claude-page-hook.mjs", module: "codex-permission", call: "permissionRequest", timeout: 10 },
   codexAfter: { file: "codex-after-hook.mjs", template: "claude-page-hook.mjs", module: "codex-after", call: "afterTool", timeout: 10 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -652,7 +656,7 @@ export async function agentIntegrationStatus(project = ".") {
     const present = matchingHookSlots(codexHooks, entry.event, expected).length > 0;
     if (!present) return { status: "stale", detail: t`el hook ${entry.event} de Codex falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
-  if ((await readText(paths.codexRules)) !== codexRules()) return { status: "stale", detail: t`las reglas de Codex (${CODEX_RULES}) faltan o no son las de esta versión`, command: fix };
+  if (!currentCodexRules(await readText(paths.codexRules))) return { status: "stale", detail: t`las reglas de Codex (${CODEX_RULES}) faltan o no son las de esta versión`, command: fix };
   // Los de Claude Code igual (1.3.0): uno escrito como línea de shell no corre en PowerShell.
   for (const entry of hooksFor("claude")) {
     const expected = hookEntry("claude", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
@@ -787,7 +791,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     await writeJsonAtomic(paths.codexHooks, codexHooks);
     if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
     await mkdir(dirname(paths.codexRules), { recursive: true });
-    await writeFile(paths.codexRules, codexRules(), "utf8");
+    // Sólo si cambian: su fecha dice qué conversaciones nacieron con ellas (`codexAsks`).
+    if ((await readText(paths.codexRules)) !== codexRules()) await writeFile(paths.codexRules, codexRules(), "utf8");
     if (cleanedShared && result.shared_settings.nilo_entries_removed) {
       if (Object.keys(cleanedShared).length) await writeJsonAtomic(paths.shared, cleanedShared);
       else await rm(paths.shared, { force: true });

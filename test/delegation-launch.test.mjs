@@ -145,12 +145,12 @@ test("EN5: con la herramienta negada en sus ajustes la delegación se rechaza y 
   await assert.rejects(delegarUnit(root, sessionId, UNIT, { agentId: "otro" }), /DELEGATION-BLOCKED .*no quiere subagentes/);
 });
 
-test("EN5: en Codex y en un run de rol se sigue pidiendo la declaración", async (t) => {
+test("CD2 (1.8.6): en Codex se delega sin declararlo antes, y el run de un rol no lo supone", async (t) => {
   const { root, sessionId, sesion } = await abiertaPorHook(t, "codex", { host: "codex" });
-  assert.equal((await sesion()).subagent_capability.state, "unknown");
-  await assert.rejects(delegarUnit(root, sessionId), /DELEGATION-BLOCKED .*session:capability/);
+  assert.equal((await sesion()).subagent_capability.state, "assumed_available");
+  assert.equal((await delegarUnit(root, sessionId)).status, "PREPARED");
   const { hostCapability } = await import("#agents/session-capability");
-  assert.equal(await hostCapability(root, { host: "claude", env: { [EXTERNAL_ENV]: "ext-1" } }), null);
+  for (const host of ["claude", "codex"]) assert.equal(await hostCapability(root, { host, env: { [EXTERNAL_ENV]: "ext-1" } }), null);
 });
 
 test("VF3: dos agentes lanzados a la vez quedan cada uno con su delegación, llegue antes el que llegue", async (t) => {

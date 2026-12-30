@@ -234,12 +234,13 @@ tenía que interpretar. Con perfiles nativos siempre, sobraba.
 ## Capacidad de delegar y protocolo de lanzamiento (21.0.0)
 
 Nombrar el proveedor no prueba que el host exponga la herramienta ni que las
-instrucciones vigentes permitan usarla. Una sesión de Claude Code que abre su
-hook nace pudiendo delegar (1.8.4): ese programa siempre trae la herramienta, y
-queda como `assumed_available`, supuesto del programa y no declarado, hasta que
-el primer agente que arranca lo confirma. Si sus ajustes niegan la herramienta
-`Agent`, nace `unavailable`. En Codex y en una sesión abierta a mano empieza
-`unknown`: el orchestrator comprueba qué herramientas tiene y qué le permiten
+instrucciones vigentes permitan usarla. Una sesión que abre su hook, en Claude
+Code (1.8.4) o en Codex (1.8.6), nace pudiendo delegar: el programa trae la
+herramienta, y queda como `assumed_available`, supuesto del programa y no
+declarado, hasta que el primer agente que arranca lo confirma. Si los ajustes
+niegan la herramienta `Agent`, o la configuración de Codex la quita
+(`agents.enabled`, `features.multi_agent`), nace `unavailable`. Una sesión
+abierta a mano empieza `unknown`: el orchestrator comprueba qué herramientas tiene y qué le permiten
 las instrucciones superiores, y lo registra:
 
 - `nilo session:capability --session-id ID --state reported_available
@@ -409,6 +410,25 @@ lo aprobado es lo de hoy, y con un Codex que no contesta, «sin comprobar». Una
 conversación que ningún hook abrió lo dice en su primera orden de Nilo, una vez
 (`NILO-CODEX-UNPROTECTED`). En Windows el hook usa `commandWindows` con
 el operador `&` de PowerShell; hasta 20.x el comando genérico fallaba allí.
+
+### Lo delicado en Codex
+
+Un hook de Codex no sabe preguntar, y si contesta `ask` la orden corre. Desde
+1.8.6 el hook reconoce la orden delicada, la guarda en `~/.nilo/delicate-orders`
+y pone en su lugar `nilo delicate:run ID 'la orden'`, la única con regla
+`prompt`: Codex se la enseña al propietario en su ventana y, con el sí, Nilo
+corre la original una vez. Codex corre encerrada incluso la que se aprobó; si el
+encierro no deja, el modelo recibe que la repita con `require_escalated`, y
+`PermissionRequest` evita que se pregunte dos veces por lo mismo. Sólo se usa si
+el turno pregunta y contesta el propietario (`approval_policy`,
+`approvals_reviewer`) y la conversación nació con las reglas ya puestas. Una
+regla no prueba que Codex pregunte: en Windows no entiende una orden con una
+palabra que empieza por cifra y sigue con letras, como un id de sesión, y
+entonces no le aplica ninguna. Por eso el hook pone esos valores entre comillas,
+y `delicate:run` sólo hace lo que `PermissionRequest` apuntó que se iba a
+preguntar (`DELICATE-UNASKED`). Si no
+(aprobación `never`, el chat, lo desatendido, un Codex anterior a 0.159.0), la
+orden se niega y el permiso se pide en el Human-Gate, como hasta 1.8.5.
 
 ### El encierro de Codex
 
@@ -650,21 +670,23 @@ versión. «no soportado» dice que la garantía no existe en ese proveedor.
 | `limit` | hook | hook |
 | `usage` | hook | hook |
 | `claim` | hook | hook |
-| `credentials` | hook | no soportado |
+| `credentials` | hook | hook |
 | `write` | hook | hook |
 | `git` | hook | hook |
 | `memory` | hook | no soportado |
 | `manual` | hook | hook |
 
-Los eventos de Codex se contrastaron con el binario de Codex CLI 0.159.0
+Los eventos de Codex se contrastaron con Codex CLI 0.159.0 y 0.180.0
 (Windows): `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
 `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`,
 `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd` e `Interrupt`. Nilo usa
-`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` y `SessionEnd`; los
+`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop` y `SessionEnd`; los
 demás existen en el host y Nilo no los instala, así que no se le atribuyen. El
 `PreToolUse` de Codex (`apply_patch|Bash`) es la protección del run de un rol
-(22.8.0): gate de escritura y guarda de Git con la misma política que Claude;
-sólo deniega, con motivo. Desde 1.3.0 el `PostToolUse` de Bash liga el claim
+(22.8.0): gate de escritura y guarda de Git con la misma política que Claude.
+Desde 1.8.6 también completa las credenciales de una orden de Nilo, si ese Codex
+deja que un hook cambie la orden (`CODEX_ABILITIES`, `#agents/codex-host`).
+Desde 1.3.0 el `PostToolUse` de Bash liga el claim
 que toma un subagente nativo de Codex a su `agent_id`, como en Claude: el gate
 lo exige. Las credenciales del run no son un hook en Codex: salen de su entorno
 (`NILO_EXTERNAL_RUN`, `NILO_ROLE_AGENT`).
@@ -687,6 +709,7 @@ que actualizar no pide aprobar de nuevo.
 | Codex CLI 0.159.0, Windows | `UserPromptSubmit` y `Stop` cargados por el host | — | pendiente: exige aprobar los hooks |
 | Codex CLI 0.159.0, Windows | run de un rol en un proyecto de confianza: `apply_patch` dentro de la reserva pasa, fuera la extiende, sobre `.Nilo/config.json` se deniega; `git add` y `git commit` se deniegan y `git status` no; `nilo` resuelve agente, claim y delegación del entorno; un servidor en loopback responde sin `--sandbox` fijo | ejecución real con `codex exec` en un proyecto temporal de confianza (hooks sin aprobación persistida, `--dangerously-bypass-hook-trust` sólo en la prueba) | verificado |
 | Codex, Windows y POSIX | cada hook de `.codex/hooks.json` por PowerShell (`commandWindows`) o `sh` (`command`) con arranque, reanudación, limpieza, compactación, turno y cierre; salida contra lo que Codex acepta; CLI desaparecido | `test/codex-hooks-host.test.mjs` (simulación del host; se omite con el motivo si falta el shell) | simulado |
+| Codex CLI 0.159.0 y 0.180.0, Windows | hooks sin aprobar y aprobados, orden delicada con sí, con no y con `never`, y encerrado en el proyecto: Nilo, git y la orden aprobada | `test/codex-real.test.mjs`: el Codex de verdad con un modelo falso, sin cuenta; se omite si no hay Codex | verificado |
 | Codex | subagentes por la superficie de colaboración | — | pendiente: sin evidencia de host real; la garantía no se afirma |
 | App de escritorio de Codex, macOS y Linux reales | — | — | pendiente |
 | Claude Code | hooks, write gate, credenciales y subagentes | `test/claude-hooks.test.mjs`, `test/credential-hook.test.mjs` y `test/codex-lifecycle.test.mjs` con los handlers generados | simulado |

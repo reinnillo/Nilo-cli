@@ -61,6 +61,7 @@ const INPUTS = Object.freeze({
   credentials: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "nilo claim --id U-1 --role developer" } },
   claim: { hook_event_name: "PostToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "nilo claim --id U-1" }, tool_response: { stdout: "{}" } },
   page: { hook_event_name: "PreToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "npm test" } },
+  codexPermission: { hook_event_name: "PermissionRequest", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "git add a", sandbox_permissions: "require_escalated" }, permission_mode: "default" },
   codexAfter: { hook_event_name: "PostToolUse", session_id: "S-EXT", tool_name: "Bash", tool_input: { command: "git add a" }, tool_response: "fatal: Unable to create '.git/index.lock': Permission denied", permission_mode: "default" },
   memory: { hook_event_name: "PostToolUse", session_id: "S-EXT", tool_name: "Write", tool_input: { file_path: ".Nilo/memory/MEMORY.md", content: "" } },
   codexTool: { hook_event_name: "PreToolUse", session_id: "S-EXT", turn_id: "t-1", tool_name: "apply_patch",

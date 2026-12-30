@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
-import { open } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { compareReleases } from "#core/release-order";
 import { killTree } from "#core/processes";
 import { findCodexRollout } from "#agents/codex-rollout";
+import { CODEX_RULES, currentCodexRules } from "#agents/codex-rules";
 
 /** Lo que Nilo le pregunta a Codex sobre sí mismo (CD1, 1.8.6), en vez de deducirlo de sus ficheros. */
 
@@ -63,6 +66,61 @@ export async function rolloutMeta(path) {
     }
     return null;
   } catch { return null; } finally { await file.close().catch(() => {}); }
+}
+
+/**
+ * Lo que sabe hacer cada Codex y desde qué versión consta (CD2, 1.8.6): el único sitio. Con uno anterior, o que no dice su
+ * versión, todo sigue como hasta 1.8.5. Contrastado ejecutando 0.159.0, 0.180.0-alpha.5.1 y 0.180.0 contra un modelo falso.
+ *
+ *   - `rewrite`: su PreToolUse cambia la orden (`permissionDecision: "allow"` con `updatedInput`). Sin cambiarla, `allow` y
+ *     `ask` no valen, y con `ask` la orden corre sin preguntar. La orden cambiada se vuelve a mirar contra las reglas.
+ *   - `ask`: una regla `prompt` de `.codex/rules/` le pregunta al propietario, y `PermissionRequest` puede contestar por él.
+ */
+const CODEX_ABILITIES = Object.freeze({ rewrite: "0.159.0", ask: "0.159.0" });
+const can = (meta, ability) => Boolean(meta?.cli_version) && compareReleases({ version: meta.cli_version }, { version: CODEX_ABILITIES[ability] }) >= 0;
+
+/** ¿Puede un hook cambiar la orden en la conversación de `input`? */
+export const codexRewrites = async (input) => can(await rolloutMeta(input?.transcript_path), "rewrite");
+
+const CHUNK = 256 * 1024;
+
+/** Con qué permisos corre el turno en marcha: el último `turn_context` del registro, leído desde el final. */
+export async function currentTurn(path) {
+  const file = await open(path, "r").catch(() => null);
+  if (!file) return null;
+  try {
+    let end = (await file.stat()).size;
+    let rest = Buffer.alloc(0);
+    while (end > 0) {
+      const size = Math.min(CHUNK, end);
+      const { buffer } = await file.read(Buffer.alloc(size), 0, size, end - size);
+      end -= size;
+      const text = Buffer.concat([buffer, rest]);
+      const cut = end > 0 ? text.indexOf(10) + 1 : 0;
+      for (const line of text.subarray(cut).toString("utf8").split("\n").reverse()) {
+        if (!line.includes('"turn_context"')) continue;
+        try { const entry = JSON.parse(line); if (entry.type === "turn_context") return entry.payload; } catch { /* a medio escribir */ }
+      }
+      rest = cut ? text.subarray(0, cut) : text;
+    }
+    return null;
+  } catch { return null; } finally { await file.close().catch(() => {}); }
+}
+
+/**
+ * ¿Le preguntará Codex al propietario por una orden con regla `prompt` en la conversación de `input`? Sólo si su versión sabe,
+ * si el turno pregunta y quien contesta es él (no otro modelo), y si la conversación nació con las reglas de Nilo ya puestas:
+ * Codex las lee al abrirla, y sin ellas la orden correría sin preguntar. Ante la duda, no.
+ */
+export async function codexAsks(root, input) {
+  if (input?.permission_mode !== "default") return false;
+  const meta = await rolloutMeta(input.transcript_path);
+  if (!can(meta, "ask")) return false;
+  const turn = await currentTurn(input.transcript_path);
+  if (!["on-request", "untrusted", "on-failure"].includes(turn?.approval_policy) || (turn.approvals_reviewer ?? "user") !== "user") return false;
+  const path = join(root, ...CODEX_RULES.split("/"));
+  const [rules, written] = await Promise.all([readFile(path, "utf8").catch(() => null), stat(path).catch(() => null)]);
+  return currentCodexRules(rules) && written.mtimeMs < Date.parse(meta.timestamp);
 }
 
 /** De qué conversación es `thread`: la suya o, si es un subagente, la que lo abrió, que es la que registran los hooks. */

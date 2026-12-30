@@ -135,7 +135,7 @@ export const EXTERNAL_AGENTS = Object.freeze({
     // El modelo de un run que lanza Nilo (P2, 22.5.0): `-m` y `-c model_reasoning_effort=…`, contrastados con `codex exec --help` de 0.159.0.
     model: Object.freeze({ args: ({ model, effort }) => ["-m", model, ...(effort ? ["-c", `model_reasoning_effort=${effort}`] : [])], effort: "args", verified: "0.159.0" }),
     // El run de un rol (K2/K3, 22.8.0): la protección es la de todos los proveedores. El gate de escritura y la guarda de
-    // Git van en su PreToolUse (apply_patch y Bash, sólo deniega), y la identidad, el claim y las credenciales salen del
+    // Git van en su PreToolUse (apply_patch y Bash), y la identidad, el claim y las credenciales salen del
     // entorno del run en la CLI. Corre en la raíz sin --sandbox fijo: hereda el aislamiento del propietario y su límite son
     // esos hooks; `external.confinement: restricted` vuelve al sandbox de la CLI con red local (en Windows 0.159.0 acepta
     // la clave y el loopback responde; en Linux, donde el sandbox corta el loopback, sin contrastar aquí). Codex sólo corre hooks en

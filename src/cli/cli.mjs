@@ -38,6 +38,8 @@ const INSTALLATION_OPTIONAL = new Set(["help", "completion", "guide", "doctor", 
   "hub:init", "hub:join", "hub:sync", "hub:show", "hub:report",
   // Las cuentas son de la máquina (MC4, 1.7.3).
   "account:connect", "account:offer", "account:use", "account:list", "account:share", "account:remove",
+  // La orden que Codex preguntó es de quien la lanzó, no del proyecto (CD2, 1.8.6).
+  "delicate:run",
   // Lo corre el temporizador del sistema, sin proyecto (MC7, 1.7.3).
   "resume:run",
   // Una conversación es de la máquina y ya lleva su proyecto (CH1, 1.7.5).
@@ -209,7 +211,8 @@ export async function runCli(args) {
     if (lines) console.log(lines);
     return;
   }
-  const { command, options } = parseArgs(args);
+  // Lo que lleva detrás la orden que Codex preguntó es para leerla: no son argumentos (CD2, 1.8.6).
+  const { command, options } = parseArgs(args[0] === "delicate:run" ? args.slice(0, 1) : args);
   if (insideWall() || process.env.NILO_CHAT) (await import("#autonomy/machine")).assertOwnerCommand(command);
   if (options.help || command === "help") {
     // `nilo help next`, `nilo next --help` y, sin comando, la corta (TR2, 1.7.3).
@@ -1389,12 +1392,16 @@ export async function runCli(args) {
     return;
   }
 
+  if (command === "delicate:run") {
+    process.exitCode = await (await import("#execution/asked-order")).runAskedOrder(args[1]);
+    return;
+  }
+
   if (command === "tool:gate") {
-    const { hostOutput, toolDecision } = await import("#agents/tool-policy");
+    const { gateOutput } = await import("#agents/tool-policy");
     let raw = "";
     for await (const chunk of process.stdin) raw += chunk;
-    const verdict = await toolDecision(await resolveProject(options.project), JSON.parse(raw || "{}"), { host: options.host ?? "claude" });
-    process.stdout.write(JSON.stringify(hostOutput(options.host ?? "claude", verdict) ?? {}));
+    process.stdout.write(JSON.stringify(await gateOutput(await resolveProject(options.project), JSON.parse(raw || "{}"), { host: options.host ?? "claude", accepts: acceptedFlags }) ?? {}));
     return;
   }
 

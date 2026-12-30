@@ -84,9 +84,9 @@ export async function requireCommandAuthorization(root, { scope, command, config
 
 /**
  * Gasta el sí del propietario a una orden suelta, que vale una vez, o abre la pregunta:
- * `{ authorized: true }` o `{ question }`. Con candado: dos intentos a la vez no gastan el mismo sí.
+ * `{ authorized: true }` o `{ question }`. Con `ask: false` sólo mira si hay uno sin gastar. Con candado: dos intentos a la vez no gastan el mismo sí.
  */
-export const spendAuthorization = (root, { scope, command, ...asked }) => withLock(harnessPaths(root).locks, "delicate-orders", async () => {
+export const spendAuthorization = (root, { scope, command, ask = true, ...asked }) => withLock(harnessPaths(root).locks, "delicate-orders", async () => {
   const path = join(harnessPaths(root).runtime, "delicate-orders.json");
   const used = (await exists(path)) ? await readJson(path) : [];
   const last = (await readHumanGate(root, PROJECT_GATE)).questions.filter((entry) => entry.key === authorizationKey(scope, command)).at(-1);
@@ -94,6 +94,7 @@ export const spendAuthorization = (root, { scope, command, ...asked }) => withLo
     await writeJsonAtomic(path, [...used, last.id]);
     return { authorized: true };
   }
+  if (!ask) return { authorized: false };
   return { question: await askCommandAuthorization(root, { scope, command, ...asked }) };
 });
 

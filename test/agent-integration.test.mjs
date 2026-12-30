@@ -353,7 +353,7 @@ test("el hook de SessionStart de cada proveedor abre la sesión del orchestrator
   assert.equal((await session("S-CLAUDE")).started_at, opened.started_at);
   run("codex-session-hook.mjs", "S-CODEX");
   const deCodex = await session("S-CODEX");
-  assert.deepEqual([deCodex.provider, deCodex.subagent_capability.state], ["codex", "unknown"], "en Codex puede estar prohibida: se declara (C2, 21.0.0)");
+  assert.deepEqual([deCodex.provider, deCodex.subagent_capability.state], ["codex", "assumed_available"], "también en Codex, salvo que su configuración la quite (CD2, 1.8.6)");
 });
 
 // Una instalación sin prompts (a medias, o sólo con la integración) no rompe el

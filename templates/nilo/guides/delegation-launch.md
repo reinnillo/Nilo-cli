@@ -1,7 +1,6 @@
 # Guide: launching a subagent
 
-In Claude Code, delegate directly. If `delegation:add` or `next` says the capability is unknown (Codex, a session opened
-by hand), check your tools and higher instructions and record it with `nilo session:capability --session-id ID --state
+Delegate directly. If `delegation:add` or `next` says the capability is unknown (a session opened by hand), check your tools and higher instructions and record it with `nilo session:capability --session-id ID --state
 reported_available --runtime RUNTIME --evidence TEXT`. If you cannot delegate, report `DELEGATION-BLOCKED`.
 
 Launching a unit is one command and one call. `delegation:add` opens its code cycle if missing (`code_run`) and returns
@@ -35,7 +34,7 @@ the call uses the role's native type, description and prompt.
   unit's `implementation_guidance` (guide `planning`). Do not claim the unit for it. The brief gives it
   what it needs and tells it how to ask for what it omitted. If it writes without claiming, the gate rejects the edit
   with the exact `nilo claim`.
-- The session opened by the SessionStart hook delegates any unit. In Claude Code do not copy credentials: the hook
+- The session opened by the SessionStart hook delegates any unit. Do not copy credentials: the hook
   fills in the `--session-id` of `delegation:add`, and in the subagent its `--agent-id`, `--claim-id` and
   `--delegation-id`.
 - High-risk deliveries are judged by an auditor that Nilo launches when they arrive, without waiting for the block

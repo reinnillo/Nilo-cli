@@ -36,6 +36,9 @@ for (const name of AGENTS) {
   }
 }
 
+// El recorrido con el Codex de verdad (CD2, 1.8.6) lo arranca por su ruta, con un modelo falso en esta máquina y su propia carpeta: no usa ninguna cuenta.
+process.env.NILO_TEST_REAL_CODEX ??= (process.env.PATH ?? "").split(delimiter).filter(Boolean)
+  .flatMap((path) => (windows ? ["codex.exe", "codex.cmd"] : ["codex"]).map((name) => join(path, name))).find((path) => existsSync(path)) ?? "";
 // Sin shell, Windows sólo busca `.exe` y no vería los de arriba: las carpetas que traen uno real salen del PATH.
 const real = (path) => windows && AGENTS.some((name) => existsSync(join(path, `${name}.exe`)));
 process.env.PATH = [directory, ...(process.env.PATH ?? "").split(delimiter).filter((path) => path && !real(path))].join(delimiter);
