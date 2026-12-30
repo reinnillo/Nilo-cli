@@ -1,5 +1,49 @@
 # Notas de release
 
+## 1.8.6
+
+Codex trabaja con Nilo casi como Claude: pide permiso en vez de rendirse, reparte trabajo sin pasos de más y te avisa si va sin protección.
+
+**Si usas Codex**
+
+- **Nilo te avisa si Codex trabaja sin sus protecciones.** Se lo pregunta al propio Codex al instalar, al actualizar y en `nilo doctor`.
+  Una conversación que va sin ellas lo dice una vez, con lo que tienes que hacer.
+- **Codex usa Nilo y git aunque trabaje encerrado en la carpeta del proyecto,** que es su modo normal. Si el encierro frena un commit, el
+  agente recibe cómo pedirte permiso, y con tu sí se hace.
+- **Lo que no tiene vuelta atrás te lo pregunta Codex en su ventana,** con la orden entera a la vista, y tu sí vale una vez. Si tu Codex
+  está en el modo que nunca pregunta, o trabajas desde el chat, el permiso se sigue pidiendo aparte.
+- **Codex reparte trabajo sin declarar antes que puede,** y Nilo reconoce a cada agente que abre: le deja escribir en su parte, sabe
+  cuándo terminó y anota lo que gastó.
+- **Cada orden de Codex espera menos a Nilo.** En el equipo donde se midió, con Windows, Nilo añadía 2,3 segundos por orden y ahora 1,3.
+
+**En Claude y en Codex**
+
+- **Tras resumir una conversación larga, el agente sigue donde estaba.** Codex recibe el paso que toca al abrir y tras resumir, como
+  Claude. Y a Claude se le pide que el resumen guarde lo que decidiste y lo que ya se probó sin éxito.
+- **Al abrir una sesión llega el estado bueno a la primera.** Antes podía llegar uno equivocado y, con tu mensaje, el correcto.
+
+**Al actualizar**
+
+- **Aprueba otra vez los hooks de Nilo en Codex,** una vez en cada proyecto: abre Codex en una terminal en su carpeta y escribe `/hooks`.
+  Hasta entonces Codex trabaja sin las protecciones nuevas, y Nilo te lo dice.
+- **Empieza una conversación nueva de Codex.** Las que ya estaban abiertas no conocen las reglas nuevas.
+- Nilo añade un fichero a tu proyecto, `.codex/rules/nilo.rules`, que git ignora. `nilo agents:integration --remove --apply` lo quita.
+
+**In English:** Codex now works with Nilo almost the way Claude does. Nilo warns you when Codex runs without its protections; Codex can use
+Nilo and git while confined to the project folder, and asks you when the sandbox stops a commit; a command there is no going back from
+is asked in Codex's own window, in full, and your yes counts once. Codex hands out work without declaring first that it can, and Nilo
+recognizes each agent it opens. After a long conversation is summarized, both Claude and Codex carry on where they were. Each Codex
+command waits less for Nilo. After updating, approve Nilo's hooks in Codex again, once per project, with `/hooks`, and start a new
+conversation.
+
+Límites: se ha recorrido con el Codex 0.180.0 de verdad en Windows y en Linux, y con el Claude Code de verdad en Windows, pero contra
+un modelo falso y sin cuentas: no se ha hecho un trabajo real con ellos, y en macOS no se ha probado. Preguntar en la ventana de Codex pide
+la versión 0.159.0 o posterior; con una anterior todo sigue como en 1.8.5. Las reglas evitan un descuido, no a quien quiera saltárselas
+con un programa que haga lo mismo.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.8.5
 
 Tus claves no salen de su sitio, aprobar trabajo desde el chat funciona aunque tu proyecto tenga certificados, y ningún cierre se pierde.
