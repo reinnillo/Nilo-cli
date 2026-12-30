@@ -1,9 +1,8 @@
 # Guide: launching a subagent
 
-The session starts with unknown capability. Check which tools the host exposes and what the higher instructions
-allow. If you cannot delegate, report `DELEGATION-BLOCKED`; do not simulate a delegation.
-If you can, record your declaration and its evidence with `nilo session:capability --session-id ID --state
-reported_available --runtime RUNTIME --evidence TEXT`. It is your own report, not a detection of the host.
+In Claude Code, delegate directly. If `delegation:add` or `next` says the capability is unknown (Codex, a session opened
+by hand), check your tools and higher instructions and record it with `nilo session:capability --session-id ID --state
+reported_available --runtime RUNTIME --evidence TEXT`. If you cannot delegate, report `DELEGATION-BLOCKED`.
 
 Launching a unit is one command and one call. `delegation:add` opens its code cycle if missing (`code_run`) and returns
 `PREPARED` and `launch`: it does not yet prove that an agent was born. Call that surface's tool with its arguments,
@@ -13,8 +12,8 @@ to an agent that already exists. If `next` asks to resolve the preparation, reco
 `nilo delegation:started --session-id ID --delegation-id ID --runtime-agent-id ID`. If it fails, close the preparation
 with `delegation:complete --outcome BLOCKED`. In `collaboration` the first message asks the agent to wait; after
 recording the id, send the `followup` call the record returns. The wait depends on the subagent obeying: it is not a
-host block. The model is inherited; do not force a model or effort. In Claude Code the declared surface is
-`claude-code` and the call uses the role's native type, description and prompt.
+host block. The model is inherited; do not force a model or effort. In Claude Code
+the call uses the role's native type, description and prompt.
 - Who runs each role is the owner's decision (`ROLES.md`; by default, developer and explorer are the other CLI), and
   `executor` says it in the step and in the delegation, with its account. With `external-cli`, `delegation:add` launches
   its run and leaves it `DISPATCHED`; call no tool. Follow its status with its `status_command`. If `executor.surface`

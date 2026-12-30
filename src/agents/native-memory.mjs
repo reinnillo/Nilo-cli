@@ -31,7 +31,7 @@ export async function pointsToProjectMemory(root, configured) {
 const optional = async (path) => readJson(path).catch((error) => { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; });
 
 /** Los ajustes de Claude Code que valen en este proyecto, del que más manda al que menos. */
-async function claudeSettings(root, env) {
+export async function claudeSettings(root, env) {
   const home = env.CLAUDE_CONFIG_DIR ?? join(env.USERPROFILE ?? env.HOME ?? homedir(), ".claude");
   return Promise.all([join(root, ".claude", "settings.local.json"), join(root, ".claude", "settings.json"), join(home, "settings.json")].map(optional));
 }

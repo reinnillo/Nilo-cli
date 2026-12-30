@@ -6,8 +6,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createDelegation } from "#agents/agents";
+import { createDelegation, declareSubagentCapability, sessionHook } from "#agents/agents";
 import { syncAgentIntegration } from "#agents/hooks";
+import { setSessionPurpose } from "#agents/session-purpose";
 import { confirmDelegationLaunch, launchHook, listDelegations, markHolderDelegationsEnded, settleDelegation } from "#agents/delegation-store";
 import { bindClaim, claimBlock, claimWorkItem, releaseAgentClaims, releaseClaim } from "#work/claims";
 import { codeRunPath, escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
@@ -17,6 +18,7 @@ import { withLock } from "#core/lock";
 import { harnessPaths } from "#core/paths";
 import { readStages } from "#runtime/timing-ledger";
 import { nextAction } from "#work/next";
+import { EXTERNAL_ENV } from "#agents/roles";
 import { recordDecision } from "#work/role-decision";
 import { CODE_UNIT, UNIT, auditar, ejecutar, entregar, escribir, proyecto, reclamar } from "./support/code-cycle.mjs";
 import { startAgentSession } from "./support/simulated-delegation.mjs";
@@ -99,6 +101,56 @@ test("EN4: una preparada que venció sin lanzarse no impide otra; una vigente s�
   const vencida = await guardada(root, primera.delegation_id);
   assert.equal(vencida.status, "FAILED");
   assert.match(vencida.evidence.join(" "), new RegExp(segunda.delegation_id));
+});
+
+/** La sesión como la abre el hook del programa, con los ajustes de Claude Code que se le digan. */
+async function abiertaPorHook(t, name, { host = "claude", deny = null } = {}) {
+  const { root } = await escenario(t, name);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: join(root, "..", "claude-home") };
+  if (deny) { await mkdir(join(root, ".claude"), { recursive: true }); await writeFile(join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny } })); }
+  const abrir = () => sessionHook({ project: root, host, input: { hook_event_name: "SessionStart", session_id: "del-hook", source: "startup" }, env, checkUpdates: async () => {}, detach: async () => {} });
+  await abrir();
+  return { root, sessionId: "del-hook", abrir,
+    sesion: async () => JSON.parse(await readFile(join(harnessPaths(root).runtime, "agents", "sessions", "del-hook.json"), "utf8")) };
+}
+
+test("EN5: la primera delegación de una sesión de Claude Code sale sin declarar nada, y el agente que arranca lo confirma", async (t) => {
+  const { root, sessionId, sesion, abrir } = await abiertaPorHook(t, "supuesta");
+  assert.equal((await sesion()).subagent_capability.source, "host_program");
+  const delegation = await delegarUnit(root, sessionId);
+  assert.equal(delegation.status, "PREPARED");
+  assert.equal((await sesion()).subagent_capability.state, "assumed_available", "prepararla todavía no prueba nada");
+  await launchHook({ project: root, input: lanzado(delegation, "a1") });
+  const { state, source, evidence } = (await sesion()).subagent_capability;
+  assert.deepEqual([state, source], ["reported_available", "agent_started"]);
+  assert.match(evidence[0], new RegExp(delegation.delegation_id));
+  await abrir();
+  assert.equal((await sesion()).subagent_capability.source, "agent_started", "reanudarla no lo olvida");
+});
+
+test("EN5: con la herramienta negada en sus ajustes la delegación se rechaza y lo dice; negar un tipo de agente no la quita", async (t) => {
+  for (const deny of [["Agent"], ["Bash(rm:*)", "Task"], ["Agent(*)"]]) {
+    const { root, sessionId, sesion } = await abiertaPorHook(t, "negada", { deny });
+    assert.equal((await sesion()).subagent_capability.state, "unavailable", deny.join());
+    await assert.rejects(delegarUnit(root, sessionId), /DELEGATION-BLOCKED .*permissions\.deny/);
+    await setSessionPurpose({ project: root, sessionId, purpose: "work" });
+    assert.match((await nextAction({ project: root, sessionId })).next.why, /DELEGATION-BLOCKED: .*permissions\.deny/);
+  }
+  const { root, sessionId, sesion, abrir } = await abiertaPorHook(t, "un-tipo", { deny: ["Agent(Explore)"] });
+  assert.equal((await delegarUnit(root, sessionId)).status, "PREPARED");
+  // Quien comprueba que no puede lo sigue diciendo, y manda sobre lo supuesto.
+  await declareSubagentCapability({ project: root, sessionId, state: "unavailable", evidence: ["El propietario no quiere subagentes hoy"] });
+  await abrir();
+  assert.equal((await sesion()).subagent_capability.source, "caller_report");
+  await assert.rejects(delegarUnit(root, sessionId, UNIT, { agentId: "otro" }), /DELEGATION-BLOCKED .*no quiere subagentes/);
+});
+
+test("EN5: en Codex y en un run de rol se sigue pidiendo la declaración", async (t) => {
+  const { root, sessionId, sesion } = await abiertaPorHook(t, "codex", { host: "codex" });
+  assert.equal((await sesion()).subagent_capability.state, "unknown");
+  await assert.rejects(delegarUnit(root, sessionId), /DELEGATION-BLOCKED .*session:capability/);
+  const { hostCapability } = await import("#agents/session-capability");
+  assert.equal(await hostCapability(root, { host: "claude", env: { [EXTERNAL_ENV]: "ext-1" } }), null);
 });
 
 test("VF3: dos agentes lanzados a la vez quedan cada uno con su delegación, llegue antes el que llegue", async (t) => {

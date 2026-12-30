@@ -9,6 +9,7 @@ import { delegationCovers } from "#agents/delegation-scope";
 import { isOpenStatus } from "#work/unit-states";
 import { unitLocation } from "#work/unit-storage";
 import { withLock } from "#core/lock";
+import { confirmCapability } from "#agents/session-capability";
 import { archivedIds, markArchived } from "#core/archive-marks";
 import { recordStage } from "#runtime/timing-ledger";
 import { scopedText } from "#core/read-scope";
@@ -223,6 +224,7 @@ async function writeLaunch(root, current, { runtimeAgentId = null, source, ended
     launch_evidence: current.status === "DISPATCHED" && !relaunched ? current.launch_evidence : { source, reported_at: now } };
   await writeJsonAtomic(join(agentPaths(root).delegations, `${current.delegation_id}.json`), updated);
   if (current.status === "PREPARED") await recordDelegationTiming(root, updated);
+  if (!current.external_run) await confirmCapability(agentPaths(root).sessions, current);
   return updated;
 }
 

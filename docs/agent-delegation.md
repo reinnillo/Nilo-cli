@@ -234,8 +234,12 @@ tenía que interpretar. Con perfiles nativos siempre, sobraba.
 ## Capacidad de delegar y protocolo de lanzamiento (21.0.0)
 
 Nombrar el proveedor no prueba que el host exponga la herramienta ni que las
-instrucciones vigentes permitan usarla. Toda sesión empieza con la capacidad
-`unknown`. El orchestrator comprueba qué herramientas tiene y qué le permiten
+instrucciones vigentes permitan usarla. Una sesión de Claude Code que abre su
+hook nace pudiendo delegar (1.8.4): ese programa siempre trae la herramienta, y
+queda como `assumed_available`, supuesto del programa y no declarado, hasta que
+el primer agente que arranca lo confirma. Si sus ajustes niegan la herramienta
+`Agent`, nace `unavailable`. En Codex y en una sesión abierta a mano empieza
+`unknown`: el orchestrator comprueba qué herramientas tiene y qué le permiten
 las instrucciones superiores, y lo registra:
 
 - `nilo session:capability --session-id ID --state reported_available

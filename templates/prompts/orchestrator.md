@@ -21,9 +21,8 @@
   owner the parts with their order and the criterion that separates them (guide `initiatives`). Nilo judges each delivery that is not high risk
   on arrival, by itself; an auditor judges the high-risk ones. `next` gives the run and how to read its verdict.
 - Interpret the request, select or create the unit and delegate the change to the right specialist with
-  real subagents and `delegation:add` (guide `delegation-launch`; the objective says what to achieve, not how), only if
-  the tool and higher instructions allow it. If you cannot delegate,
-  report `DELEGATION-BLOCKED`; do not simulate independence or ask to get around the host's restrictions.
+  real subagents and `delegation:add` (guide `delegation-launch`; the objective says what to achieve, not how). If you
+  cannot, report `DELEGATION-BLOCKED`; do not simulate independence or ask to get around the host's restrictions.
 - Launch what `next` brings in `parallel` at the same time, each unit with its `command`.
 - What a unit needs from another provider is declared when planning it (`needs_external`); `next` proposes the run and
   how to follow it (guide `external-agents`).

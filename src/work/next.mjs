@@ -31,6 +31,7 @@ import { CONTRACT_AMEND_EVENT, ESCALATE_PLANNER_EVENT } from "#execution/run-eve
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
 import { planAuditGate, planAuditMinUnits } from "#work/plan-audit";
 import { admission, admissionCapacity, preparationLive } from "#agents/admission";
+import { canDelegate } from "#agents/session-capability";
 import { decidesContract, decisionRecorded } from "#execution/failure-taxonomy";
 import { listFindings } from "#governance/findings";
 import { resolveExecutionRoute } from "#work/execution-profile";
@@ -709,10 +710,11 @@ function preparedDelegationStep(delegations, sessions, matches) {
 function capabilityStep(session) {
   if (!session) return OPEN_SESSION;
   const capability = session.subagent_capability;
-  if (capability?.state === "reported_available" && capability.runtime) return null;
+  if (canDelegate(capability)) return null;
   if (capability?.state === "unavailable") return { do: t("Informar el bloqueo de delegación"), command: "nilo session:list",
     cause: waitCause("delegation-unavailable", { session: session.session_id, since: capability.reported_at }),
-    why: t("DELEGATION-BLOCKED: el llamador reportó que el host no permite delegar; no simules agentes") };
+    why: capability.evidence?.length ? t`DELEGATION-BLOCKED: ${capability.evidence.join("; ")}; no simules agentes`
+      : t("DELEGATION-BLOCKED: el llamador reportó que el host no permite delegar; no simules agentes") };
   return { do: t("Comprobar la capacidad de delegar"), command: `nilo session:capability --session-id ${session.session_id} --state STATE --runtime RUNTIME --evidence TEXT`,
     why: t("la capacidad es desconocida; comprueba herramienta, superficie e instrucciones superiores antes de declararla; omite runtime si no está disponible") };
 }

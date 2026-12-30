@@ -37,6 +37,7 @@ import { admitDelegation, preparationLive } from "#agents/admission";
 import { assertClaimable } from "#work/claims";
 import { CHAT_ENV, UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
+import { canDelegate, hostCapability } from "#agents/session-capability";
 import { carryInitiative, purposeOf } from "#agents/session-carry";
 import { readUnattended } from "#autonomy/unattended-store";
 import { INSPECTION_INITIATIVE } from "#knowledge/inspection-runs";
@@ -82,13 +83,11 @@ export const LAUNCH_SURFACES = Object.freeze({
 });
 
 /**
- * La presencia de un adaptador no acredita que el host exponga la herramienta
- * ni que las instrucciones vigentes permitan usarla: toda sesión empieza con la
- * capacidad desconocida, o no disponible si quien la abre lo sabe. La
- * disponibilidad sólo se registra con `declareSubagentCapability`, que exige
- * superficie y evidencia; hasta 20.x bastaba nombrar el proveedor.
+ * Abre la sesión. Su capacidad de delegar es la que sabe quien la abre
+ * (`capability`, del hook; `withoutSubagents`) o desconocida, hasta que alguien
+ * la declara con superficie y evidencia (`#agents/session-capability`).
  */
-export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, workItemId, unattended = null, purpose = "work" } = {}) {
+export async function startAgentSession({ project = ".", provider = "generic", sessionId = randomUUID(), supportsSubagents, withoutSubagents, capability = null, workItemId, unattended = null, purpose = "work" } = {}) {
   assertProviderId(provider);
   assertString(sessionId, "session-id");
   if (supportsSubagents !== undefined) {
@@ -121,8 +120,8 @@ export async function startAgentSession({ project = ".", provider = "generic", s
     work_item_status: active?.status ?? null,
     risk: active?.risk ?? null,
     conflicts: claims.length,
-    supports_subagents: false,
-    subagent_capability: { state: withoutSubagents ? "unavailable" : "unknown",
+    supports_subagents: canDelegate(capability),
+    subagent_capability: capability ?? { state: withoutSubagents ? "unavailable" : "unknown",
       runtime: null, evidence: [], source: withoutSubagents ? "caller_report" : "not_observed" },
     fallback: "DELEGATION-BLOCKED",
     execution_enforcement: enforcementReady ? "APPROVAL-REQUIRED-RECEIPT-RECORDED" : "UNAVAILABLE",
@@ -177,20 +176,22 @@ export async function declareSubagentCapability({ project = ".", sessionId, stat
 /** Un valor que el fichero de entorno lee tal cual: sin comillas, espacios ni barras. */
 const SESSION_ENV_VALUE = /^[A-Za-z0-9._-]+$/;
 
-export async function openOrchestratorSession({ project = ".", provider, sessionId, unattended = null } = {}) {
+export async function openOrchestratorSession({ project = ".", provider, sessionId, unattended = null, env = process.env } = {}) {
   const root = await resolveProject(project);
   assertString(sessionId, "session-id");
   const existing = await readJson(join(agentPaths(root).sessions, `${sessionId}.json`)).catch(() => null);
+  const known = await hostCapability(root, { host: provider, current: existing?.subagent_capability, env });
   if (existing) {
     // Una conversación del propietario puede seguir sola y volver a él (MC7, 1.7.3): quién la lleva es de cada apertura.
-    if ((existing.unattended ?? null) === (unattended ?? null)) return { ...existing, reused: true };
+    const same = !known || canonicalJson(known) === canonicalJson(existing.subagent_capability);
+    if (same && (existing.unattended ?? null) === (unattended ?? null)) return { ...existing, reused: true };
     const { unattended: _previous, ...session } = existing;
-    const updated = { ...session, ...(unattended ? { unattended, purpose: "work" } : {}) };
+    const updated = { ...session, ...(known ? { supports_subagents: canDelegate(known), subagent_capability: known } : {}), ...(unattended ? { unattended, purpose: "work" } : {}) };
     await writeJsonAtomic(join(agentPaths(root).sessions, `${sessionId}.json`), updated);
     return { ...updated, reused: true };
   }
   // Una sesión atendida nueva empieza sin propósito (SES1, 1.4.0): lo fija session:purpose.
-  return startAgentSession({ project: root, provider, sessionId, unattended, purpose: unattended ? "work" : null });
+  return startAgentSession({ project: root, provider, sessionId, unattended, capability: known, purpose: unattended ? "work" : null });
 }
 
 /**
@@ -290,7 +291,7 @@ export async function sessionHook({ project = ".", host = "claude", input = {}, 
   const native = host === "claude" && !elsewhere && (await claudeMemory(root, env)).active;
   try { snapshot = await memorySnapshot(root); }
   catch (error) { return memoryDeliveryFailure(error); }
-  const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null });
+  const session = await openOrchestratorSession({ project: root, provider: host, sessionId: String(input.session_id), unattended: env[UNATTENDED_ENV] || null, env });
   // La desatendida toma al abrirse la initiative que `wake` le dio (AU4, 1.3.0); la del chat la toma al trabajarla, en su fin de turno.
   if (env[UNATTENDED_ENV]) await takeUnattendedLease(root, session.session_id, env[UNATTENDED_ENV]);
   // La sesión queda en el entorno de los comandos que siguen (E3, 20.1.0) para que
@@ -441,7 +442,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   const capability = session.subagent_capability;
   const apart = !byNilo && Boolean(session.unattended) && role === "auditor" && blockRef !== undefined;
   const detached = byNilo || apart;
-  if (!detached && (capability?.state !== "reported_available" || !capability.runtime)) throw delegationBlocked(session);
+  if (!detached && !canDelegate(capability)) throw delegationBlocked(session);
   const block = blockRef === undefined ? null : await blockDelegationTarget(root, blockRef, role, agentId);
   const item = id !== undefined ? (await getWorkItem(root, id)).item : block?.representative ?? null;
   // Lo que audita un auditor del plan (AU1, 1.5.0): las units abiertas de la initiative, que dan su riesgo.
@@ -556,7 +557,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   delegation.timing_started_at = delegation.prepared_at;
   await withLock(harnessPaths(root).locks, "control", async () => {
     const latestSession = await readJson(sessionPath);
-    if (!detached && (latestSession.subagent_capability?.state !== "reported_available" || latestSession.subagent_capability.runtime !== capability.runtime)) {
+    if (!detached && (!canDelegate(latestSession.subagent_capability) || latestSession.subagent_capability.runtime !== capability.runtime)) {
       throw delegationBlocked(latestSession);
     }
     // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
@@ -650,8 +651,9 @@ async function blockDelegationTarget(root, ref, role, agentId) {
  */
 function delegationBlocked(session) {
   const prefix = `DELEGATION-BLOCKED provider=${session.provider} capability=subagents`;
-  const state = session.subagent_capability?.state ?? "unknown";
-  const message = t(p`${prefix}: capacidad ${state}; la integración no puede deducir permisos ni herramientas del proveedor. `,
+  const { state = "unknown", evidence = [] } = session.subagent_capability ?? {};
+  const message = state === "unavailable" && evidence.length ? t`${prefix}: ${evidence.join("; ")}. Díselo al propietario; no simules agentes`
+    : t(p`${prefix}: capacidad ${state}; la integración no puede deducir permisos ni herramientas del proveedor. `,
     "Si el host expone la herramienta y las instrucciones superiores permiten delegar, declara la superficie y evidencia con el comando session:capability; de lo contrario informa el bloqueo.");
   return Object.assign(new Error(message), { code: "DELEGATION-BLOCKED" });
 }
