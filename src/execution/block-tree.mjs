@@ -2,9 +2,11 @@ import { copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { TREE_PREFIX, ownTree } from "#core/owned-command";
+import { sha256 } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { p, t } from "#core/texts";
+import { contentFingerprint } from "#work/history";
 import { candidateWritePaths, reservedChanges, unitReservation } from "#work/reservations";
 
 /**
@@ -102,6 +104,11 @@ async function mountTree(root, { revision, skip = () => false, fill, outputs = [
     await release();
     throw error;
   }
+}
+
+/** Qué se prueba en un árbol montado: la revisión y el contenido de lo que lleva encima. Igual huella, igual prueba (JU2, 1.8.4). */
+export async function testedIn({ path, base, changes }) {
+  return sha256({ base, files: await contentFingerprint(path, changes) });
 }
 
 /** Pone en `tree` lo que `root` tiene en `files`; lo que no existe, se quita. */

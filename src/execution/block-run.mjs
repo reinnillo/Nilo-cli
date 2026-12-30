@@ -6,7 +6,10 @@ import { withLock } from "#core/lock";
 import { detachNilo } from "#agents/external-agents";
 import { t } from "#core/texts";
 import { launchAuditor } from "#execution/auditor-launch";
-import { acceptBlock, auditBlock, prepareAccept, prepareAudit } from "#execution/block-audit";
+import { acceptBlock, auditBlock, checkBlock, prepareAccept, prepareAudit, prepareCheck } from "#execution/block-audit";
+import { auditTarget } from "#execution/code-run-status";
+import { freeAuditorUnits } from "#work/auditor-runs";
+import { readUnitCodeRun } from "#work/candidate";
 import { ROLE_AGENT_ENV } from "#agents/roles";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
@@ -46,25 +49,26 @@ export function detachBlockSupervisor(root, runId, env = process.env, options = 
 }
 
 /**
- * Lanza la aceptación (`kind: "accept"`, con `sessionId`) o la auditoría
- * (`kind: "audit"`, con la identidad del auditor y sus checks) del bloque.
+ * Lanza la aceptación (`kind: "accept"`, con `sessionId`), la auditoría
+ * (`kind: "audit"`, con la identidad del auditor y sus checks) o la prueba de lo
+ * que espera auditor, antes de llamarlo (`kind: "check"`, con `sessionId`).
  */
 export async function launchBlockRun({ project = ".", kind, block, sessionId, agentId, claimId, delegationId, model = null, checkResults,
   env = process.env, detach = detachBlockSupervisor, now = Date.now() } = {}) {
-  if (kind !== "accept" && kind !== "audit") throw new Error(t`BLOCK-RUN-KIND: ${kind} no es accept ni audit`);
+  if (!["accept", "audit", "check"].includes(kind)) throw new Error(t`BLOCK-RUN-KIND: ${kind} no es accept, audit ni check`);
   const root = await resolveProject(project);
   await settleStaleBlockRuns(root, { now });
-  const prepared = kind === "accept" ? await prepareAccept({ project: root, block, sessionId })
+  const prepared = kind !== "audit" ? await (kind === "accept" ? prepareAccept : prepareCheck)({ project: root, block, sessionId })
     : await prepareAudit({ project: root, block, agentId, claimId, delegationId, checkResults });
   const ref = prepared.state.block;
   const { run, launched } = await withLock(harnessPaths(root).locks, `block-run-${ref.replaceAll("/", "-")}`, async () => {
     // La aceptación toma todo lo que esté listo: una basta. Cada auditor juzga lo suyo.
-    const live = (await liveBlockRuns(root, { now })).find((run) => run.block === ref && run.kind === kind && (kind === "accept" || run.claim_id === claimId));
+    const live = (await liveBlockRuns(root, { now })).find((run) => run.block === ref && run.kind === kind && (kind !== "audit" || run.claim_id === claimId));
     if (live) return { run: live, launched: false };
     const at = new Date(now).toISOString();
     const record = { schema_version: "1.0.0", run_id: newBlockRunId(), kind, block: ref,
-      units: kind === "audit" ? prepared.units : prepared.state.judgeable.acceptance, status: "RUNNING", started_at: at, heartbeat_at: at,
-      requested_by: kind === "accept" ? { session_id: prepared.session.session_id } : { agent_id: agentId, claim_id: claimId, delegation_id: delegationId, model },
+      units: kind === "audit" ? prepared.units : prepared.state.judgeable[kind === "check" ? "auditor" : "acceptance"], status: "RUNNING", started_at: at, heartbeat_at: at,
+      requested_by: kind !== "audit" ? { session_id: prepared.session.session_id } : { agent_id: agentId, claim_id: claimId, delegation_id: delegationId, model },
       claim_id: kind === "audit" ? claimId : null, ...(kind === "audit" ? { check_results: checkResults } : {}) };
     return { run: await writeBlockRun(root, record), launched: true };
   });
@@ -95,12 +99,27 @@ export async function launchReadyUnits({ root, block, sessionId, env = process.e
 }
 
 /**
+ * Lo de riesgo alto que se puede juzgar ya (JU2, 1.8.4): primero corre su prueba, en su propio run, y al cerrarse sale el
+ * auditor con el resultado. Si ya corrió sobre cada entrega, o no se puede lanzar, sale él directamente.
+ */
+async function launchRisky({ root, block, sessionId, env, detach, auditor }) {
+  const untested = [];
+  for (const unit of await freeAuditorUnits(root, block)) if (!auditTarget(await readUnitCodeRun(root, unit)).entry?.acceptance_run) untested.push(unit);
+  if (untested.length) {
+    const { status, run_id: runId, next } = await launchBlockRun({ project: root, kind: "check", block, sessionId, env, detach }).catch((error) => ({ error: error.message }));
+    if (status === "RUNNING") return { check: { launched: true, run_id: runId, units: untested, next } };
+  }
+  const audited = await auditor({ root, block, sessionId, env });
+  return audited ? { auditor: audited } : {};
+}
+
+/**
  * Lanza el juicio de `unit` al entregarse (VF1, 1.6.1; por entrega desde VF2,
  * 1.7.0).
  *
  * Que una entrega empiece a juzgarse no lo decide nadie: sin riesgo alto la
  * juzga la salida de sus comandos y, con él, un auditor que lanza Nilo (VF5,
- * `auditor`). Quien sabe que ya está lista es la entrega, así que lo lanza ella,
+ * `auditor`) cuando su prueba ya corrió (`launchRisky`). Quien sabe que ya está lista es la entrega, así que lo lanza ella,
  * firmado por la sesión que delegó la unit. La entrega ya está guardada: lo que
  * impida lanzar se devuelve como `reason`, y `next` sigue dando el comando.
  *
@@ -119,8 +138,7 @@ export async function launchDeliveredBlock({ project = ".", unit, delegationId, 
     const { session_id: sessionId } = await readJson(delegationFile(root, delegationId));
     const accepted = acceptance.length ? await launchReadyUnits({ root, block: block.ref, sessionId, env, detach })
       : { launched: false, block: block.ref, reason: heldReason(state, unit) };
-    const audited = risky.length ? await auditor({ root, block: block.ref, sessionId, env }) : null;
-    return { ...accepted, ...(audited ? { auditor: audited } : {}) };
+    return { ...accepted, ...(risky.length ? await launchRisky({ root, block: block.ref, sessionId, env, detach, auditor }) : {}) };
   } catch (error) {
     return { launched: false, reason: error.message };
   }
@@ -140,12 +158,15 @@ function heldReason(state, unit) {
 async function launchFollowing(root, run, { env, detach, auditor }) {
   const state = await blockAuditState(root, run.block).catch(() => null);
   const left = (units) => units?.some((unit) => !(run.units ?? []).includes(unit));
-  if (!left(state?.judgeable.acceptance) && !left(state?.judgeable.auditor)) return null;
+  // La prueba de lo que espera auditor acaba de cerrarse: sale él, también si falló al correr, que la repetirá su juicio.
+  const waiting = run.kind === "check" && state?.judgeable.auditor.length > 0;
+  if (!left(state?.judgeable.acceptance) && !left(state?.judgeable.auditor) && !waiting) return null;
   const sessionId = run.requested_by.session_id ?? (await readJson(delegationFile(root, run.requested_by.delegation_id)).catch(() => null))?.session_id;
   if (!sessionId) return null;
   const accepted = left(state.judgeable.acceptance) ? await launchReadyUnits({ root, block: run.block, sessionId, env, detach }) : null;
-  const audited = left(state.judgeable.auditor) ? await auditor({ root, block: run.block, sessionId, env }) : null;
-  return accepted || audited ? { ...accepted, ...(audited ? { auditor: audited } : {}) } : null;
+  const risky = left(state.judgeable.auditor) ? await launchRisky({ root, block: run.block, sessionId, env, detach, auditor }) : {};
+  const audited = waiting && !risky.check && !risky.auditor ? await auditor({ root, block: run.block, sessionId, env }) : null;
+  return accepted || audited || Object.keys(risky).length ? { ...accepted, ...risky, ...(audited ? { auditor: audited } : {}) } : null;
 }
 
 /**
@@ -171,8 +192,8 @@ export async function superviseBlockRun({ project = ".", runId, runCommand, beat
   let ending;
   try {
     while (await blockRunAhead(root, current)) await new Promise((resolve) => { setTimeout(resolve, turnMs); });
-    const result = current.kind === "accept"
-      ? await acceptBlock({ project: root, block: current.block, sessionId: current.requested_by.session_id, runCommand,
+    const result = current.kind !== "audit"
+      ? await (current.kind === "accept" ? acceptBlock : checkBlock)({ project: root, block: current.block, sessionId: current.requested_by.session_id, runCommand,
         onClaimed: (claim) => write({ claim_id: claim.claim_id, units: claim.work_item_ids }) })
       : await auditBlock({ project: root, block: current.block, agentId: current.requested_by.agent_id, claimId: current.requested_by.claim_id,
         delegationId: current.requested_by.delegation_id, model: current.requested_by.model, checkResults: current.check_results, runCommand });

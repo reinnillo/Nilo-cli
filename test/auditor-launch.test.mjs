@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,7 +20,9 @@ import { auditBlock } from "#execution/block-audit";
 import { launchDeliveredBlock, superviseBlockRun } from "#execution/block-run";
 import { newBlockRunId, writeBlockRun } from "#work/block-runs";
 import { blockOf } from "#work/blocks";
-import { claimBlock } from "#work/claims";
+import { claimBlock, listClaims } from "#work/claims";
+import { developerBrief, readCodeRun } from "#execution/code-run";
+import { roleBrief } from "#agents/briefs";
 import { recordUsage } from "#runtime/usage-ledger";
 import { nextAction } from "#work/next";
 import { getWorkItem } from "#work/work-items";
@@ -51,8 +54,15 @@ async function entregada(t, { config = null } = {}) {
   const { env } = await fakeClis(parent, ["claude"]);
   const startRun = (where, delegation, options) => startRoleRun(where, delegation, { ...options, supervise: async () => {} });
   const auditor = (options) => launchAuditor({ ...options, startRun });
-  return { root, env, auditor, block: (await blockOf(root, UNIT)).ref,
-    lanzar: () => launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env, detach: async () => {}, auditor }) };
+  const detach = async () => {};
+  /** Lo que lanza la entrega: primero su prueba (JU2, 1.8.4) y, al cerrarse ella, el auditor. */
+  const lanzar = async ({ runCommand = ejecuta() } = {}) => {
+    const first = await launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env, detach, auditor });
+    if (!first.check) return first;
+    const checked = await superviseBlockRun({ project: root, runId: first.check.run_id, env, detach, auditor, runCommand });
+    return { ...first, checked, ...checked.following };
+  };
+  return { root, env, auditor, detach, delegationId, lanzar, block: (await blockOf(root, UNIT)).ref };
 }
 
 async function configurar(root, change) {
@@ -91,6 +101,84 @@ test("VF5: con la sesión cerrada, una entrega de riesgo alto llega a su veredic
   assert.equal((await getWorkItem(root, UNIT)).item.status, "DONE");
   assert.match(gitIn(root, ["log", "--format=%B", "-1"]), new RegExp(UNIT));
   assert.equal((await auditores(root))[0].status, "COMPLETED");
+});
+
+const AUDITA = async (root, block, delegation, { check = PASS_CHECK, runCommand }) => {
+  const claim = await claimBlock({ project: root, block, owner: delegation.agent_id, role: "auditor", ttlSeconds: 900 });
+  return auditBlock({ project: root, block, agentId: delegation.agent_id, claimId: claim.claim_id, delegationId: delegation.delegation_id,
+    checkResults: [{ unit: UNIT, ...check }], runCommand });
+};
+/** Corre la aceptación apuntando cada vez; las validaciones del proyecto no cuentan. */
+const contada = (veces, resultado = { exit_code: 0, stdout: "12 pruebas en verde", stderr: "" }) => async ({ label }) => {
+  if (label.startsWith("validation:")) return { exit_code: 0, stdout: "", stderr: "" };
+  veces.push(label);
+  return typeof resultado === "function" ? resultado(label) : resultado;
+};
+
+test("JU2: la prueba corre antes de llamar al auditor, él recibe el resultado y su juicio no la repite", async (t) => {
+  const { root, block, lanzar } = await entregada(t);
+  const veces = [];
+  const { launched, check, checked, auditor } = await lanzar({ runCommand: contada(veces) });
+  assert.deepEqual([launched, check.launched, check.units], [false, true, [UNIT]]);
+  assert.deepEqual([checked.status, checked.verdict, veces], ["COMPLETED", null, ["acceptance"]]);
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT", "un verde no aprueba nada: sólo da paso al auditor");
+  assert.equal(auditor.launched, true, auditor.reason);
+  const brief = await roleBrief({ project: root, role: "auditor", id: UNIT });
+  assert.equal(brief.acceptance_run.exit_code, 0);
+  assert.match(brief.acceptance_run.output_tail, /12 pruebas en verde/);
+  assert.match(await readFile(join(root, brief.acceptance_run.output_file), "utf8"), /12 pruebas en verde/, "y dónde leerla entera, también en verde");
+  const [delegation] = await auditores(root);
+  const verdict = await AUDITA(root, block, delegation, { runCommand: contada(veces) });
+  assert.equal(verdict.verdict, "PASS");
+  assert.deepEqual(veces, ["acceptance"], "una vez por entrega");
+  assert.equal((await readCodeRun(root, UNIT)).rounds[0].audit.commands[0].exit_code, 0);
+});
+
+test("JU2: si algo cambió desde que se probó, el juicio la vuelve a correr", async (t) => {
+  const { root, block, lanzar } = await entregada(t);
+  const veces = [];
+  await lanzar({ runCommand: contada(veces) });
+  await writeFile(join(root, "otro.txt"), "de otra tarea\n");
+  gitIn(root, ["add", "otro.txt"]); gitIn(root, ["commit", "-qm", "otra tarea"]);
+  const [delegation] = await auditores(root);
+  assert.equal((await AUDITA(root, block, delegation, { runCommand: contada(veces) })).verdict, "PASS");
+  assert.deepEqual(veces, ["acceptance", "acceptance"]);
+});
+
+test("JU2: un rojo de la tarea la devuelve a quien la hizo sin gastar un auditor; uno que ya estaba le llega a él", async (t) => {
+  const suyo = await entregada(t);
+  const culpa = await suyo.lanzar({ runCommand: contada([], (label) => ({ exit_code: label === "acceptance:base" ? 0 : 1, stdout: "", stderr: "TypeError: normalizar" })) });
+  assert.equal(culpa.checked.verdict, "FAIL");
+  assert.equal(culpa.auditor, undefined);
+  assert.deepEqual(await auditores(suyo.root), []);
+  const run = await readCodeRun(suyo.root, UNIT);
+  assert.deepEqual([run.state, run.round, run.rounds[0].audit.judged_by], ["DEVELOPING", 2, "acceptance"]);
+  assert.match((await developerBrief({ project: suyo.root, id: UNIT })).prompt, /TypeError: normalizar/);
+  assert.deepEqual(await listClaims(suyo.root), []);
+
+  const antiguo = await entregada(t);
+  const { auditor } = await antiguo.lanzar({ runCommand: contada([], { exit_code: 1, stdout: "", stderr: "rota de antes" }) });
+  assert.equal(auditor.launched, true, auditor.reason);
+  assert.equal((await roleBrief({ project: antiguo.root, role: "auditor", id: UNIT })).acceptance_run.comparison, "PREEXISTENTE");
+});
+
+test("JU2: si a la copia le falta algo sin guardar, el bloque espera sin gastar un auditor", async (t) => {
+  const falta = await entregada(t);
+  await writeFile(join(falta.root, "falta.json"), "{}\n");
+  const { checked, auditor } = await falta.lanzar({ runCommand: async ({ tree }) => ({ exit_code: existsSync(join(tree, "falta.json")) ? 0 : 254, stdout: "", stderr: "" }) });
+  assert.deepEqual([checked.verdict, checked.result.blocked_by, auditor], ["BLOCKED", "unsaved", undefined]);
+  assert.deepEqual(await listClaims(falta.root), []);
+});
+
+test("JU2: si la prueba no se pudo correr, el auditor sale igual y la corre su juicio; el de una sesión no nota nada", async (t) => {
+  const { root, block, lanzar } = await entregada(t);
+  const { checked, auditor } = await lanzar({ runCommand: async () => { throw new Error("no hay espacio"); } });
+  assert.equal(checked.status, "FAILED");
+  assert.equal(auditor.launched, true, auditor.reason);
+  const veces = [];
+  const [delegation] = await auditores(root);
+  assert.equal((await AUDITA(root, block, delegation, { runCommand: contada(veces) })).verdict, "PASS");
+  assert.deepEqual(veces, ["acceptance"]);
 });
 
 test("VF5: dos entregas a la vez no lanzan dos auditores para la misma unit, ni otra después", async (t) => {
@@ -148,7 +236,10 @@ test("VF5: al cerrarse un run del bloque se lanza el auditor de lo que quedó li
   await writeBlockRun(root, { schema_version: "1.0.0", run_id: runId, kind: "accept", block, units: ["UNIT-HERMANA"], status: "RUNNING", started_at: at, heartbeat_at: at,
     requested_by: { session_id: CERRADA }, claim_id: null });
   const closed = await superviseBlockRun({ project: root, runId, runCommand: ejecuta(), env: {}, detach: async () => {}, auditor });
-  assert.equal(closed.following?.auditor?.launched, true, JSON.stringify(closed));
+  // Lo que llegó mientras juzgaba tampoco se ha probado: primero su prueba, y con ella su auditor (JU2, 1.8.4).
+  assert.equal(closed.following?.check?.launched, true, JSON.stringify(closed));
+  const checked = await superviseBlockRun({ project: root, runId: closed.following.check.run_id, runCommand: ejecuta(), env: {}, detach: async () => {}, auditor });
+  assert.equal(checked.following?.auditor?.launched, true, JSON.stringify(checked));
   assert.equal((await auditores(root)).length, 1);
 });
 

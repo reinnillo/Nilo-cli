@@ -718,7 +718,6 @@
  "la unit sin arreglo": "the unit unfixed",
  "la unit {0} ({1})": "unit {0} ({1})",
  "la vista abierta": "the open view",
- "la {0:aceptación|auditoría} de {1} corre desacoplada desde {2} con su claim, y las de un bloque van de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo": "the {0:acceptance|audit} of {1} has been running detached since {2} with its claim, and those of a block go one at a time; relaunching it would return the same run. With --wait the command waits up to 9 minutes; if it is still running, ask again",
  "la última copia": "the latest copy",
  "la última decisión de next de cada sesión": "each session's last next decision",
  "la última limpieza": "the last cleanup",
@@ -1136,5 +1135,6 @@
  "Guardar lo que falta para juzgar el bloque {0}": "Save what is missing to judge block {0}",
  "Hay ficheros tuyos sin guardar que hacen falta para comprobar el trabajo: el agente te dirá cuáles.": "There are unsaved files of yours that are needed to check the work: the agent will tell you which ones.",
  "la prueba necesita ficheros que están en el proyecto sin guardar": "the test needs files that are in the project but not saved",
- "{0} La orden: {1}. Ninguna unit gastó ronda; en cuanto cambie alguno, el bloque se vuelve a juzgar. Si no sabes si van en el proyecto, pregúntale al propietario": "{0} The command: {1}. No unit spent a round; as soon as one of them changes, the block is judged again. If you do not know whether they belong in the project, ask the owner"
+ "{0} La orden: {1}. Ninguna unit gastó ronda; en cuanto cambie alguno, el bloque se vuelve a juzgar. Si no sabes si van en el proyecto, pregúntale al propietario": "{0} The command: {1}. No unit spent a round; as soon as one of them changes, the block is judged again. If you do not know whether they belong in the project, ask the owner",
+ "la {0:auditoría|aceptación} de {1} corre desacoplada desde {2} con su claim, y las de un bloque van de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo": "the {0:audit|acceptance} of {1} has been running detached since {2} with its claim, and those of a block go one at a time; relaunching it would return the same run. With --wait the command waits up to 9 minutes; if it is still running, ask again"
 }

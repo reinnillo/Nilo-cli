@@ -86,7 +86,6 @@
  "BLOCK-NOT-CLOSABLE: {0} No se commiteó ni se escribió nada.": "BLOCK-NOT-CLOSABLE: {0} Nothing was committed or written.",
  "BLOCK-NOT-READY: {0} no tiene ninguna entrega que juzgar todavía; {1}": "BLOCK-NOT-READY: {0} has no delivery to judge yet; {1}",
  "BLOCK-NOT-READY: {0} ya no espera juicio en {1}; suelta el claim y vuelve a tomar lo que espera": "BLOCK-NOT-READY: {0} is no longer awaiting judgment in {1}; release the claim and take again what is waiting",
- "BLOCK-RUN-KIND: {0} no es accept ni audit": "BLOCK-RUN-KIND: {0} is not accept or audit",
  "BLOCK-RUN-UNKNOWN: no hay un run de bloque {0} en este proyecto": "BLOCK-RUN-UNKNOWN: there's no block run {0} in this project",
  "BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque {0} (HEAD más lo reservado por sus units): {1}. El bloque no se juzga sobre el árbol compartido, que mezcla el trabajo a medias de otras units": "BLOCK-TREE-UNAVAILABLE: the isolated tree of block {0} (HEAD plus what its units reserved) couldn't be set up: {1}. The block isn't judged on the shared tree, which mixes in other units' half-done work",
  "CODE-AUDIT-CHECKS-INCOMPLETE: --check-results es una lista de checks, cada uno con su unit: [{\"unit\": \"...\", \"check\": \"...\", ...}]": "CODE-AUDIT-CHECKS-INCOMPLETE: --check-results is a list of checks, each with its unit: [{\"unit\": \"...\", \"check\": \"...\", ...}]",
@@ -634,5 +633,8 @@
  "en la base {0} no existía {1}, que es lo que comprueba el comando": "in base {0} there was no {1}, which is what the command checks",
  "se juzga en una copia con lo guardado y lo de la tarea, y la prueba sólo pasa con lo que el proyecto tiene sin guardar y no es de ninguna tarea.": "it is judged in a copy with what is saved plus the task's own work, and the test only passes with what the project has unsaved and belongs to no task.",
  " Guarda lo que sea del proyecto: {0}.": " Save what belongs to the project: {0}.",
- " {0} parece llevar claves: no lo guardes, añádelo a .gitignore y entrará solo.": " {0} seems to hold secrets: do not save it, add it to .gitignore and it will be included by itself."
+ " {0} parece llevar claves: no lo guardes, añádelo a .gitignore y entrará solo.": " {0} seems to hold secrets: do not save it, add it to .gitignore and it will be included by itself.",
+ "BLOCK-NOT-READY: {0} no tiene ninguna entrega de riesgo alto que probar": "BLOCK-NOT-READY: {0} has no high-risk delivery to test",
+ "su auditor recibe el resultado de la prueba y juzga": "its auditor receives the test result and judges",
+ "BLOCK-RUN-KIND: {0} no es accept, audit ni check": "BLOCK-RUN-KIND: {0} is not accept, audit or check"
 }

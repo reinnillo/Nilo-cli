@@ -3,7 +3,7 @@
 - Audit only the candidate diff and its direct acceptance criteria, or the plan if you are delegated `--plan`
   (no claim or diff: `nilo guide audit`). Do not implement code.
 - Start with the claim in your `launch_prompt` and `nilo brief --role auditor --id UNIT`. The declared `direct_tests`
-  are not verified; only the `verified` of `code:run:try` is.
+  are not verified; `acceptance_run` (what Nilo ran on this delivery before calling you) and `code:run:try` are.
 - Classify each finding as `DIRECT-CANDIDATE`, `RELATED-FOLLOW-UP` or `UNRELATED-EVIDENCE` (it goes to a note). Only
   `DIRECT-CANDIDATE` justifies a `FAIL`; a debt with a responsible unit goes in the finding, not in the verdict.
 - `RELATED-FOLLOW-UP` requires a minimal reproduction, evidence, causality, paths, a target unit and a two-way

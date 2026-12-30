@@ -17,7 +17,7 @@ import { deployAfterPass } from "#execution/deploy";
 import { closeStatusMemory, markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
-import { mountBlockTree } from "#execution/block-tree";
+import { mountBlockTree, testedIn } from "#execution/block-tree";
 import { unsavedNotice, unsavedOutside, withUnsaved } from "#execution/unsaved-files";
 import { asSuiteEntry, runContainerChecks } from "#execution/container-check";
 import { REPEATED_FAILURE_UNITS, captureCandidate, storeFailedCandidate, unreviewedFailures } from "#execution/failed-candidates";
@@ -28,7 +28,7 @@ import { withArchitectureVerdicts } from "#execution/architecture-check";
 import { keepClosedContracts, withInterfaceVerdicts } from "#execution/interface-checks";
 import { dependencyRefs } from "#work/dependency-refs";
 import { contractValidationId } from "#quality/quality-validations";
-import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
+import { annotatePass, keepAcceptanceRun, assertCheckCoverage, assertFindingChecks, passBlockers, splitFindingChecks, withCommitRejection, assertDiagnosis, auditTarget, failedCommandDrift, judgeDelivery,
   normalizeCheckResults, recordJudgement, requireRoundActor, runAuditSuite, withSuiteFailures } from "#execution/code-run";
 
 /**
@@ -305,6 +305,69 @@ export async function prepareAccept({ project = ".", block: ref, sessionId } = {
   return { root, session, state };
 }
 
+/** Lo que se comprueba antes de correr la prueba de lo que espera auditor, sin escribir. */
+export async function prepareCheck({ project = ".", block: ref, sessionId } = {}) {
+  const root = await resolveProject(project);
+  const { session } = await requirePlanningAuthority(root, { sessionId });
+  const state = await readyBlock(root, ref);
+  if (!state.judgeable.auditor.length) throw new Error(t`BLOCK-NOT-READY: ${state.block} no tiene ninguna entrega de riesgo alto que probar`);
+  return { root, session, state };
+}
+
+/**
+ * La aceptación de lo que va a juzgar un auditor, antes de llamarlo (JU2, 1.8.4). Hasta 1.8.3 corría cuando él ya había
+ * escrito su veredicto, y en su proceso no tiene cómo correrla: aprobaba leyendo. Un verde no aprueba nada: queda en la
+ * entrega para el auditor, y su juicio lo usa si lo que se prueba es lo mismo. Un rojo de la entrega la devuelve a su rol
+ * sin gastar un auditor; lo que no es de ella para como en cualquier juicio, o le llega a él con el resultado.
+ */
+export async function checkBlock({ project = ".", block: ref, sessionId, runCommand, onClaimed = null } = {}) {
+  const { root, session, state } = await prepareCheck({ project, block: ref, sessionId });
+  const claim = await claimBlock({ project: root, block: state.block, owner: ORCHESTRATOR_ACTOR, role: "orchestrator", testing: true });
+  if (onClaimed) await onClaimed(claim);
+  const units = claim.work_item_ids;
+  const judge = { agentId: ORCHESTRATOR_ACTOR, claimId: claim.claim_id, delegationId: null, model: null, role: "orchestrator", sessionId: session.session_id };
+  const release = () => releaseBlockClaim({ project: root, block: state.block, claimId: claim.claim_id, owner: ORCHESTRATOR_ACTOR, via: "code:block:check" });
+  try {
+    const runs = new Map();
+    for (const unit of units) runs.set(unit, { item: (await getWorkItem(root, unit)).item, run: await readUnitCodeRun(root, unit) });
+    const tree = await mountBlockTree(root, { block: state.block, units: units.map((unit) => ({ unit, run: runs.get(unit).run })) });
+    const judged = [];
+    let captured;
+    let tested;
+    try {
+      captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
+      tested = await testedIn(tree);
+      for (const unit of units) {
+        judged.push({ unit, closing: false, judgement: await judgeDelivery({ root, id: unit, document: runs.get(unit).run, agentId: judge.agentId, claimId: judge.claimId,
+          checkResults: null, runCommand, tree: tree.path, changes: tree.changes, beforeAuditor: true }) });
+      }
+    } finally { await tree.release(); }
+    const stopped = await stoppedBySetup({ root, state, units, judge, judged });
+    if (stopped) return stopped;
+    const failed = judged.filter((entry) => entry.judgement.result === "FAIL");
+    for (const { unit, judgement } of judged) if (judgement.result !== "FAIL") await keepAcceptanceRun({ project: root, id: unit, judgement, tested });
+    if (failed.length) {
+      const failedCandidate = await keepFailedCandidate({ root, block: state.block, base: tree.base, captured, judged: failed, runs });
+      return await recordUnits({ root, state, units: failed.map((entry) => entry.unit), runs, judge, judged: failed, joint: false, suite: [], followUps: [], diagnosis: null, failedCandidate });
+    }
+    await release();
+    return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: null, tested: units, next: t("su auditor recibe el resultado de la prueba y juzga") };
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
+/** El resultado del juicio que paró por el entorno y no por la entrega, o null: algo sin guardar que la prueba necesita, o la deriva de dependencias. */
+async function stoppedBySetup({ root, state, units, judge, judged }) {
+  const unsaved = [...new Set(judged.flatMap((entry) => entry.judgement.unsaved))];
+  if (unsaved.length) return blockedByUnsaved({ root, state, units, judge, unsaved, suite: [] });
+  // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
+  // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
+  const drift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
+  return drift.length ? blockedByDependencies({ root, state, units, judge, drift, suite: [] }) : null;
+}
+
 /**
  * ¿Va con este juicio la comprobación conjunta? Sí con la última entrega del
  * bloque, y cuando se aplica el diagnóstico de una que falló, si señala a una de
@@ -341,7 +404,7 @@ async function closeUnits({ root, state, units, runs, judge, checksOf, runComman
     let pass;
     try {
       captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
-      pass = await judgeUnits({ root, state, units: pending, runs, judge, checksOf, runCommand, tree: tree.path, changes: tree.changes });
+      pass = await judgeUnits({ root, state, units: pending, runs, judge, checksOf, runCommand, tree: tree.path, changes: tree.changes, tested: await testedIn(tree) });
     } finally { await tree.release(); }
     if (pass.result) return pass.result;
     passes.push(pass);
@@ -414,20 +477,16 @@ async function closedDeliveries(root, state) {
 }
 
 /** Los veredictos de cada unit y la comprobación conjunta, en el árbol del bloque; o `result` si para antes de juzgar. */
-async function judgeUnits({ root, state, units, runs, judge, checksOf, runCommand, tree, changes }) {
+async function judgeUnits({ root, state, units, runs, judge, checksOf, runCommand, tree, changes, tested }) {
   const { agentId, claimId, model } = judge;
   const judged = [];
   for (const unit of units) {
     const { run } = runs.get(unit);
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: checksOf(unit),
-      runCommand, tree, changes }) });
+      runCommand, tree, changes, tested }) });
   }
-  const unsaved = [...new Set(judged.flatMap((entry) => entry.judgement.unsaved))];
-  if (unsaved.length) return { result: await blockedByUnsaved({ root, state, units, judge, unsaved, suite: [] }) };
-  // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
-  // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
-  const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
-  if (acceptanceDrift.length) return { result: await blockedByDependencies({ root, state, units, judge, drift: acceptanceDrift, suite: [] }) };
+  const stopped = await stoppedBySetup({ root, state, units, judge, judged });
+  if (stopped) return { result: stopped };
   // La arquitectura que eligió el propietario, en cada bloque que toca su app (A4, 22.8.0): una violación nueva reprueba sea cual sea el riesgo.
   const architectural = await withArchitectureVerdicts({ root, units, runs, judged, tree, runCommand, claimId, owner: agentId });
   judged.splice(0, judged.length, ...architectural.judged);

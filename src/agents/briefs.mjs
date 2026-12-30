@@ -88,6 +88,17 @@ function lastDelivered(run) {
   return [...(run.rounds ?? [])].reverse().find((round) => round.developer) ?? null;
 }
 
+const TAIL_CHARS = 600;
+
+/** El resultado de la aceptación para quien juzga: cómo acabó, el final de su salida y dónde está entera. */
+function acceptanceSeen(kept) {
+  if (!kept) return {};
+  const [command] = kept.commands;
+  const comparison = kept.acceptance_comparison?.status;
+  return { acceptance_run: { exit_code: command.exit_code, output_tail: [command.stdout, command.stderr].filter(Boolean).join("\n").trim().slice(-TAIL_CHARS),
+    ...(command.output_file ? { output_file: command.output_file } : {}), ...(comparison ? { comparison } : {}), ran_at: kept.ran_at } };
+}
+
 async function auditorSections(root, item, run, scope) {
   if (!run) throw new Error(t`BRIEF-NOT-APPLICABLE: ${item.id} no tiene run de código que auditar`);
   const round = lastDelivered(run);
@@ -102,6 +113,8 @@ async function auditorSections(root, item, run, scope) {
       .flatMap((delivery) => delivery?.extensions ?? []).map((entry) => [entry.path, entry])).values()],
     checks: run.unit.acceptance.checks,
     acceptance_command: run.unit.acceptance.test_command,
+    // La aceptación que Nilo ya corrió sobre esta entrega, antes de llamarlo (JU2, 1.8.4): sin ella juzgaba sin haber visto ninguna prueba.
+    ...acceptanceSeen(auditTarget(run).entry?.acceptance_run),
     // Los declarados los escribió el implementador y el arnés no los ejecutó:
     // son una declaración que contrastar, no una prueba. El de `code:run:try`
     // sobre esta misma entrega sí lo corrió el arnés (EF1, 1.3.0).
@@ -112,7 +125,7 @@ async function auditorSections(root, item, run, scope) {
     const target = auditTarget(run);
     const delivery = target.kind === "debug" ? target.entry : target.entry?.developer;
     const tried = delivery?.response?.direct_tests?.find((entry) => entry.verified_by_harness && entry.source === "code:run:try");
-    const evidence = target.entry?.audit?.commands?.[0]?.visual_evidence ?? tried?.visual_evidence;
+    const evidence = target.entry?.acceptance_run?.commands[0]?.visual_evidence ?? target.entry?.audit?.commands?.[0]?.visual_evidence ?? tried?.visual_evidence;
     // Ámbito de lectura propio: la evidencia generada puede estar fuera del
     // read/write-set del código. No se recorta ni concede permiso de escritura.
     sections.visual_evidence = { scope: "visual", status: "MISSING", directory: run.unit.acceptance.visual_evidence ?? null, paths: [],

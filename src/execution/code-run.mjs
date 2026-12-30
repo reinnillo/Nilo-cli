@@ -1318,7 +1318,7 @@ function isInfrastructureOrBindingFailure(failures, commands) {
  * sustituye la ejecución en las pruebas. `tree` es dónde corre (por defecto la
  * raíz): el árbol aislado de un bloque (S1, 20.1.0).
  */
-async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate", category = null, outputSlot = null }) {
+async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "acceptance", runCommand, claimId, owner, tree = null, against = "candidate", category = null, outputSlot = null, keepOutput = false }) {
   const parsed = parseCommand(command);
   const argv = [parsed.executable, ...parsed.args];
   // Antes de probar: si lo instalado no es lo del lockfile, el resultado lo dice (H3, 9.0.0).
@@ -1350,7 +1350,7 @@ async function runUnitCommand({ root, workItemId, command, cwd = ".", label = "a
   const [stdout, stderr] = [result?.stdout ?? "", result?.stderr ?? ""];
   // Lo que falla se puede leer entero (AM3, 1.8.2): el registro lleva el final y dice dónde está lo demás.
   const whole = result?.whole ?? [stdout, stderr].filter(Boolean).join("\n");
-  const outputFile = await saveCommandOutput(root, { unitId: workItemId, label, slot: outputSlot, text: exitCode === 0 ? null : redactSecrets(whole) });
+  const outputFile = await saveCommandOutput(root, { unitId: workItemId, label, slot: outputSlot, text: exitCode === 0 && !keepOutput ? null : redactSecrets(whole) });
   return {
     command,
     ...(cwd !== "." ? { cwd } : {}),
@@ -1565,6 +1565,17 @@ function buildEscalation(document) {
   };
 }
 
+/** Guarda en la entrega la aceptación que corrió antes de llamar al auditor, con lo que se probó (JU2, 1.8.4). */
+export async function keepAcceptanceRun({ project, id, judgement, tested }) {
+  return mutateRun(project, id, async ({ document }) => {
+    const target = auditTarget(document);
+    if (document.state !== "AUDITING" || !target.entry || canonicalJson(roundIdentity(document, target)) !== canonicalJson(judgement.audited)) return document;
+    target.entry.acceptance_run = { tested, commands: judgement.commands, ...(judgement.acceptanceComparison ? { acceptance_comparison: judgement.acceptanceComparison } : {}),
+      ran_at: new Date().toISOString() };
+    return document;
+  });
+}
+
 /**
  * Anota sobre la entrega que juzgó el PASS lo que pasó después: en un bloque,
  * su commit. Sólo si el PASS sigue siendo ése.
@@ -1614,7 +1625,7 @@ function interfaceFailure(entry, unitId) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand, tree = null, changes: mounted = null }) {
+export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand, tree = null, changes: mounted = null, tested = null, beforeAuditor = false }) {
   assertState(document, "AUDITING", "auditBlock");
   const byAcceptance = checkResults === null;
   const { checks: declaredChecks, findings: findingChecks } = byAcceptance ? { checks: [], findings: [] } : splitFindingChecks(checkResults);
@@ -1648,7 +1659,13 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // (la prueba previa del developer) no se compara nada.
   const refactor = unit.intent === "refactor" && Boolean(tree);
   const accept = async () => {
-    const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...options });
+    // La aceptación que corrió antes de llamar al auditor vale si lo probado es lo mismo (JU2, 1.8.4): no se repite.
+    const earlier = target.entry.acceptance_run;
+    if (!beforeAuditor && earlier && earlier.tested === tested) {
+      acceptanceComparison = earlier.acceptance_comparison ?? null;
+      return earlier.commands;
+    }
+    const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...(beforeAuditor ? { keepOutput: true } : {}), ...options });
     const against = { root, base: changes.base, paths: changes.paths, untracked: candidateUntrackedBase(document), reservation };
     const places = { outputs: [unit.acceptance.visual_evidence].filter(Boolean), commands: [unit.acceptance.test_command] };
     /** La aceptación en la base entera, o `{ gap }`. */
@@ -1743,7 +1760,8 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // Un hallazgo directo abierto reprueba la entrega hasta que el auditor lo
   // verifica corregido en esta auditoría (U3, 9.0.0): el PASS lo resuelve.
   const verifiedFindings = [];
-  for (const findingId of await openDirectFindings(root, id)) {
+  // Antes del auditor no hay quien los verifique: eso es suyo.
+  for (const findingId of beforeAuditor ? [] : await openDirectFindings(root, id)) {
     const verdict = findingChecks.find((entry) => entry.finding === findingId);
     if (verdict?.status === "PASS") { verifiedFindings.push({ finding: findingId, observed: verdict.observed, evidence: verdict.evidence }); continue; }
     failures.push({ check: t`hallazgo ${findingId}`, cause: "finding", expected: t("el defecto que señala, corregido y verificado en la auditoría del bloque"),
@@ -1782,7 +1800,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift, unsaved, verifiedFindings, acceptanceComparison, ...(returned ? { returned: { max_rounds: maxRounds } } : {}),
+    dependencyDrift, unsaved, verifiedFindings, acceptanceComparison, ...(beforeAuditor ? { before_auditor: true } : {}), ...(returned ? { returned: { max_rounds: maxRounds } } : {}),
     // Una reorganización muestra lo que pesaba y pesa (F1, 22.8.0): la evidencia de que redujo.
     ...(unit.intent === "refactor" ? { weight: delivery.weight ?? [] } : {}) };
 }
@@ -1830,6 +1848,8 @@ export async function passBlockers(root, item, resolving = []) {
 export async function recordJudgement({ project, id, agentId, claimId, delegationId, model, judgement, block = null, role = "auditor", sessionId = null }) {
   const { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
     dependencyDrift = [], verifiedFindings = [], weight = null, architecture = null, acceptanceComparison = null } = judgement;
+  // La sesión devuelve lo de riesgo alto que no hay que juzgar (CT1) o que su prueba ya reprueba (JU2, 1.8.4); aprobarlo, nunca.
+  const sentBack = Boolean(judgement.returned) || (Boolean(judgement.before_auditor) && result === "FAIL");
   // En un bloque que no pasó entero, un PASS espera a sus hermanas sin moverse de
   // AUDITING: la siguiente auditoría del bloque lo vuelve a juzgar (#84).
   const held = Boolean(block?.hold) && (result === "PASS" || classification?.class === "INESTABLE");
@@ -1855,7 +1875,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
     const { item } = await getWorkItem(root, current.unit_id);
     // El juez es el auditor con su claim y su delegación, o la sesión con el claim
     // del bloque que tomó para cerrarlo por su aceptación (A1, 20.0.0).
-    const actor = role === "orchestrator" ? await requireAcceptanceActor(paths, { unitId: current.unit_id, claimId, sessionId, item, returned: Boolean(judgement.returned) })
+    const actor = role === "orchestrator" ? await requireAcceptanceActor(paths, { unitId: current.unit_id, claimId, sessionId, item, returned: sentBack })
       : await requireRoundActor(paths, { unitId: current.unit_id, agentId, role: "auditor", claimId, delegationId,
         assignedRole: item.assigned_role, claimRole: "auditor" });
     const entry = now.entry;
@@ -1930,7 +1950,7 @@ export async function recordJudgement({ project, id, agentId, claimId, delegatio
   }
   await recordCodeRunHistory(rootAfterAudit, documentAfterAudit, role, result, agentId,
     [t`code-run ${documentAfterAudit.run_id}: auditoría de ronda ${documentAfterAudit.round} = ${result}${classification ? ` (${classification.class}, ${classification.origin})` : ""}`],
-    { returned: Boolean(judgement.returned) });
+    { returned: sentBack });
   // El veredicto del auditor lo escribe `history` con su propia regla genérica;
   // en una unit con run abierto manda el run, que es quien conoce el presupuesto.
   await synchronizeUnitToRun(rootAfterAudit, documentAfterAudit);

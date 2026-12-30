@@ -4,11 +4,11 @@ Each code delivery is judged as soon as it arrives, even if its block siblings a
 only high-risk ones (`high`, `critical`, or `l5`); the rest are closed by their acceptance, which Nilo launches with
 each delivery (`nilo code:block:accept` launches it by hand), through the same path.
 
-For high-risk work, Nilo launches its auditor as soon as the delivery arrives, as a CLI process and without waiting for
-the session: `next` gives its run (`nilo external:status --run RUN --wait`) and there is no need to delegate another. If
-it cannot (account paused, cap or budget full, CLI not signed in), `next` proposes delegating it and says why; in an
-unattended session there is nobody to delegate it to within it: it waits and retries (guide `autonomy`). If its run ends
-without a verdict, `next` assigns it again.
+For high-risk work, Nilo runs the acceptance as soon as the delivery arrives: red because of it, it goes back to its
+role; otherwise it launches the auditor with the result, as a CLI process: `next` gives each run and there is no need to
+delegate another. If it cannot (account paused, cap or budget full, CLI not signed in), `next` proposes delegating it and
+says why; in an unattended session it waits and retries (guide `autonomy`). If its run ends without a verdict, `next`
+assigns it again.
 
 A unit that depends on a sibling is judged with it or once it closes (`waits_for`), and those that share files,
 together. With the last one of the block, the joint check also runs: the acceptance of the already closed ones and the
@@ -91,7 +91,7 @@ separate closing.
 - A FAIL identifies check, expected, observed, evidence (output and file:line), constraint, and a concrete minimal
   recommendation. Add `failure_class` only if it is not `LOCAL_IMPLEMENTATION` and you can support it:
   `CROSS_MODULE_REGRESSION`, `SPEC_MISMATCH`, `AMBIGUOUS_REQUIREMENT`, or `ARCHITECTURAL_CONFLICT`.
-- A PASS requires real `observed` and `evidence`: the output of the command that was run.
+- A PASS requires real `observed` and `evidence`: the output of a real run (`acceptance_run` in your brief).
 - The declared `direct_tests` were written by the implementer and the harness did not run them: they are not proof. If
   the real run contradicts them, it goes into `contradicted_declarations` and into the FAIL. The one that carries
   `verified: true` (`source: code:run:try`) was run by Nilo, on this same delivery.

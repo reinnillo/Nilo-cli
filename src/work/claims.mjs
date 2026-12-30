@@ -271,7 +271,7 @@ async function delegatedUnits(root, ref, owner, role) {
  * que `claim --id`, incluida la independencia: quien entregó parte de una no la
  * audita.
  */
-export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS }) {
+export async function claimBlock({ project = ".", block: ref, owner, role = "auditor", ttlSeconds = DEFAULT_CLAIM_TTL_SECONDS, testing = false }) {
   assertClaimRequest({ owner, role, ttlSeconds });
   if (!BLOCK_ROLES.has(role)) {
     throw new Error(t`BLOCK-CLAIM-ROLE: lo entregado de un bloque lo toman su auditor, la sesión que lo cierra por su aceptación o, si la suite falló, su debugger; ${role} reclama unit a unit (nilo claim --id UNIT --owner ${owner} --role ${role})`);
@@ -289,7 +289,8 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     }
     if (!debugging && awaitsDiagnosis) throw blockAwaitsDiagnosis(block.ref);
     const { active, released } = await settleExpired(paths);
-    const candidates = unitsJudgedBy(state, role);
+    // `testing`: lo que espera auditor, tomado sólo para correr su prueba antes de llamarlo (JU2, 1.8.4).
+    const candidates = testing ? state.judgeable.auditor : unitsJudgedBy(state, role);
     const judging = new Set(active.filter((claim) => claim.block === block.ref).map((claim) => claim.work_item_id));
     const delegated = debugging ? null : await delegatedUnits(root, block.ref, owner, role);
     const free = candidates.filter((unit) => !judging.has(unit) && (!delegated || delegated(unit)));
@@ -302,7 +303,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
     const refused = [];
     for (const id of units) {
       try { admitted.push({ id, ...await admitClaim(root, paths, active, { id, owner, role, blockDiagnosis: debugging,
-        returning: role === "orchestrator" && Boolean(state.units.find((entry) => entry.unit === id)?.interfaces_changed) }) }); }
+        returning: testing || role === "orchestrator" && Boolean(state.units.find((entry) => entry.unit === id)?.interfaces_changed) }) }); }
       catch (error) { refused.push(`${id}: ${error.message}`); }
     }
     if (refused.length) {

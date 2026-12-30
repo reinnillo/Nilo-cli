@@ -297,7 +297,7 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
     return { do: mine ? t`Esperar el veredicto de ${item.id}: lo está juzgando el run ${run.run_id}`
       : t`Esperar al run ${run.run_id} del bloque ${state.block}: al cerrarse lanza el juicio de ${item.id}`,
       command: `nilo code:block:status --run ${run.run_id} --wait`, cause: blockCause(state, own),
-      why: t(p`la ${either(run.kind === "accept", "aceptación", "auditoría")} de ${run.units.join(", ") || state.block} corre desacoplada desde ${run.started_at} con su claim, y las de un bloque van `,
+      why: t(p`la ${either(run.kind === "audit", "auditoría", "aceptación")} de ${run.units.join(", ") || state.block} corre desacoplada desde ${run.started_at} con su claim, y las de un bloque van `,
         "de una en una; relanzarla devolvería el mismo run. Con --wait el comando espera hasta 9 minutos; si sigue corriendo, vuelve a pedirlo") };
   }
   const live = claim && !claim.expired;
