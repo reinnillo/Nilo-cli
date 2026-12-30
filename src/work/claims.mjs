@@ -74,7 +74,13 @@ async function settleExpired(paths, at = Date.now()) {
 /** Lo soltado, en la salida de la orden que lo soltó; sin nada que contar, no aparece. */
 const withReleased = (result, released) => (released.length ? { ...result, released_claims: released } : result);
 
+/** El run de la unit, o null si falta o no se lee. */
+const runOf = (root, id) => readUnitCodeRun(root, id).catch(() => null);
+
 /**
+ * La fase en que se reclamaría la unit, según su run. `opensRun`: con el ciclo que
+ * abrirá quien pregunta antes de lanzar a nadie.
+ *
  * El run manda sobre el estado de la unit mientras el ciclo esté abierto.
  *
  * Un run ESCALATED con la unit en READY no es una unit lista: es un ciclo que
@@ -82,35 +88,21 @@ const withReleased = (result, released) => (released.length ? { ...result, relea
  * developer volvería a gastar rondas sobre el mismo fallo. La reconciliación se
  * hace aquí, y no sólo al escribir el run, porque un proyecto instalado con una
  * versión anterior ya tiene units paradas en esa contradicción y ningún rol
- * podría desbloquearlas sin editar el estado a mano.
+ * podría desbloquearlas sin editar el estado a mano. Por lo mismo, un run en
+ * AUDITING con una entrega es evidencia de que hay algo que auditar, no una
+ * autorización genérica basada en required_roles.
  */
-async function reconcileCodeRunStatus(root, paths, item) {
-  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
-  if (run?.unit_id !== item.id) return item;
-  const status = unitStatusForRunState(run.state, item.status);
-  if (!status || status === item.status) return item;
-  await updateWorkItem(root, item.id, { status }, null, { event: "claim-reconcile" });
-  return (await getWorkItem(root, item.id)).item;
-}
-
-/**
- * Compatibilidad para runs creados antes de que code-run sincronizara el
- * work-item: un run en AUDITING con una entrega es evidencia de que hay algo que
- * auditar, no una autorización genérica basada en required_roles.
- */
-async function reconcileLegacyAuditingRun(root, item, role) {
-  if (role !== "auditor" || !new Set(["READY", "IN_PROGRESS"]).has(item.status)) return item;
-  if (!(await runAwaitsAudit(root, item))) return item;
-  await updateWorkItem(root, item.id, { status: "AWAITING_AUDIT" }, null, { event: "claim-reconcile" });
-  return (await getWorkItem(root, item.id)).item;
+async function claimPhase(root, item, role, opensRun) {
+  const state = opensRun ? "DEVELOPING" : (await runOf(root, item.id))?.state;
+  const status = (state && unitStatusForRunState(state, item.status)) ?? item.status;
+  const awaits = role === "auditor" && ["READY", "IN_PROGRESS"].includes(status) && await runAwaitsAudit(root, { ...item, status });
+  return awaits ? "AWAITING_AUDIT" : status;
 }
 
 /** ¿Decidió el planner el bloqueo de la unit? Sólo se lee de una unit BLOCKED, la única fase donde cambia quién la reclama. */
 async function decidedBlock(root, item) {
   if (item.status !== "BLOCKED") return false;
-  const paths = harnessPaths(root);
-  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
-  return blockDecided(item, await readHistoryAt(paths, item.id), run?.unit_id === item.id ? run : null);
+  return blockDecided(item, await readHistoryAt(harnessPaths(root), item.id), await runOf(root, item.id));
 }
 
 async function allowedRole(root, item, role, owner) {
@@ -345,8 +337,8 @@ async function missingWork(root, paths, active, state) {
  * lo continúa y con qué comando. Sin run abierto, nada que añadir.
  */
 async function openCycleStep(paths, item, active) {
-  const run = await readJson(unitFile(paths.codeRuns, item.id)).catch(() => null);
-  if (run?.unit_id !== item.id || CLOSED_RUN_STATES.has(run.state)) return null;
+  const run = await runOf(paths.root, item.id);
+  if (!run || CLOSED_RUN_STATES.has(run.state)) return null;
   const live = active.find((claim) => claim.work_item_id === item.id) ?? null;
   const step = codeRunStep(run, item.id, live && { ...live, expired: false }, item, { block: (await blockOf(paths.root, item.id))?.ref ?? null });
   const who = step.claim?.role ?? step.actor?.role ?? "orchestrator";
@@ -358,12 +350,18 @@ async function openCycleStep(paths, item, active) {
  * Si `owner` puede tomar `id` con `role` ahora: la fase de la unit reconciliada
  * con su run, sus dependencias, el rol, la seguridad L5 y los choques con los
  * claims vivos. Devuelve la unit y lo que llevará el claim; sólo escribe la
- * reconciliación de la fase.
+ * reconciliación de la fase. Con `asking` no escribe nada: es la pregunta de
+ * quien va a lanzar al agente (`assertClaimable`).
  */
-async function admitClaim(root, paths, active, { id, owner, role, activeTest = null, blockDiagnosis = false, returning = false }) {
-  const { item: current } = await getWorkItem(root, id);
-  const reconciled = await reconcileCodeRunStatus(root, paths, current);
-  const item = await reconcileLegacyAuditingRun(root, reconciled, role);
+async function admitClaim(root, paths, active, { id, owner, role, activeTest = null, blockDiagnosis = false, returning = false, asking = null }) {
+  let { item } = await getWorkItem(root, id);
+  // Un claim vencido devuelve la unit a su fase anterior antes de que nadie la reclame (`settleExpired`).
+  if (asking?.returns_to && item.status === "IN_PROGRESS") item = { ...item, status: asking.returns_to };
+  const phase = await claimPhase(root, item, role, asking?.opensRun);
+  if (phase !== item.status) {
+    if (!asking) await updateWorkItem(root, id, { status: phase }, null, { event: "claim-reconcile" });
+    item = asking ? { ...item, status: phase } : (await getWorkItem(root, id)).item;
+  }
   if (isClosed(item.status)) throw new Error(t`${id} no puede reclamarse desde ${item.status}`);
   // Una unit anterior a 11.0.0 que escribe en otro repo no se abre (G1): se lee, y la replanifica el planner.
   const outside = await unitWriteOutsideProblem(root, item);
@@ -388,7 +386,8 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     const refusal = role === "auditor" && item.status === "AWAITING_AUDIT"
       ? await auditorIndependence(root, item, owner) : null;
     const cycle = refusal ? null : await openCycleStep(paths, item, active);
-    throw new Error(t`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}${cycle ?? ""}`);
+    throw Object.assign(new Error(t`${refusal ? `${refusal.code}: ` : ""}Rol ${role} no puede reclamar ${id} desde ${item.status}${refusal ? `; ${refusal.detail}` : ""}${cycle ?? ""}`),
+      { stepless: !refusal && !cycle });
   }
   let security = null;
   if (role === "hack") {
@@ -408,7 +407,8 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     }
   }
   const effectiveWriteSet = role === "hack" ? [] : item.write_set;
-  const conflict = active.find((claim) => claim.work_item_id === id);
+  // Encargarle otra ronda a quien ya la tiene no es un choque: sigue con su claim.
+  const conflict = active.find((claim) => claim.work_item_id === id && !(asking && claim.owner === owner && claim.role === role));
   // Sin el claim_id: es la credencial del titular y este mensaje lo lee quien choca con él.
   if (conflict) {
     throw claimError(t(p`Conflicto con claim activo de ${conflict.work_item_id} por ${conflict.owner} (${conflict.role}); `,
@@ -426,6 +426,21 @@ async function admitClaim(root, paths, active, { id, owner, role, activeTest = n
     }
   }
   return { item, security, writeSet: effectiveWriteSet };
+}
+
+/**
+ * Lanza el mismo rechazo que daría el claim de `owner` sobre `units` si se pidiera
+ * ahora, sin escribir nada (EN3, 1.8.4): lo pregunta quien delega antes de gastar
+ * un agente en algo que no va a poder empezar. `opensRun`: delegarla abre su ciclo.
+ */
+export async function assertClaimable(root, { units, owner, role, opensRun = false, blockDiagnosis = false }) {
+  const { active, expired } = await readClaimState(root);
+  for (const id of units) {
+    const left = expired.find((claim) => (claim.work_item_ids ?? [claim.work_item_id]).includes(id));
+    const activeTest = role === "hack" && (await getWorkItem(root, id)).item.security?.mode === "active" ? await activeTestAuthorization(root, id) : null;
+    await admitClaim(root, harnessPaths(root), active, { id, owner, role, activeTest, blockDiagnosis, returning: await awaitsStabilizing(root, id, role),
+      asking: { opensRun, returns_to: left ? left.previous_status ?? "READY" : null } });
+  }
 }
 
 async function mutateOwnedClaim({ project, id, claimId, owner, holderEnded = false }, operation) {

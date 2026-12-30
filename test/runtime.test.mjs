@@ -428,7 +428,8 @@ test("llegar a DONE completa las delegaciones de la unit y deja las de otro cont
   await startAgentSession({ project: root, provider: "codex", sessionId: "cierre-session" });
   const delegar = (extra) => createDelegation({ project: root, sessionId: "cierre-session", mode: "sequential", ...extra });
   const developerDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Implementar la unidad WORK-001" });
-  const auditorDelegation = await delegar({ id: "WORK-001", role: "auditor", agentId: "aud", objective: "Auditar la unidad WORK-001" });
+  // El mismo agente recibe otra ronda de lo mismo: al cerrar la unit, no queda ninguna abierta.
+  const auditorDelegation = await delegar({ id: "WORK-001", role: "developer", agentId: "dev", objective: "Terminar la unidad WORK-001" });
   // La delegación de otra unit no es de este cierre: queda abierta.
   await add(root, "WORK-002", ["lib/**"], "medium");
   const plannerDelegation = await delegar({ id: "WORK-002", role: "developer", agentId: "dev-2", objective: "Implementar la unidad WORK-002" });

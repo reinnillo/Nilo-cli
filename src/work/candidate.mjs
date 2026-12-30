@@ -1,7 +1,5 @@
-import { harnessPaths } from "#core/paths";
-import { scopedText } from "#core/read-scope";
 import { t } from "#core/texts";
-import { unitFile } from "#work/unit-ref";
+import { currentRun } from "#execution/code-run-store";
 import { readHistory } from "#work/history-store";
 import { CANDIDATE_ROLES } from "#work/unit-states";
 
@@ -19,10 +17,7 @@ import { CANDIDATE_ROLES } from "#work/unit-states";
  * El documento del code-run de la unit, o `null` si no tiene. Un documento
  * ilegible es un error, no la ausencia de run.
  */
-export async function readUnitCodeRun(root, id) {
-  const text = await scopedText(unitFile(harnessPaths(root).codeRuns, id));
-  return text === null ? null : JSON.parse(text);
-}
+export const readUnitCodeRun = currentRun;
 
 /**
  * Entregas del candidato registradas en el documento del code-run: cada ronda

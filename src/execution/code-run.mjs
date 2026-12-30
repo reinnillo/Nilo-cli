@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -29,7 +29,7 @@ import { auditedByAgent } from "#work/unit-states";
 import { fieldLines, interfaceMark } from "#work/interface-shape";
 import { changedInterfaces, deliveryStamps, interfaceStamps, interfacesOfUnit } from "#work/interface-state";
 import { ORCHESTRATOR_ACTOR } from "#work/planning-authority";
-import { unitFile, unitKey } from "#work/unit-ref";
+import { unitFile } from "#work/unit-ref";
 import { listFindings, openDirectFindings, resolveVerifiedFinding } from "#governance/findings";
 import { DEBUG_ORIGINS, auditTarget, debugOpening, debugOutcomes, unitStatusForRunState } from "#execution/code-run-status";
 import { VERSION } from "#core/version";
@@ -45,7 +45,7 @@ import { memoryReadPriority } from "#knowledge/memory";
 import { normReads } from "#knowledge/memory-norms";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
-import { loadRun, runPath, runUnit } from "#execution/code-run-store";
+import { archivePath, archivedRuns, currentRun, loadRun, runPath, runUnit } from "#execution/code-run-store";
 import { DEFAULT_MAX_ROUNDS, MAX_DEBUG_SESSIONS, TERMINAL_STATES, appendLogEvents, applyTransition, debugSessions, logEvent, logPath, mutateRun, persistTimedRun, withRunLock } from "#execution/code-run-transitions";
 
 export { codeRunPath, findCodeRun, readCodeRun } from "#execution/code-run-store";
@@ -163,33 +163,6 @@ function clip(text) {
 
 function usefulText(value, minimum = 12) {
   return typeof value === "string" && value.trim().length >= minimum;
-}
-
-/**
- * Destino del run anterior cuando la misma unit se reinicia.
- *
- * El documento sigue direccionado por `unit_id` —`show`, `brief`, `develop`,
- * `audit`, `debug` y `log` toman el id de la unit—, así que reiniciar
- * sobrescribía rondas, reportes y dossier del intento anterior. El JSONL de
- * `logs/` no los reconstruye: por diseño no lleva diffs ni reportes. El run
- * anterior se aparta a `archive/<unit_id>.<run_id>.json` antes de escribir el
- * nuevo, dentro del mismo lock.
- */
-function archivePath(paths, unitId, runId) {
-  const suffix = String(runId ?? "sin-run-id").replace(/[^A-Za-z0-9._-]/g, "_") || "sin-run-id";
-  return unitFile(join(paths.codeRuns, "archive"), runUnit(unitId), `.${suffix}.json`);
-}
-
-/** Los runs archivados de una unit, del más reciente al más antiguo. */
-async function archivedRuns(paths, unitId) {
-  const directory = join(paths.codeRuns, "archive");
-  if (!(await exists(directory))) return [];
-  const runs = [];
-  for (const name of (await readdir(directory)).filter((entry) => entry.startsWith(`${unitKey(unitId)}.`) && entry.endsWith(".json"))) {
-    const run = await readJson(join(directory, name)).catch(() => null);
-    if (run?.unit_id === unitId) runs.push(run);
-  }
-  return runs.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
 }
 
 function assertState(document, expected, operation) {
@@ -372,19 +345,19 @@ export async function startCodeRun({ project = ".", workItemId, unit, unitPath, 
     const path = runPath(paths, validated.id);
     let archived = null;
     let inherited = null;
-    if (await exists(path)) {
-      const previous = await readJson(path);
+    const previous = await currentRun(root, validated.id);
+    if (previous) {
       if (!TERMINAL_STATES.includes(previous.state)) {
         throw new Error(t`CODE-RUN-ALREADY-ACTIVE: ${validated.id} sigue en ${previous.state}`);
       }
       // Lo que los runs anteriores entregaron sin aprobarse sigue en HEAD: es parte del candidato de este (#65).
-      inherited = await inheritedCandidate(root, [previous, ...await archivedRuns(paths, validated.id)]);
+      inherited = await inheritedCandidate(root, [previous, ...(await archivedRuns(root, validated.id)).filter((run) => run.run_id !== previous.run_id)]);
       // Terminal no es desechable: rondas, reportes y dossier son la evidencia
-      // acumulada del intento anterior y sobrescribirlos la borra sin dejar
-      // forma de reconstruirla.
+      // acumulada del intento anterior: ni el log ni nada más los reconstruye.
+      // Se copia y el nuevo lo sustituye de una vez al escribirse: un corte en
+      // cualquier punto deja a la unit con uno de los dos (EN3, 1.8.4).
       archived = archivePath(paths, validated.id, previous.run_id);
-      await mkdir(dirname(archived), { recursive: true });
-      await rename(path, archived);
+      await writeJsonAtomic(archived, previous);
     }
     const at = new Date().toISOString();
     const document = {

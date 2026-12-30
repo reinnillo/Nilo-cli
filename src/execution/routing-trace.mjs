@@ -178,7 +178,8 @@ export async function readRunDocuments(root, { id = null } = {}) {
     if (!(await exists(directory))) continue;
     for (const name of (await readdir(directory)).filter((entry) => entry.endsWith(".json")).sort()) {
       const document = await readJson(join(directory, name)).catch(() => null);
-      if (document?.unit_id && (!id || document.unit_id === id)) documents.push(document);
+      // Un corte al abrir un ciclo deja al vigente también en el archivo: es el mismo run.
+      if (document?.unit_id && (!id || document.unit_id === id) && !(document.run_id && documents.some((entry) => entry.run_id === document.run_id))) documents.push(document);
     }
   }
   return documents;

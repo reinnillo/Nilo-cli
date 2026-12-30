@@ -500,6 +500,14 @@ function unitStep(item, roles, run, claim, context = {}) {
   return null;
 }
 
+/** El paso de una unit parada, para quien iba a delegarla (EN3, 1.8.4): el mismo que le daría una decisión entera. */
+export async function unitStepNow(root, id, sessions) {
+  const { item } = await getWorkItem(root, id);
+  const run = await readCodeRun(root, id).catch(() => null);
+  const history = await readHistory(root, id);
+  return unitStep(item, requiredRoleStatus(item, history, run), run, null, { amendment: await amendmentContext(root, item, run, sessions), sessions, history });
+}
+
 /**
  * Sin units abiertas, lo que sigue es escribir las del pedido con la sesión
  * (F1, 15.0.0; desde 20.0.0, también un pedido de varias units: no hay planner).

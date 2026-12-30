@@ -15,6 +15,7 @@ import { createDelegation, startAgentSession } from "./support/simulated-delegat
 import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { DEFAULT_BRIEF_BUDGETS, roleBrief } from "#agents/briefs";
 import { writeMemory } from "#knowledge/memory";
+import { claimableUnit } from "./support/claimable-unit.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 
 process.env.NILO_HOME = join(tmpdir(), `nilo-home-briefs-${process.pid}`);
@@ -193,6 +194,12 @@ test("sin memoria el brief sale igual, sin índice ni secciones que lo pidan", a
   assert.ok(developer.prompt);
 });
 
+/** Una unit de exploración y la sesión que la puede encargar: la del proyecto está atada a la initiative de su unit. */
+async function explorable(root) {
+  const { id } = await claimableUnit(root, "explorer", "UNIT-EXPLORA");
+  return { id, sessionId: (await startAgentSession({ project: root, provider: "claude", sessionId: "S-EXPLORA" })).session_id };
+}
+
 test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las lleva aunque recorte, y un lanzamiento sin brief en su prompt", async (t) => {
   const data = await proyecto(); t.after(data.cleanup);
   const { EXECUTION_RULES, executionRulesLine } = await import("#agents/briefs");
@@ -213,7 +220,7 @@ test("A2 (20.1.0): las reglas de ejecución salen de una fuente: todo brief las 
   const auditor = await actuar(data, "auditor", "aud-reglas");
   assert.equal(auditor.delegation.launch_prompt.includes(executionRulesLine()), false);
   // Un rol sin brief (explorer, hack) las lleva en el prompt de su lanzamiento.
-  const explorer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "explorer", agentId: "exp-reglas",
+  const explorer = await createDelegation({ project: data.root, ...await explorable(data.root), role: "explorer", agentId: "exp-reglas",
     objective: "Explorar el modulo base sin tocarlo" });
   assert.ok(explorer.launch_prompt.includes(executionRulesLine()) && explorer.launch_prompt.includes(unitFolder(explorer.work_item_id)), explorer.launch_prompt);
 });
@@ -229,7 +236,7 @@ test("DL1 (1.4.1) y LB1 (1.8.3): todo launch_prompt dice qué lograr, que el pro
   };
   await startCodeRun({ project: data.root, workItemId: UNIT });
   // De unit, sin brief.
-  const explorer = await createDelegation({ project: data.root, sessionId: data.session.session_id, id: UNIT, role: "explorer",
+  const explorer = await createDelegation({ project: data.root, ...await explorable(data.root), role: "explorer",
     agentId: "exp-precedencia", objective });
   precede(explorer.launch_prompt);
   // De unit, con brief: la entrega del developer deja el bloque listo para su auditor.

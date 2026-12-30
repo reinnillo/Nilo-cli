@@ -12,6 +12,7 @@ import { ASSIGNABLE_ROLE_IDS, DELEGATE_ROLE_IDS, PROVIDER_IDS, RETIRED_ROLE_IDS,
 import { addWorkItem } from "#work/work-items";
 import { claimWorkItem } from "#work/claims";
 import { applyUpgrade } from "#install/migrations";
+import { claimableUnit } from "./support/claimable-unit.mjs";
 import { addAuthorizedWorkItem } from "./support/planning.mjs";
 import { exists } from "#core/paths";
 import { memoryContext, memoryPaths, removeMemory, syncMemoryIndex, writeMemory } from "#knowledge/memory";
@@ -45,7 +46,7 @@ test("la memoria llega a los cuatro mensajes de rol, con y sin brief", async (t)
   for (const [host, external] of [["claude", false], ["claude", true], ["codex", false], ["codex", true]]) {
     const data = await fixture(); t.after(data.cleanup);
     await addAuthorizedWorkItem({ project: data.root, id: "MEMORY-002", goal: "Comprobar memoria entre anfitriones",
-      risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Memoria entregada"], tests: ["node --version"] });
+      risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Memoria entregada"], tests: ["node --version"], assignedRole: external ? "explorer" : "developer" });
     await writeMemory({ project: data.root, name: "regla-general", description: "Marca común de memoria", body: "Detalle." });
     const other = host === "claude" ? "codex" : "claude";
     if (external) await writeJsonAtomic(providerStatePath(data.root, other), { provider: other, account: "default", installed: true,
@@ -295,20 +296,20 @@ test("un proveedor sin mapeo recibe el nivel declarado y ningún modelo inventad
 
 test("la sesión y la delegación transportan el modelo y el nivel del perfil", async (t) => {
   const data = await fixture(); t.after(data.cleanup);
-  await addAuthorizedWorkItem({ project: data.root, id: "PROFILE-001", goal: "Comprobar perfiles declarados por rol",
-    risk: "medium", readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["Perfiles auditables"], tests: ["node --test"] });
+  const units = new Map();
+  for (const role of DELEGATE_ROLE_IDS) units.set(role, (await claimableUnit(data.root, role, `PROFILE-${role.toUpperCase()}`)).id);
   // Seis delegaciones de Codex con el modelo heredado, que cuenta como pesado (C1, 22.5.0): esta prueba es del perfil, sin límite.
   const configPath = join(data.root, ".Nilo", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   await writeFile(configPath, `${JSON.stringify({ ...config, agent_runtime: { ...config.agent_runtime, limits: { codex: { heavy: 0, subagents: 0 } } } }, null, 2)}\n`);
-  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile", workItemId: "PROFILE-001" });
+  const session = await startAgentSession({ project: data.root, provider: "codex", sessionId: "codex-profile" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "collaboration", evidence: ["Superficie simulada en la prueba"] });
   assert.equal(session.role_profile.model, "gpt-6.2-sol");
   assert.equal(session.role_profile.thinking, "high");
   assert.equal(session.role_profile.model_policy, "profile-binding");
   for (const role of DELEGATE_ROLE_IDS) {
     const [model, thinking] = APPROVED_MODEL_MATRIX[role].codex;
-    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: "PROFILE-001",
+    const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id: units.get(role),
       role, agentId: `profile-${role}`, mode: "sequential", objective: "Verificar el perfil declarado del rol." });
     assert.equal(delegation.role_profile.model, model, role);
     assert.equal(delegation.role_profile.thinking, thinking, role);
@@ -525,10 +526,8 @@ test("el perfil de cada rol es fijo salvo la bajada por riesgo de la tabla: ui-u
   const session = await startAgentSession({ project: data.root, provider: "claude" });
   await declareSubagentCapability({ project: data.root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });
   for (const [risk, deliverable] of [["low", null], ["medium", null], ["critical", "report"]]) {
-    const id = `FIJO-${risk.toUpperCase()}`;
-    await addAuthorizedWorkItem({ project: data.root, id, goal: `Unit de riesgo ${risk} que juzga el auditor`, risk, deliverable,
-      readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["npm test"], assignedRole: "ui-ux" });
     for (const role of ["auditor", "ui-ux"]) {
+      const { id } = await claimableUnit(data.root, role, `FIJO-${role.toUpperCase()}-${risk.toUpperCase()}`, { risk, deliverable });
       const delegation = await createDelegation({ project: data.root, sessionId: session.session_id, id, role,
         agentId: `${role}-${risk}`, mode: "sequential", objective: "Trabajar la unit con el perfil de su rol." });
       const lowered = role === "ui-ux" && risk === "low";

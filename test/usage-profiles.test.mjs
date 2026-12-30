@@ -33,7 +33,7 @@ async function project(t) {
 test("la delegación registra perfil, esfuerzo y ejecutor, y la medición de su subagente los toma de ella (M0)", async (t) => {
   const { recordSubagentMetrics } = await import("#runtime/subagent-metrics");
   const { root, parent } = await project(t);
-  await addAuthorizedWorkItem({ project: root, id: "UNIT-M0", goal: "Medir con el perfil de la delegación", risk: "medium", assignedRole: "developer",
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-M0", goal: "Medir con el perfil de la delegación", risk: "medium", assignedRole: "auditor",
     readSet: ["docs/**"], writeSet: ["docs/**"], acceptance: ["ok"], tests: ["node --version"] });
   const session = await startAgentSession({ project: root, provider: "claude" });
   await declareSubagentCapability({ project: root, sessionId: session.session_id, state: "reported_available", runtime: "claude-code", evidence: ["Superficie simulada en la prueba"] });

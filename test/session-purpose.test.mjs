@@ -118,11 +118,13 @@ for (const host of ["claude", "codex"]) {
 }
 
 test("SS1: delegar toma el lease de la initiative de lo delegado", async (t) => {
-  const { root } = await fixture(t);
+  const { root, finance } = await fixture(t);
   await startAgentSession({ project: root, provider: "claude", sessionId: "S-DELEGA" });
   await setSessionPurpose({ project: root, sessionId: "S-DELEGA", purpose: "work", env: {} });
-  const code = await addAuthorizedWorkItem({ project: root, ...unit(FINANCE, "revisar el cierre", undefined), assignedRole: "hack", phaseTitle: "Seguridad", phaseKind: "verificacion" });
-  await createDelegation({ project: root, sessionId: "S-DELEGA", id: code.id, role: "hack", agentId: "hack-1", objective: "Revisar el cierre contable entero" });
+  // Lo que se puede empezar: la fase anterior, cerrada.
+  const code = await addAuthorizedWorkItem({ project: root, ...unit(FINANCE, "revisar el cierre", undefined), assignedRole: "auditor", phaseTitle: "Verificación", phaseKind: "verificacion" });
+  await updateWorkItem(root, finance.id, { status: "DONE" });
+  await createDelegation({ project: root, sessionId: "S-DELEGA", id: code.id, role: "auditor", agentId: "aud-1", objective: "Revisar el cierre contable entero" });
   assert.deepEqual(await leasesOf(root, "S-DELEGA"), [FINANCE]);
 });
 

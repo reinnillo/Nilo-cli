@@ -601,5 +601,6 @@
  "la delegación {0} no está preparada: terminó {1}{2}. Para encargarlo otra vez: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}": "delegation {0} is not prepared: it ended {1}{2}. To assign it again: nilo delegation:add --session-id {3} {4} --role {5} --agent-id {6}",
  "la sustituye {0}, del mismo agente": "replaced by {0}, from the same agent",
  "su trabajo ya estaba cerrado y nadie había anotado su final": "its work was already closed and nobody had recorded its end",
- "venció sin que constara su arranque; la sustituye {0}": "it expired with no record of it starting; {0} replaces it"
+ "venció sin que constara su arranque; la sustituye {0}": "it expired with no record of it starting; {0} replaces it",
+ "DELEGATION-UNCLAIMABLE: no se lanzó ningún agente, porque no podría tomar la tarea: {0}{1}": "DELEGATION-UNCLAIMABLE: no agent was launched, because it could not take the task: {0}{1}"
 }

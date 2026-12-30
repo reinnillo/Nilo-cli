@@ -1,14 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createDelegation } from "#agents/agents";
 import { syncAgentIntegration } from "#agents/hooks";
 import { confirmDelegationLaunch, launchHook, listDelegations, markHolderDelegationsEnded, settleDelegation } from "#agents/delegation-store";
-import { bindClaim, claimBlock, claimWorkItem, releaseAgentClaims } from "#work/claims";
-import { escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun, recordDeveloperRound } from "#execution/code-run";
+import { bindClaim, claimBlock, claimWorkItem, releaseAgentClaims, releaseClaim } from "#work/claims";
+import { codeRunPath, escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { debugOutcomes } from "#execution/code-run-status";
 import { blockOf } from "#work/blocks";
 import { withLock } from "#core/lock";
@@ -186,6 +188,94 @@ test("VF3: un ciclo que termina sin arreglo cierra su delegación, y con la deci
   const run = await readCodeRun(root, UNIT);
   assert.notEqual(run.run_id, primero.run_id);
   assert.equal(segunda.code_run, run.run_id);
+});
+
+/** Una unit cuyo ciclo terminó sin arreglo; `decidida`, con la decisión que deja abrir otro. */
+async function terminada(root, sessionId, { decidida = true } = {}) {
+  const delegation = await delegarUnit(root, sessionId);
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: delegation.agent_id, role: "developer", ttlSeconds: 900 });
+  await escalateCodeRun({ project: root, id: UNIT, agentId: delegation.agent_id, claimId: claim.claim_id, delegationId: delegation.delegation_id,
+    reason: "El contrato pide algo que la reserva no permite tocar" });
+  if (decidida) await recordDecision({ project: root, id: UNIT, sessionId, decision: "Se mantiene el contrato: la reserva ya cubre lo que falta" });
+  return readCodeRun(root, UNIT);
+}
+const suyas = async (root) => (await listDelegations(root)).filter((entry) => entry.work_item_id === UNIT);
+
+test("EN3: cortar la apertura de un ciclo en cualquier punto deja a la unit con un run, y delegarla otra vez sale", async (t) => {
+  const { root, sessionId } = await escenario(t, "corte");
+  const anterior = await terminada(root, sessionId);
+  const originales = { rename: fsp.rename, open: fsp.open, mkdir: fsp.mkdir };
+  let cortes = 0;
+  for (let punto = 1; ; punto += 1) {
+    let quedan = punto;
+    const cortar = (name) => async function (...args) {
+      // Sólo lo que toca el run: el resto de la orden no es lo que se corta.
+      if (String(args[0]).includes("code-runs") && !String(args[0]).includes(".lock") && --quedan === 0) throw new Error("corte");
+      return originales[name].apply(this, args);
+    };
+    for (const name of Object.keys(originales)) fsp[name] = cortar(name);
+    syncBuiltinESMExports();
+    const fallo = await startCodeRun({ project: root, workItemId: UNIT }).then(() => null, (error) => error);
+    Object.assign(fsp, originales); syncBuiltinESMExports();
+    await access(codeRunPath(root, UNIT));
+    if (!fallo) break;
+    assert.match(fallo.message, /corte/);
+    cortes += 1;
+    // Uno de los dos, entero: el anterior, o el nuevo ya abierto si el corte llegó después de escribirlo.
+    const run = await readCodeRun(root, UNIT);
+    if (run.run_id !== anterior.run_id) { assert.equal(run.state, "DEVELOPING"); break; }
+  }
+  assert.ok(cortes >= 3, `se cortó en ${cortes} puntos`);
+  const run = await readCodeRun(root, UNIT);
+  assert.notEqual(run.run_id, anterior.run_id);
+  await delegarUnit(root, sessionId);
+  assert.equal((await readCodeRun(root, UNIT)).run_id, run.run_id, "el ciclo que se abrió es el que se trabaja");
+});
+
+test("EN3: una unit que un corte de antes dejó sin run recupera el último archivado al decidir y al delegar", async (t) => {
+  const { root, sessionId } = await escenario(t, "sin-run");
+  const anterior = await terminada(root, sessionId);
+  const archivado = join(harnessPaths(root).codeRuns, "archive", `${UNIT}.${anterior.run_id}.json`);
+  await mkdir(join(archivado, ".."), { recursive: true });
+  await rename(codeRunPath(root, UNIT), archivado);
+  assert.equal((await findCodeRun(root, UNIT)).run_id, anterior.run_id);
+  assert.match((await nextAction({ project: root, sessionId })).next.command, /^nilo delegation:add /);
+  await assert.rejects(claimWorkItem({ project: root, id: UNIT, owner: "dev-directo", role: "developer" }), /no puede reclamar .* desde BLOCKED/, "sin su ciclo abierto no se trabaja");
+  const delegation = await delegarUnit(root, sessionId);
+  const run = await readCodeRun(root, UNIT);
+  assert.equal(delegation.code_run, run.run_id);
+  assert.notEqual(run.run_id, anterior.run_id);
+  await claimWorkItem({ project: root, id: UNIT, owner: delegation.agent_id, role: "developer" });
+});
+
+test("EN3: lo que no se podría reclamar no se delega: sin run, sin delegación y con lo que toca hacer", async (t) => {
+  const { root, sessionId } = await escenario(t, "negada");
+  const anterior = await terminada(root, sessionId, { decidida: false });
+  const antes = (await suyas(root)).length;
+  await assert.rejects(delegarUnit(root, sessionId), (error) => /DELEGATION-UNCLAIMABLE: .*BLOCKED/.test(error.message)
+    && error.message.includes(`nilo decision:record --id ${UNIT} --session-id ${sessionId}`));
+  // Un rol que esa fase no admite, igual.
+  await assert.rejects(delegarUnit(root, sessionId, UNIT, { role: "explorer", agentId: "exp-1" }), /DELEGATION-UNCLAIMABLE/);
+  assert.equal((await suyas(root)).length, antes);
+  assert.equal((await readCodeRun(root, UNIT)).run_id, anterior.run_id);
+  // El debugger sí puede: es la otra vía de una unit parada.
+  assert.equal((await delegarUnit(root, sessionId, UNIT, { role: "debugger", agentId: "dbg-1" })).status, "PREPARED");
+});
+
+test("EN3: una unit cuyos ficheros tiene reservados otra tarea no gasta un agente; al soltarlos, sale", async (t) => {
+  const { root, sessionId } = await escenario(t, "reservada");
+  await addAuthorizedWorkItem({ project: root, id: "UNIT-DOS", goal: "Otra unit que escribe en los mismos ficheros", kind: "code", risk: "medium",
+    readSet: ["src/**"], writeSet: ["src/**"], acceptance: ["La suite termina en verde"], tests: ["node --test test/dos.test.mjs"], assignedRole: "developer",
+    codeUnit: { ...CODE_UNIT, id: "UNIT-DOS", acceptance: { ...CODE_UNIT.acceptance, test_command: "node --test test/dos.test.mjs" } } });
+  const primera = await delegarUnit(root, sessionId);
+  const claim = await claimWorkItem({ project: root, id: UNIT, owner: primera.agent_id, role: "developer" });
+  await assert.rejects(delegarUnit(root, sessionId, "UNIT-DOS"), new RegExp(`DELEGATION-UNCLAIMABLE: .*RESERVATION-CONFLICT: .*${UNIT}`));
+  assert.equal(await findCodeRun(root, "UNIT-DOS"), null, "ni abre su ciclo");
+  // Encargarle otra ronda a quien ya la trabaja no choca con su propio claim.
+  await confirmDelegationLaunch({ project: root, sessionId, delegationId: primera.delegation_id, runtimeAgentId: "a-1" });
+  assert.equal((await delegarUnit(root, sessionId)).status, "PREPARED");
+  await releaseClaim({ project: root, id: UNIT, claimId: claim.claim_id, owner: primera.agent_id });
+  assert.equal((await delegarUnit(root, sessionId, "UNIT-DOS")).status, "PREPARED");
 });
 
 test("VF3: el FAIL de un auditor y el diagnóstico de un debugger cierran su encargo; el de quien implementa sigue abierto", async (t) => {

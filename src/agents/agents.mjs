@@ -34,6 +34,7 @@ import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { ownFilesRule } from "#work/runtime-areas";
 import { admitDelegation, preparationLive } from "#agents/admission";
+import { assertClaimable } from "#work/claims";
 import { CHAT_ENV, UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { carryInitiative, purposeOf } from "#agents/session-carry";
@@ -471,6 +472,8 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
         "para delegarla, delega desde una sesión que no esté ligada a otra initiative: la que abre el hook de SessionStart no lo está"));
     }
   }
+  // Lo mismo que se le preguntará al reclamar, antes de gastar un agente en lo que no va a poder empezar (EN3, 1.8.4). Un plan no se reclama.
+  if (!planned) await requireClaimable(root, session, { units: block ? block.units : [id], owner: agentId, role, opensRun, blockDiagnosis: Boolean(block) && role === "debugger" });
   // El modelo es del rol (M1, 20.0.0); la ruta de la unit queda escrita con sus
   // señales: el orchestrator no necesita reconstruir por qué era rutina o control.
   const executionRoute = item ? resolveExecutionRoute(item) : null;
@@ -599,6 +602,15 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
   // La otra CLI la lanza Nilo (E2, 22.5.0): queda DISPATCHED con su run, como un subagente que el host lanzó.
   const dispatched = external ? await dispatchRoleRun(root, delegation, { provider: executor.provider, roleProfile, env, startRun }) : delegation;
   return briefCommand ? { ...dispatched, brief_command: briefCommand } : dispatched;
+}
+
+/** Rechaza la delegación cuyo claim se rechazaría, con el paso que daría `next` si el claim no lo dice ya. */
+async function requireClaimable(root, session, { units, ...request }) {
+  try { await assertClaimable(root, { units, ...request }); } catch (error) {
+    const { unitStepNow } = error.stepless ? await import("#work/next") : {};
+    const step = await unitStepNow?.(root, units[0], [session]);
+    throw new Error(t`DELEGATION-UNCLAIMABLE: no se lanzó ningún agente, porque no podría tomar la tarea: ${error.message}${step ? `. ${step.do}: ${step.command} (${step.why})` : ""}`);
+  }
 }
 
 /**
