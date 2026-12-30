@@ -125,7 +125,9 @@ export async function upgradeProject(root, { entry = CLI_ENTRY, env = process.en
   const upgraded = await node([entry, "upgrade", "--project", root, "--apply"], { env });
   if (upgraded.code !== 0) return { status: "failed", step: "upgrade", detail: lastWord(upgraded), command: `nilo upgrade --project ${root} --apply` };
   const checked = await node([entry, "validate", "--project", root], { env });
-  if (checked.code === 0) return { status: "updated" };
+  // Una actualización que cambia los hooks deja sin efecto su aprobación en Codex: quien la pidió se entera aquí (CD1, 1.8.6).
+  const approval = (() => { try { return JSON.parse(upgraded.stdout).codex_approval ?? null; } catch { return null; } })();
+  if (checked.code === 0) return { status: "updated", ...(approval ? { codex_approval: approval } : {}) };
   let errors = [];
   try { errors = JSON.parse(checked.stdout).errors ?? []; } catch { /* no es un informe: vale su última línea */ }
   return { status: "failed", step: "validate", detail: t`está al día, pero la comprobación falla: ${errors.map((error) => error.message ?? error).join("; ") || lastWord(checked)}`, command: `nilo validate --project ${root}` };

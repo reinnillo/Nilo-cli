@@ -127,7 +127,7 @@ const FORMS = Object.freeze({
         ...files, { next: "nilo upgrade --apply", text: t("Nada se ha escrito todavía. Para aplicarlo, con copia de seguridad:") }];
     }
     return [{ status: "ok", text: value.idempotent ? t`${value.project} ya estaba al día` : t`${value.project} está al día: ${plural(changes.length, t("fichero escrito"), t("ficheros escritos"))}` },
-      ...files, { pairs: [[t("copia de seguridad"), value.backup], [t("agente"), value.agent_integration?.status]] }, { next: "nilo validate", text: t("Para comprobarlo:") }];
+      ...files, { pairs: [[t("copia de seguridad"), value.backup], [t("agente"), value.agent_integration?.status]] }, value.codex_approval ? { status: "warn", text: value.codex_approval } : null, { next: "nilo validate", text: t("Para comprobarlo:") }];
   },
   update: (value) => {
     if (value.applied) {
@@ -300,11 +300,12 @@ const FORMS = Object.freeze({
       ...by("INFO").map(line("info")), ...value.checks.filter((check) => !["FAIL", "WARN", "PASS", "INFO"].includes(check.status)).map(line("info")),
       well.length ? { text: t`Bien: ${well.map((check) => check.id).join(", ")}`, color: "dim" } : null];
   },
-  init: ({ plan, result, environment, ready, chat }) => [{ status: result.dryRun ? "info" : "ok", text: result.dryRun ? t`Nilo escribiría ${plural(result.created.length, t("fichero"))} en ${plan.root}` : t`Nilo está instalado en ${plan.root}` },
+  init: ({ plan, result, environment, ready, chat, codex }) => [{ status: result.dryRun ? "info" : "ok", text: result.dryRun ? t`Nilo escribiría ${plural(result.created.length, t("fichero"))} en ${plan.root}` : t`Nilo está instalado en ${plan.root}` },
     { pairs: [[t("ficheros"), result.dryRun ? null : plural(result.created.length, t("nuevo"), t("nuevos"))], [t("sin tocar"), result.preserved.length || null], [t("reemplazados"), some(result.replaced)?.join(", ")], [t("actualizados"), some(result.updated)?.join(", ")],
       [t("control de versiones"), plan.scm === "none" ? t("ninguno: Nilo guarda sus propias instantáneas") : null]] },
     ...(result.preservedInstructions ?? []).map((entry) => ({ status: "info", text: t`Tus instrucciones de ${entry.path} se conservan${entry.preserved_at ? t` en ${entry.preserved_at}` : ""}` })),
     ...(environment?.missing ?? []).map((entry) => ({ status: "warn", text: `${entry.tool} ${entry.state === "unsupported" ? t("tiene una versión no soportada") : entry.state === "broken" ? t("no arranca") : t("no está")}: ${entry.why}. ${entry.remedy}` })),
+    codex ? { status: "warn", text: codex } : null,
     ready?.ok === false ? { status: "warn", text: t`Antes del primer encargo: ${ready.detail}` } : null,
     ready?.ok === false ? { next: ready.command, text: t("La orden:") } : null,
     result.dryRun ? { next: "nilo init", text: t("Nada se ha escrito. Para instalarlo:") } : t("Abre Claude Code o Codex en esa carpeta y pídele lo que quieras hacer. Si quieres que antes conozca el proyecto, pídele que lo explore."),

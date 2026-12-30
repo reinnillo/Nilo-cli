@@ -573,24 +573,30 @@ export async function readAgentIntegration(project = ".") {
   return readOptional(integrationPaths(root).record);
 }
 
-/** Posiciones reales del hook de protección en el documento que Codex aprueba. */
-export async function codexProtectionSlots(root) {
+/**
+ * Los hooks de Nilo que hay en el documento que Codex aprueba, cada uno con sus posiciones y con la línea que Codex enseña de él
+ * en esta plataforma. `present` es que está el que protege.
+ */
+export async function installedCodexHooks(root) {
   const paths = integrationPaths(root);
   let document;
   try { document = JSON.parse(await readFile(paths.codexHooks, "utf8")); }
   catch (error) {
-    if (error.code === "ENOENT") return { status: "missing", slots: [] };
-    if (error instanceof SyntaxError) return { status: "invalid", slots: [] };
-    return { status: "unknown", slots: [], why: error.message };
+    if (error.code === "ENOENT") return { status: "missing", hooks: [] };
+    if (error instanceof SyntaxError) return { status: "invalid", hooks: [] };
+    return { status: "unknown", hooks: [], why: error.message };
   }
   let record;
   try { record = await readJson(paths.record); }
-  catch (error) { return { status: "unknown", slots: [], why: error.message }; }
-  if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", slots: [], why: t("falta el Node registrado para los hooks") };
-  const definition = hooksFor("codex").find((entry) => entry.handler === "codexTool");
-  const expected = hookEntry("codex", definition, join(paths.hooks, HANDLERS[definition.handler].file), record.runtime);
-  const slots = matchingHookSlots(document, definition.event, expected);
-  return { status: slots.length ? "present" : "missing", slots };
+  catch (error) { return { status: "unknown", hooks: [], why: error.message }; }
+  if (typeof record.runtime !== "string" || !record.runtime) return { status: "unknown", hooks: [], why: t("falta el Node registrado para los hooks") };
+  const hooks = hooksFor("codex").map((definition) => {
+    const expected = hookEntry("codex", definition, join(paths.hooks, HANDLERS[definition.handler].file), record.runtime);
+    const [hook] = expected.hooks;
+    return { event: definition.event, protects: definition.handler === "codexTool", command: process.platform === "win32" ? hook.commandWindows : hook.command,
+      slots: matchingHookSlots(document, definition.event, expected) };
+  }).filter((hook) => hook.slots.length);
+  return { status: hooks.some((hook) => hook.protects) ? "present" : "missing", hooks };
 }
 
 /**

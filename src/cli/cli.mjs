@@ -139,8 +139,11 @@ async function readProjectJsonInput(project, path, label, { fromRoot = false } =
   return { value: await readJson(absolute), relativePath };
 }
 
-function printInstall(plan, result, environment, ready, { chat = false } = {}) {
-  if (output.human) { console.log(output.human({ plan, result, environment, ready, chat }, { detail: false })); return; }
+/** Si Codex está y no va a correr los hooks de Nilo en `root`, lo que tiene que hacer el propietario (CD1, 1.8.6); si no, `null`. */
+const codexApproval = async (root) => (await import("#agents/hook-trust")).codexApprovalNotice(root);
+
+function printInstall(plan, result, environment, ready, { chat = false, codex = null } = {}) {
+  if (output.human) { console.log(output.human({ plan, result, environment, ready, chat, codex }, { detail: false })); return; }
   const verb = result.dryRun ? t("CREARIA") : t("CREADO");
   console.log(`${verb}: ${result.created.length}`);
   for (const path of result.created) console.log(`  + ${path}`);
@@ -160,6 +163,7 @@ function printInstall(plan, result, environment, ready, { chat = false } = {}) {
   // Se propone, no se impone (EI1, 1.8.0).
   if (result.inventory) console.log(t("EXPLORACIÓN: opcional. Si quieres que Nilo conozca el proyecto antes de trabajar, pídesela a tu agente; si no, te la propone al terminar lo primero que le pidas"));
   if (ready?.ok === false) console.log(t`ANTES DE TRABAJAR: ${ready.detail}. ${ready.command}`);
+  if (codex) console.log(codex);
   // Lo que falta del entorno lo dice init (R10, 13.0.0).
   if (!environment) return;
   const { missing } = environment;
@@ -228,6 +232,11 @@ export async function runCli(args) {
     if (options.project && !process.env[EXTERNAL_ENV] && !["agents:integration", "agents:hooks:sync", "upgrade", "uninstall"].includes(command)) {
       options.reconnected = await reconnect(options.project, command);
     }
+    // Una conversación de Codex sin hooks no tiene quien la avise (CD1, 1.8.6): lo dice la primera orden que lanza, por stderr.
+    if (process.env.CODEX_THREAD_ID && options.project && !/:(?:hook|gate|guard|credential)$/.test(command)) {
+      const unprotected = await (await import("#agents/hook-trust")).unprotectedCodexSession(await resolveProject(options.project));
+      if (unprotected) console.error(unprotected);
+    }
     if (process.env[EXTERNAL_ENV]) {
       const { PROTECTION_COMMANDS, protectionOrderProblem } = await import("#governance/host-protection");
       if (PROTECTION_COMMANDS.includes(command)) throw new Error(protectionOrderProblem(command));
@@ -262,7 +271,7 @@ export async function runCli(args) {
     const ready = result.dryRun ? null : await scmFor(plan.root).readiness();
     // init no pregunta nada (TR6, 1.7.3): a una persona le nombra la orden del chat, si no lo tiene ya (CI1, 1.8.0).
     const chat = Boolean(output.human) && !(await (await import("#chat/connection")).listConnections()).length;
-    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }), ready, { chat });
+    printInstall(plan, result, await inspectEnvironment({ scm: plan.scm }), ready, { chat, codex: result.dryRun ? null : await codexApproval(plan.root) });
     return;
   }
 
@@ -301,7 +310,8 @@ export async function runCli(args) {
     const result = await (options.remove ? removeAgentIntegration(options) : syncAgentIntegration(options));
     // Pedirlo a mano es dar por bueno lo que hay (PX2, 1.8.0); cuando lo corre otra orden, lo cambiado por fuera sigue avisado.
     if (options.apply) await (await import("#governance/host-protection")).acceptProtection(await resolveProject(options.project));
-    printJson(result);
+    const approval = options.apply && !options.remove ? await codexApproval(await resolveProject(options.project)) : null;
+    printJson(approval ? { ...result, codex_approval: approval } : result);
     return;
   }
   // Proceso de larga vida que habla JSON-RPC por stdio: nada más debe escribir en stdout.
@@ -1691,7 +1701,9 @@ export async function runCli(args) {
   }
   if (command === "upgrade") {
     const { applyUpgrade } = await import("#install/migrations");
-    printJson(await applyUpgrade(options));
+    const upgraded = await applyUpgrade(options);
+    const approval = upgraded.applied ? await codexApproval(upgraded.project) : null;
+    printJson(approval ? { ...upgraded, codex_approval: approval } : upgraded);
     return;
   }
   if (command === "upgrade:verify") {

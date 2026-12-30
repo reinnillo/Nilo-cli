@@ -32,11 +32,12 @@ import { dirname, join } from "node:path";
  * es lo que contestan de una sesión: `missing` (no la guardaron) o `taken` (ya existe), una sola vez. `FAKE_CLI_CHILD` arranca
  * un hijo que dura y deja su pid en ese fichero. Con `--input-format stream-json` empieza con el primer mensaje y lee los
  * demás como Claude 2.1.355 (ML2, 1.8.0): al acabar el paso o, si ya terminó, como otro encargo; cada uno deja una línea en
- * `heard.jsonl`. `FAKE_CLI_DEAF` no lee ninguno. `FAKE_CLI_HOLD` es un fichero: no acaba mientras exista.
+ * `heard.jsonl`. `FAKE_CLI_DEAF` no lee ninguno. `app-server` contesta a `hooks/list` con la lista del fichero `FAKE_CODEX_HOOKS`
+ * (CD1, 1.8.6), con `mute` se queda callado y, sin él, no conoce la orden, como un Codex antiguo. `FAKE_CLI_HOLD` es un fichero: no acaba mientras exista.
  */
 const PROGRAM = String.raw`
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 const [name, ...args] = process.argv.slice(2);
@@ -45,6 +46,23 @@ if (args[0] === "sandbox") {
   if (code) console.error("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted");
   else console.log("v99.0.0");
   process.exit(code);
+}
+if (args[0] === "app-server") {
+  if (!process.env.FAKE_CODEX_HOOKS) { console.error("error: unrecognized subcommand 'app-server'"); process.exit(2); }
+  if (process.env.FAKE_CODEX_HOOKS === "mute") setInterval(() => {}, 1000);
+  let asked = "";
+  process.stdin.setEncoding("utf8").on("data", (chunk) => {
+    asked += chunk;
+    const lines = asked.split("\n");
+    asked = lines.pop();
+    for (const line of lines.filter(Boolean)) {
+      const { id, method, params } = JSON.parse(line);
+      if (method === "initialize") console.log(JSON.stringify({ id, result: { userAgent: "nilo/9.9.9" } }));
+      if (method === "hooks/list" && process.env.FAKE_CODEX_HOOKS !== "mute") console.log(JSON.stringify({ id, result: { data: [{ cwd: params.cwds[0], hooks: JSON.parse(readFileSync(process.env.FAKE_CODEX_HOOKS, "utf8")), warnings: [], errors: [] }] } }));
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+  await new Promise(() => {});
 }
 if (args.includes("--version")) { console.log(name + "-fake " + (process.env.FAKE_CLI_VERSION ?? "9.9.9")); process.exit(0); }
 if (args.includes("/usage")) {

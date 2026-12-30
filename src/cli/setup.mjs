@@ -192,7 +192,7 @@ export async function guidedUpdate({ ui = null, yes = false, apply = false, proj
     say([t`Pongo al día ${candidate.root}…`]);
     const outcome = await deps.upgrade(candidate.root, { env });
     result.projects.push({ root: candidate.root, from: candidate.version, ...outcome });
-    say([outcome.status === "updated" ? { status: "ok", text: t`${candidate.root} ya trabaja con Nilo ${version}, comprobado` } : { status: "fail", text: `${candidate.root}: ${outcome.detail}`, command: outcome.command }]);
+    say([outcome.status === "updated" ? { status: "ok", text: t`${candidate.root} ya trabaja con Nilo ${version}, comprobado` } : { status: "fail", text: `${candidate.root}: ${outcome.detail}`, command: outcome.command }, ...(outcome.codex_approval ? [{ status: "warn", text: outcome.codex_approval }] : [])]);
   }
   const count = (status) => result.projects.filter((done) => done.status === status).length;
   if (ready.length && mode !== "none") say([{ title: t("Resumen") }, { pairs: [[t("al día"), count("updated")], [t("con fallos"), count("failed") || null], [t("sin tocar"), count("declined") + count("skipped") || null]] }]);

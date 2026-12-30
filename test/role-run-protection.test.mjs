@@ -59,7 +59,7 @@ test("K1: distingue aprobación registrada, evidencia insuficiente y confianza r
     + (approved ? `\n[hooks.state.${quote(`${hooks}:pre_tool_use:0:0`)}]\ntrusted_hash = "def"\nenabled = true\n` : "");
   const trusted = await codexHookTrust(root, { env: await codexHome(t, config(true)) });
   assert.deepEqual([trusted.hooks, trusted.project_trusted, trusted.hooks_approved], ["trusted", true, true]);
-  assert.equal(trusted.signature, "unknown", "una firma registrada no acredita que siga vigente");
+  assert.equal(trusted.verified, false, "una firma registrada no acredita que siga vigente");
   const unapproved = await codexHookTrust(root, { env: await codexHome(t, config(false)) });
   assert.deepEqual([unapproved.hooks, unapproved.hooks_approved], ["unknown", null]);
   assert.match(unapproved.remedy, /aprueba los hooks de Nilo en su \/hooks, una vez y por el propietario: Nilo no escribe esa confianza/);
@@ -73,7 +73,7 @@ test("K1: en Windows la ruta se compara sin mayúsculas, con espacios, y un dire
   const root = "C:\\Users\\Ana\\Mi Proyecto\\Ventas";
   const config = `[projects.'c:\\users\\ana\\mi proyecto']\ntrust_level = "trusted"\n\n[hooks.state.'C:\\Users\\Ana\\Mi Proyecto\\Ventas\\.codex\\hooks.json:pre_tool_use:0:0']\ntrusted_hash = "x"\nenabled = true\n`;
   const trust = await codexHookTrust(root, { env: await codexHome(t, config), platform: "win32",
-    inspectProtection: async () => ({ status: "present", slots: [{ entry: 0, hook: 0 }] }) });
+    inspect: async () => ({ status: "present", hooks: [{ protects: true, slots: [{ entry: 0, hook: 0 }] }] }) });
   assert.equal(trust.hooks, "trusted");
   assert.deepEqual(tomlTables("[a.'b.c']\nk = 'v'\n")[1], { keys: ["a", "b.c"], values: { k: "v" } });
 });

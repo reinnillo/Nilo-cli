@@ -158,13 +158,16 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
       // Lo esencial que no cabe, o está a punto de no caber, sí pide algo (ME3, 1.8.2).
       checks.push({ id: "memory-delivery", ...(essential === "fits" ? { status: "INFO" } : { status: "WARN", command: "nilo memory:review" }), detail: `${size}; ${evidenceDetail}`, ...evidence });
     }
-    // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): la confianza del propietario, leída de su configuración, nunca escrita.
+    // Si Codex correrá los hooks de Nilo aquí (K1, 22.8.0): se le pregunta a él (CD1, 1.8.6). La confianza es del propietario y nunca se escribe.
     const trust = await observeHookTrust(root, "codex");
-    checks.push(trust.hooks === "trusted"
-      ? { id: "codex-hooks", status: "INFO", detail: trust.why }
+    checks.push(trust.verified && trust.hooks === "trusted"
+      ? { id: "codex-hooks", status: trust.pending ? "WARN" : "PASS", detail: trust.pending ? `${trust.why}; ${trust.remedy}` : trust.why }
+      : trust.hooks === "trusted" ? { id: "codex-hooks", status: "INFO", detail: t`sin comprobar: ${trust.why}` }
+      // Un proyecto que nunca se abrió en Codex no tiene nada que arreglar todavía.
+      : trust.verified && trust.project_trusted === null ? { id: "codex-hooks", status: "INFO", detail: t`${trust.why}. Antes de usarlo aquí, ${trust.remedy}` }
       : trust.hooks === "untrusted"
         ? { id: "codex-hooks", status: "WARN", detail: t`${trust.why}. Codex no recibe roles hasta resolverlo; ${trust.remedy}` }
-        : { id: "codex-hooks", status: "INFO", detail: t`${trust.why}. La protección efectiva es desconocida; ${trust.remedy}` });
+        : { id: "codex-hooks", status: "INFO", detail: t`sin comprobar: ${trust.why}. La protección efectiva es desconocida; ${trust.remedy}` });
     // Qué aislamiento tendrá el run de un rol de otra CLI y de dónde sale (K3, 22.8.0).
     const { confinement, confinement_source: source } = await roleConfinement(root);
     checks.push({ id: "role-run-confinement", status: "INFO", detail: t`el run de un rol de otra CLI corre con ${confinement}: ${source}` });

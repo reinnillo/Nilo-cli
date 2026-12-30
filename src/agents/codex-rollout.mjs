@@ -6,12 +6,12 @@ import { join } from "node:path";
 export const codexHome = (env = process.env) => env?.CODEX_HOME || join(homedir(), ".codex");
 
 /**
- * El registro de una sesión de Codex por su id (MC1, 1.7.3; contrastado con
- * 0.178.0): `sessions/AAAA/MM/DD/rollout-<fecha>-<id>.jsonl`, en la carpeta del
+ * Dónde está el registro de una sesión de Codex por su id (MC1, 1.7.3; contrastado
+ * con 0.178.0): `sessions/AAAA/MM/DD/rollout-<fecha>-<id>.jsonl`, en la carpeta del
  * día en que nació. Una reanudada sigue escribiendo en la suya, así que se
- * busca del día más reciente hacia atrás. Devuelve su texto, o null si no está.
+ * busca del día más reciente hacia atrás. `null` si no está.
  */
-export async function readCodexRollout(sessionId, env = process.env) {
+export async function findCodexRollout(sessionId, env = process.env) {
   const suffix = `-${sessionId}.jsonl`;
   const find = async (path, depth) => {
     const entries = (await readdir(path, { withFileTypes: true }).catch(() => [])).sort((left, right) => right.name.localeCompare(left.name));
@@ -23,6 +23,11 @@ export async function readCodexRollout(sessionId, env = process.env) {
     }
     return null;
   };
-  const file = await find(join(codexHome(env), "sessions"), 3);
+  return find(join(codexHome(env), "sessions"), 3);
+}
+
+/** El texto de ese registro, o null si no está. */
+export async function readCodexRollout(sessionId, env = process.env) {
+  const file = await findCodexRollout(sessionId, env);
   return file ? readFile(file, "utf8").catch(() => null) : null;
 }

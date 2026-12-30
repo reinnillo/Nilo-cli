@@ -6,7 +6,7 @@ import { projectModelProfile } from "#agents/model-profile";
 import { either, t } from "#core/texts";
 import { externalConsentVerdict, readHumanGate } from "#work/human-gate";
 import { agentIntegrationStatus } from "#agents/hooks";
-import { observeHookTrust } from "#agents/hook-trust";
+import { rememberedHookTrust } from "#agents/hook-trust";
 import { accountShare } from "#agents/account-share";
 import { DEFAULT_ACCOUNT, namedAccounts, parseAccount, readRegistry, sessionAccount, sharedAccounts } from "#autonomy/machine";
 
@@ -65,17 +65,17 @@ export async function accountUnavailability(root, { provider, account }, { initi
   if (!fresh(state, now)) return { code: "observation-stale", why: t`${agent.name} no tiene una observación vigente (de menos de 24 h): se observa al delegar o con nilo doctor` };
   if (!state.installed) return { code: "not-installed", why: t`${agent.name} no está instalada: ${state.missing?.reason ?? t("no respondió")}` };
   if (state.logged_in === false) return { code: "logged-out", why: t`la sesión de la cuenta de ${agent.name} no está iniciada (${agent.auth?.login ?? t("inicia sesión")})` };
-  // La confianza se vuelve a leer sin arrancar la CLI. Un desconocido conserva
-  // sólo una confianza previa; una revocación explícita la invalida.
+  // Lo que la CLI contestó vale mientras no cambie nada de lo que depende (CD1, 1.8.6); si cambió, se lee de su
+  // configuración sin arrancarla. Un desconocido conserva sólo una confianza previa; una revocación explícita la invalida.
   if (agent.roleRuns.hookTrust) {
-    const current = state.hooks_trust?.config ? await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env }) : { hooks: "unknown", why: t("la observación anterior no identifica su configuración") };
+    const current = state.hooks_trust?.config ? await rememberedHookTrust(root, provider, state.hooks_trust, { env: (await providerEnvironment(root, provider, { env, account })).env }) : { hooks: "unknown", why: t("la observación anterior no identifica su configuración") };
     const previouslyTrusted = state.hooks === "trusted" || state.hooks_last_confirmed === "trusted";
     if (current.hooks === "untrusted" || (current.hooks === "unknown" && (state.hooks === "untrusted" || !previouslyTrusted))) {
       const reason = current.hooks === "untrusted" ? current.why : state.hooks_trust?.why ?? t("su confianza no está observada");
       const remedy = current.remedy ?? state.hooks_trust?.remedy ?? t("confía el proyecto y aprueba los hooks de Nilo en la CLI, una vez y por el propietario");
       return { code: "hooks-untrusted", why: t`${agent.name} no correrá los hooks de Nilo en este proyecto: ${reason}; ${remedy}` };
     }
-    warning = { code: "hooks-unverified", why: current.hooks === "unknown"
+    if (!current.verified) warning = { code: "hooks-unverified", why: current.hooks === "unknown"
       ? t`${agent.name}: no se puede comprobar ahora la confianza de los hooks (${current.why}); se conserva la observación anterior sin afirmar protección efectiva`
       : t`${agent.name}: la aprobación está registrada, pero no se puede comprobar que la firma siga vigente ni que el host ejecute el hook` };
   }
@@ -311,8 +311,9 @@ export async function refreshObservations(root, { principal = null, providers = 
     const state = await readProviderState(root, provider, { account });
     if (fresh(state, now) && !(recheck && (!state.installed || state.logged_in === false))) {
       if (!EXTERNAL_AGENTS[provider].roleRuns.hookTrust || !state.hooks_trust?.config) return null;
-      const trust = await observeHookTrust(root, provider, { env: (await providerEnvironment(root, provider, { env, account })).env });
-      if (trust.hooks === "unknown" || trust.hooks === state.hooks) return null;
+      const trust = await rememberedHookTrust(root, provider, state.hooks_trust, { env: (await providerEnvironment(root, provider, { env, account })).env });
+      // Lo que la CLI contestó y ya no vale se le vuelve a preguntar; lo que nunca contestó, sólo si su configuración dice otra cosa.
+      if (trust.verified || (!state.hooks_trust.verified && (trust.hooks === "unknown" || trust.hooks === state.hooks))) return null;
     }
     await observe(root, provider, { env, account });
     return entry;

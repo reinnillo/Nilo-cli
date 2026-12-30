@@ -402,7 +402,12 @@ ejecutar `nilo next`.
 
 Codex sólo carga los hooks de un proyecto de confianza y después de aprobarlos
 en `/hooks`; la aprobación va ligada al hash del hook, así que un `upgrade` que
-lo cambia pide revisarlo otra vez. En Windows el hook usa `commandWindows` con
+lo cambia pide revisarlo otra vez. Nilo se lo pregunta a Codex (`hooks/list` de
+`codex app-server`, sin modelo ni cuenta) en `nilo doctor`, al instalar, al
+actualizar y antes de darle un rol: sólo dice «protegido» si Codex confirma que
+lo aprobado es lo de hoy, y con un Codex que no contesta, «sin comprobar». Una
+conversación que ningún hook abrió lo dice en su primera orden de Nilo, una vez
+(`NILO-CODEX-UNPROTECTED`). En Windows el hook usa `commandWindows` con
 el operador `&` de PowerShell; hasta 20.x el comando genérico fallaba allí.
 
 ## Agentes de otro proveedor (21.2.0)
