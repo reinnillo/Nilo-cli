@@ -1,5 +1,52 @@
 # Notas de release
 
+## 1.8.4
+
+Los agentes dejan de esperar, de arrancar en vano y de quedarse a medias, y el trabajo se juzga con pruebas que corrieron de verdad.
+
+**Que los agentes no se queden parados**
+
+- **Nilo contesta igual de rápido aunque el proyecto lleve meses.** Ya no relee las revisiones que terminaron cada vez que un
+  agente pregunta qué toca.
+- **No se lanza un agente en una tarea que no va a poder empezar.** Nilo lo comprueba antes y dice qué falta. Y si se corta la
+  orden que abre un intento nuevo, la tarea ya no se queda sin ninguno.
+- **En Claude Code, una sesión nueva reparte trabajo a la primera,** sin declarar antes que puede abrir otros agentes. En Codex se
+  sigue declarando.
+- **Un agente puede ver si pasará los tipos y el estilo antes de entregar,** con `nilo code:run:try --checks`. Corre sólo lo que tu
+  proyecto ya tiene apuntado y no necesita ningún permiso nuevo.
+- **En el chat, los agentes de Claude que trabajan en su propio proceso pueden probar lo que hacen,** dentro del mismo encierro.
+- **Una tarea que anulaste y deshiciste se puede retirar,** y deja libres sus ficheros. Si queda algo sin deshacer, Nilo lo nombra.
+- **Apuntar cuánto tarda algo nunca para el trabajo.**
+
+**Juzgar bien el trabajo**
+
+- **Una tarea no se aprueba si sus pruebas no llegaron a correr.** Si fallan sólo porque hay ficheros tuyos sin guardar, ni se
+  aprueba ni se culpa a la tarea: Nilo te dice cuáles faltan.
+- **En lo delicado, las pruebas corren antes y el auditor ve el resultado.** Si fallan por culpa de la tarea, vuelve a quien la hizo
+  sin gastar un auditor.
+- **Lo que encontró el auditor llega aunque la tarea toque demasiados ficheros,** y las capturas que deja la propia prueba ya no
+  cuentan para ese límite.
+- **Una reorganización se compara con el proyecto entero como era,** no con una mezcla de ficheros viejos y nuevos.
+
+**Al actualizar**
+
+- **Una tarea puede quedar esperando a que guardes algo.** Antes se aprobaba o se rechazaba sin decirlo; ahora Nilo nombra los
+  ficheros y da la orden para guardarlos.
+- **Encargar una tarea que nadie podría empezar se rechaza en el momento,** con lo que toca hacer.
+
+**In English:** agents no longer wait, start in vain or get stuck halfway. Nilo answers as fast in a project with months of history,
+does not launch an agent on a task it could not start, and in Claude Code a new session delegates right away. An agent can check the
+project's types and style before delivering (`nilo code:run:try --checks`), and a cancelled task whose changes were undone can be
+removed. A task is no longer approved when its tests never ran: Nilo names the unsaved files that are missing. For high-risk work the
+tests run before the auditor is called, who sees the result.
+
+Límites: se ha probado con las pruebas automáticas en Windows y, buena parte de lo nuevo, también en Linux, sin un trabajo real con
+cuentas de Claude o Codex; en macOS no se ha probado. En el Linux donde se probó, el permiso para subir cambios con `git push` desde
+el chat no llegó a salir; con la 1.8.3 pasa lo mismo. Cuánto tiempo y consumo ahorra se medirá con el uso.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.8.3
 
 Cada agente sabe para qué trabaja, decide cómo hacerlo y respeta las normas de cada app y de cada marca.
