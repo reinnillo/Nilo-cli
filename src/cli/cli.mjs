@@ -1871,7 +1871,7 @@ export async function runCli(args) {
   if (command === "code:run:try") {
     const { tryAcceptance } = await import("#execution/code-run");
     printJson(await tryAcceptance({ project: options.project, id: options.id, agentId: options.agentId,
-      claimId: options.claimId, delegationId: options.delegationId }));
+      claimId: options.claimId, delegationId: options.delegationId, checks: options.checks }));
     return;
   }
 

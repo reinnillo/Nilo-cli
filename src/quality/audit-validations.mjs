@@ -47,25 +47,30 @@ export function auditCategories(risk) {
  * `paths`, las rutas que el bloque toca, una validación cuyo `scope` no las
  * contiene ni depende de ellas por el grafo queda en `skipped` con su motivo.
  * La de raíz o sin `scope` corre siempre; sin rutas conocidas, todas.
+ *
+ * `also` son categorías que quien pregunta quiere ver aunque el juicio no las
+ * exija, por ejemplo tipos y estilo antes de entregar (EN6, 1.8.4): sus
+ * validaciones salen con `beyond_audit`.
  */
-export async function auditValidationPlan(root, config, items, { paths = null } = {}) {
+export async function auditValidationPlan(root, config, items, { paths = null, also = [] } = {}) {
   const required = new Map();
   for (const item of items) {
     for (const category of auditCategories(item.risk)) required.set(category, [...(required.get(category) ?? []), item.id]);
   }
   const registered = config?.quality?.validations ?? [];
   const always = registered.filter((entry) => entry.proven_by?.length || entry.category === CONTRACT_CATEGORY);
-  const graph = registered.length && (required.size || always.length) ? await buildWorkspaceGraph(root) : null;
+  const wished = registered.filter((entry) => also.includes(entry.category));
+  const graph = registered.length && (required.size || always.length || wished.length) ? await buildWorkspaceGraph(root) : null;
   const affected = affectedBy(graph, paths);
   const validations = [];
   const skipped = [];
   const missing = [];
-  const consider = async (entry, units) => {
+  const consider = async (entry, units, extra = {}) => {
     if (validations.some((value) => value.id === entry.id) || skipped.some((value) => value.id === entry.id)) return;
     const scope = scopeAffected(graph, affected, entry.scope);
     if (!scope.applies) { skipped.push({ id: entry.id, category: entry.category, scope: entry.scope, reason: scope.reason, units }); return; }
     const cwd = await resolveOperationCwd(root, graph, { id: t`validación ${entry.id}`, scope: entry.scope ?? ".", cwd: entry.cwd, command: entry.command });
-    validations.push({ id: entry.id, category: entry.category, command: entry.command, cwd, units });
+    validations.push({ id: entry.id, category: entry.category, command: entry.command, cwd, units, ...extra });
   };
   for (const category of [...required.keys()].sort()) {
     const units = [...new Set(required.get(category))].sort();
@@ -74,6 +79,7 @@ export async function auditValidationPlan(root, config, items, { paths = null } 
     for (const entry of own) await consider(entry, units);
   }
   for (const entry of always) await consider(entry, items.map((item) => item.id).sort());
+  for (const entry of wished) await consider(entry, items.map((item) => item.id).sort(), { beyond_audit: true });
   const containers = [];
   for (const { id, category, scope, command, container } of registered.filter((entry) => entry.category === CONTAINER_CATEGORY && entry.container)) {
     const units = items.map((item) => item.id).sort();

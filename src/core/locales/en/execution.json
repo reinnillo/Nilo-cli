@@ -3,8 +3,6 @@
  "\nlimpiar: {0}": "\nclean up: {0}",
  "  - Con los dos lados hechos, Nilo corre {0} contra el código real de ambos: si falla, la entrega vuelve": "  - With both sides done, Nilo runs {0} against the real code of both: if it fails, the delivery comes back",
  "  - {0}: esperado {1}; observado {2}; evidencia {3}; restricción {4}; recomendación {5}": "  - {0}: expected {1}; observed {2}; evidence {3}; constraint {4}; recommendation {5}",
- "  Si corriste `nilo code:run:try --id {0}` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:": "  If you ran `nilo code:run:try --id {0}` and changed nothing afterwards, that execution goes in by itself as verified by Nilo:",
- "  no la copies. Sin ella, declara al menos una prueba.": "  don't copy it. Without it, declare at least one test.",
  " (y {0} nuevos dentro de write_paths, que no cuentan)": " (and {0} new ones inside write_paths, which don't count)",
  " Cerró {0} de prueba: {1}.": " It closed {0} test processes: {1}.",
  " Siguen abiertos {0}, que pueden ser un servicio: {1}{2:; …|}. Díselo al propietario y cierra sólo lo que él diga: nilo processes:list da la orden de cada uno.": " Still open: {0}, which may be a service: {1}{2:; …|}. Tell the owner and close only what they say: nilo processes:list gives the command for each one.",
@@ -35,7 +33,6 @@
  "(sin campos)": "(no fields)",
  "(sin id)": "(no id)",
  "(sin stat)": "(no stat)",
- "- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id {0} --agent-id ID --claim-id UUID --delegation-id UUID": "- Before delivering, run it the way the audit will: nilo code:run:try --id {0} --agent-id ID --claim-id UUID --delegation-id UUID",
  "- Cambio propuesto: {0}": "- Proposed change: {0}",
  "- Casos borde: {0}": "- Edge cases: {0}",
  "- Causa: {0}": "- Cause: {0}",
@@ -628,5 +625,7 @@
  "- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`.": "- `extensions`: changes outside `write_paths`, from the terminal too: `[{ path, reason }]`.",
  "validación ejecutada por Nilo: {0}": "validation run by Nilo: {0}",
  "Mandan de la general a la concreta. Van enteras en tu encargo; si no te llegó alguna, nilo memory:show NOMBRE. Sus documentos puedes leerlos; no amplían tu alcance.": "They rule from general to concrete. They come whole in your assignment; if one did not arrive, nilo memory:show NAME. You may read their documents; they do not widen your scope.",
- "## Normas de lo que escribes": "## Norms of what you write"
+ "## Normas de lo que escribes": "## Norms of what you write",
+ "- Antes de entregar, córrelo como la auditoría, y los tipos y el estilo del proyecto: nilo code:run:try --checks --id {0} --agent-id ID --claim-id UUID --delegation-id UUID": "- Before delivering, run it as the audit will, with the project's types and style: nilo code:run:try --checks --id {0} --agent-id ID --claim-id UUID --delegation-id UUID",
+ "  Lo de `code:run:try`, si no cambiaste nada después, entra solo: no lo copies. Sin ello, declara al menos una prueba.": "  What `code:run:try` ran goes in by itself if you changed nothing afterwards: don't copy it. Without it, declare at least one test."
 }

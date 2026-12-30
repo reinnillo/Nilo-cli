@@ -2227,6 +2227,44 @@ test("code:run:try corre la aceptación como la auditoría sin registrar ronda n
   await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "aud-1", ...auditor }), /CODE-RUN-ACTOR-/);
 });
 
+// EN6 (1.8.4): quien trabaja en su propio proceso sólo puede lanzar órdenes de Nilo, y con ésta ve lo que lo va a juzgar.
+test("code:run:try --checks corre las validaciones registradas que aplican a lo que cambió la unit, y nada más", async (t) => {
+  const data = await fixture("probar-checks"); t.after(data.cleanup);
+  const id = (await startPersistedCodeRun({ project: data.root })).unit_id;
+  const actor = await actorBinding(data.root, id, "dev-1", "developer");
+  const claimPath = join(harnessPaths(data.root).claims, `${id}.json`);
+  await writeFile(claimPath, JSON.stringify({ ...JSON.parse(await readFile(claimPath, "utf8")), write_set: unidad().scope.write_paths }), "utf8");
+  await writeFile(join(data.root, "src/feature.mjs"), "export const feature = 1;\n", "utf8");
+  const configPath = harnessPaths(data.root).config;
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  config.quality.validations = [["suite", "unit", "src"], ["tipos", "typecheck", "src"], ["estilo", "lint", "."], ["web", "lint", "web"], ["compilar", "build", "src"]]
+    .map(([name, category, scope]) => ({ id: name, category, scope, command: `node --version ${name}` }));
+  await writeFile(configPath, JSON.stringify(config), "utf8");
+  const corridas = [];
+  const runCommand = async ({ command, tree }) => {
+    corridas.push(command); assert.equal(tree, null, "en la carpeta donde trabaja, no en una copia");
+    return { exit_code: command.endsWith("tipos") ? 2 : 0, stdout: "ok", stderr: command.endsWith("tipos") ? "TS2322: no es asignable" : "" };
+  };
+  const pide = (extra) => tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor, runCommand, ...extra });
+
+  const sola = await pide({});
+  assert.equal(sola.validations, undefined);
+  assert.equal(corridas.length, 1, "sin la opción, sólo la aceptación, como siempre");
+  const visto = await pide({ checks: true });
+  assert.equal(visto.exit_code, 0, "el exit code sigue siendo el de la aceptación");
+  assert.deepEqual(visto.validations.map(({ id: name, exit_code: code, judged }) => [name, code, judged]), [["suite", 0, undefined], ["tipos", 2, false], ["estilo", 0, false]]);
+  assert.match(visto.validations[1].output_tail, /TS2322/);
+  assert.deepEqual(visto.validations_skipped.map((entry) => entry.id), ["web"], "lo que no toca se dice y no corre; lo que nadie pide, ni se nombra");
+  assert.deepEqual((await readCodeRun(data.root, id)).acceptance_try.validations.map((entry) => entry.exit_code), [0, 2, 0], "queda en la ronda");
+  // Coincide con el juicio: las mismas que pide el riesgo, sin las que son sólo para quien desarrolla.
+  const { auditValidationPlan } = await import("#quality/audit-validations");
+  const juicio = await auditValidationPlan(data.root, config, [{ id, risk: "medium" }], { paths: ["src/feature.mjs"] });
+  assert.deepEqual(juicio.validations.map((entry) => entry.id), visto.validations.filter((entry) => entry.judged !== false).map((entry) => entry.id));
+  const entregado = await rawRecordDeveloperRound({ project: data.root, id, agentId: "dev-1", ...actor, response: { ...respuesta(["src/feature.mjs"]), direct_tests: [] } });
+  assert.deepEqual(entregado.rounds.at(-1).developer.response.direct_tests[0].validations, [{ id: "suite", exit_code: 0 }, { id: "tipos", exit_code: 2 }, { id: "estilo", exit_code: 0 }]);
+  await assert.rejects(tryAcceptance({ project: data.root, id, agentId: "intruso", ...actor, checks: true }), /CODE-RUN-/);
+});
+
 // EF1 (1.3.0): lo que el developer corrió con Nilo es evidencia de su entrega, si es la misma entrega.
 test("la ejecución de code:run:try entra en la entrega como verificada sólo si nada cambió después; las declaradas siguen sin verificar", async (t) => {
   const { roleBrief } = await import("#agents/briefs");

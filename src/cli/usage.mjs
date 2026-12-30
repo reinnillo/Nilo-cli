@@ -1024,10 +1024,12 @@ Uso:
     direct_tests (los declarados, no verificados; el de code:run:try sobre la misma entrega, verificado); debugger, rondas fallidas, clase, hipotesis y rangos de linea; ui-ux, lo
     mismo que el developer. Declara lo omitido y como pedirlo. Solo rutas, simbolos y rangos
     dentro de read/write de la unit; nunca contenido de ficheros. Usa el indice si ya existe (nilo index).
-  nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--project PATH]
+  nilo code:run:try --id ID --agent-id ID --claim-id ID --delegation-id ID [--checks] [--project PATH]
     Corre acceptance.test_command por el carril de la unit (el host), con el claim del developer y en su ronda
     abierta: exit code, cola de la salida, dónde leerla entera si falla (output_file) y deriva de dependencias. No registra la ronda: deja la ejecución en ella,
     y si code:run:develop entrega sin cambios desde entonces, entra como direct_test verificado por Nilo.
+    --checks corre además las validaciones registradas (quality:validation:list) que aplican a lo que cambió la unit: las del juicio
+    y las de tipos y estilo (con judged: false si el juicio no las corre).
   nilo code:run:develop --id ID --agent-id ID --claim-id ID --delegation-id ID [--model ID] --response PATH
     Entrega la ronda del developer. PATH es su respuesta en JSON: que cambio, la evidencia de cada comprobacion y sus riesgos.
   nilo code:run:recover --id ID --agent-id ID --claim-id ID --delegation-id ID --reason TEXT

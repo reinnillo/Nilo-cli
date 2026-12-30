@@ -17,6 +17,8 @@ import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#executio
 import { deliveryWeight } from "#execution/file-weight";
 import { grewHeavy, readStructureSettings } from "#quality/structure";
 import { listArchitectureContracts, protectedPathsFor } from "#quality/architecture";
+import { auditValidationPlan } from "#quality/audit-validations";
+import { readHarnessConfig } from "#install/install";
 import { getWorkItem, updateWorkItem } from "#work/work-items";
 import { readInitiativeTree } from "#work/unit-placement";
 import { releaseBlockClaim, releaseClaim, resumeClaim } from "#work/claims";
@@ -373,8 +375,13 @@ export async function readCodeRunLog(project = ".", id) {
  * su reserva tenía al correrla: si la entrega llega sin cambios desde entonces,
  * `code:run:develop` la incorpora como `direct_test` verificado por el arnés y
  * el developer no la copia a mano. Sólo cuenta la última de la ronda.
+ *
+ * Con `checks` corre además las validaciones que el proyecto registró y que
+ * aplican a lo que la unit cambió (EN6, 1.8.4): las del juicio, y sus tipos y su
+ * estilo. Un agente en su propio proceso sólo puede lanzar órdenes de Nilo: ésta
+ * es su vía para saber antes de entregar lo que después lo juzga.
  */
-export async function tryAcceptance({ project = ".", id, agentId, claimId, delegationId, runCommand } = {}) {
+export async function tryAcceptance({ project = ".", id, agentId, claimId, delegationId, checks = false, runCommand } = {}) {
   const root = await resolveProject(project);
   const { item } = await getWorkItem(root, id);
   await requireRoundActor(harnessPaths(root), { unitId: id, agentId, role: item.assigned_role, claimId, delegationId, assignedRole: item.assigned_role });
@@ -384,20 +391,26 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
   const exitCode = acceptanceExitCode(command);
   const evidenceReason = command.visual_evidence?.reason;
   const stderr = [command.stderr, evidenceReason].filter(Boolean).join("\n");
-  const signature = await deliverySignature(root, document);
+  const { signature, changed } = await deliveryNow(root, document);
+  const plan = checks ? await auditValidationPlan(root, await readHarnessConfig(root), [item], { paths: changed.length ? changed : null, also: ["lint", "typecheck"] }) : null;
+  const validations = plan ? (await runAuditSuite({ root, unitId: id, validations: plan.validations, runCommand, claimId, owner: agentId }))
+    .map((entry) => ({ id: entry.id, category: entry.category, command: entry.command, exit_code: entry.exit_code,
+      ...(entry.exit_code === 0 ? {} : { output_tail: tailOf(entry.stderr) || tailOf(entry.stdout) || null, ...outputOf(entry) }),
+      ...(plan.validations.find((value) => value.id === entry.id).beyond_audit ? { judged: false } : {}) })) : null;
   await mutateRun(root, id, async ({ document: current }) => {
     // Si la ronda avanzó mientras corría, la ejecución ya no es de la ronda abierta.
     if (current.state !== "DEVELOPING" || current.round !== document.round) return current;
     current.acceptance_try = { round: document.round, agent_id: agentId, command: redactSecrets(String(command.command ?? "")), exit_code: exitCode,
       stdout: clip(redactSecrets(command.stdout ?? "")), stderr: clip(redactSecrets(stderr)), ...outputOf(command), ran_at: new Date().toISOString(),
       ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
-      candidate_sha256: signature };
+      ...(validations ? { validations } : {}), candidate_sha256: signature };
     return current;
   });
   return { schema_version: "2.0.0", work_item_id: id, round: document.round, command: command.command, exit_code: exitCode,
     ...(command.visual_evidence ? { process_exit_code: command.exit_code, visual_evidence: command.visual_evidence } : {}),
     output_tail: tailOf(stderr) || tailOf(command.stdout) || null, ...outputOf(command), duration_ms: command.duration_ms ?? null,
     dependency_drift: command.dependency_drift ?? [],
+    ...(validations ? { validations, ...(plan.skipped.length ? { validations_skipped: plan.skipped.map(({ id: skipped, reason }) => ({ id: skipped, reason })) } : {}) } : {}),
     note: t("no registra la ronda ni certifica: la auditoría vuelve a ejecutar la aceptación. Si entregas sin cambiar nada más, ",
       "esta ejecución entra en tu entrega como prueba verificada por Nilo. Sin árbol aislado no se compara el fallo con la base") };
 }
@@ -405,10 +418,10 @@ export async function tryAcceptance({ project = ".", id, agentId, claimId, deleg
 /** Dónde está entera la salida de un comando y si lo que se guarda de ella está recortado (AM3, 1.8.2). */
 const outputOf = (command) => ({ ...(command.output_truncated ? { output_truncated: true } : {}), ...(command.output_file ? { output_file: command.output_file } : {}) });
 
-/** La huella de lo que la reserva de la unit tiene ahora: la identidad que tendría la entrega. */
-async function deliverySignature(root, document) {
+/** Lo que la reserva de la unit tiene ahora: qué cambió, y la huella que tendría la entrega. */
+async function deliveryNow(root, document) {
   const { diff } = await measureDelivery(root, document, document.unit.scope);
-  return sha256(await developerCandidate(root, diff));
+  return { signature: sha256(await developerCandidate(root, diff)), changed: diff.changed_paths ?? [] };
 }
 
 /**
@@ -420,6 +433,7 @@ function verifiedTry(document, candidate) {
   if (!attempt || attempt.round !== document.round || attempt.candidate_sha256 !== sha256(candidate)) return null;
   return { command: attempt.command, exit_code: attempt.exit_code, stdout: attempt.stdout, stderr: attempt.stderr, ...outputOf(attempt),
     ...(attempt.visual_evidence ? { process_exit_code: attempt.process_exit_code, visual_evidence: attempt.visual_evidence } : {}),
+    ...(attempt.validations ? { validations: attempt.validations.map(({ id, exit_code: code }) => ({ id, exit_code: code })) } : {}),
     result_status: attempt.exit_code === 0 ? "PASS" : "FAIL", source: "code:run:try", verified_by_harness: true, ran_at: attempt.ran_at };
 }
 
@@ -688,7 +702,7 @@ function renderPrompt(document, context) {
     t`- Comando de aceptación: ${unit.acceptance.test_command}`,
     ...(unit.acceptance.visual_evidence ? [t`- Evidencia visual del comando: ${unit.acceptance.visual_evidence} (capturas, consola y peticiones fallidas para el auditor)`] : []),
     // #78: lo que vería la auditoría, antes de entregar.
-    t`- Antes de entregar, córrelo como lo correrá la auditoría: nilo code:run:try --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
+    t`- Antes de entregar, córrelo como la auditoría, y los tipos y el estilo del proyecto: nilo code:run:try --checks --id ${unit.id} --agent-id ID --claim-id UUID --delegation-id UUID`,
     // Se juzga al entregarse y se commitea cuando pasa (8.1.0, #84; VF2, 1.7.0).
     ...(context.block ? ["", t("## Bloque"),
       t`- Del bloque ${context.block.ref}: tu entrega se juzga al llegar y Nilo la commitea con su PASS.`,
@@ -701,8 +715,7 @@ function renderPrompt(document, context) {
     t("- `extensions`: lo cambiado fuera de `write_paths`, también por terminal: `[{ path, reason }]`."),
     t("- `assumptions`: supuestos tomados; lista vacía si no tomaste ninguno."),
     t("- `direct_tests`: los comandos que ejecutaste además de la aceptación, con `command`, `exit_code`, `stdout` y `stderr` reales."),
-    t`  Si corriste \`nilo code:run:try --id ${unit.id}\` y no cambiaste nada después, esa ejecución entra sola como verificada por Nilo:`,
-    t("  no la copies. Sin ella, declara al menos una prueba."),
+    t("  Lo de `code:run:try`, si no cambiaste nada después, entra solo: no lo copies. Sin ello, declara al menos una prueba."),
   );
   if (context.previous) {
     lines.push(
