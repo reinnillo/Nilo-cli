@@ -1,5 +1,46 @@
 # Notas de release
 
+## 1.8.5
+
+Tus claves no salen de su sitio, aprobar trabajo desde el chat funciona aunque tu proyecto tenga certificados, y ningún cierre se pierde.
+
+**Tus claves**
+
+- **Una clave privada no se copia dentro de Nilo.** En un proyecto sin git, Nilo guardaba los `.key` y los `.pem` como si fueran
+  código; con git, también podían quedar en lo que se guarda de una entrega reprobada. Ya no.
+- **Un certificado público no es una clave.** Si el nombre no basta, Nilo mira dentro: el certificado se ve y se guarda, y la clave
+  privada sigue tapada. Por eso aprobar trabajo desde el chat deja de fallar por un certificado.
+- **Una clave que imprime una orden queda tapada en los registros de Nilo.** Vale para tus pruebas, para lo que dicen los agentes que
+  trabajan aparte y para la salida de una publicación. Quien corrió la orden la sigue viendo entera.
+
+**Que el trabajo no se quede a medias**
+
+- **Si un agente acaba justo cuando Nilo está ocupado, su cierre queda apuntado** y se termina en cuanto se puede. Antes se perdía, y
+  la tarea seguía tomada sin que nadie la llevara.
+- **Nilo reconoce sus propios ficheros en cualquier idioma.** Ya no dice que están mal porque los escribió en español y ahora lo miras
+  en inglés, y actualizar no los reescribe por eso. Lo que alguien cambió a mano se sigue viendo.
+- **En el chat, lo que sólo se arregla fuera de él te lo dice a ti,** en vez de mandar al agente una orden que allí falla.
+
+**Al actualizar**
+
+- **Se borran las copias de claves que versiones anteriores dejaron en `.Nilo/`,** y se tapan las que hubiera en sus registros. Tus
+  ficheros no se tocan.
+- **Si compartiste la carpeta de un proyecto que tenía claves dentro, cámbialas:** Nilo limpia lo suyo, no las copias que ya salieron.
+
+**In English:** private keys are no longer copied inside Nilo, and a public certificate is no longer mistaken for one, so approving work
+from the chat stops failing because of it. A key printed by a command is masked in Nilo's records. When an agent finishes while Nilo is
+busy, its closing is written down and completed later instead of being lost. Nilo recognizes its own files in any language, and in the
+chat, what can only be fixed outside is told to you, not to the agent. Updating deletes the copies of keys that earlier versions left in
+`.Nilo/` and masks those in its records; if you shared a project folder that held keys, change them.
+
+Límites: se ha probado con las pruebas automáticas en Windows y, buena parte de lo nuevo, también en Linux, sin un trabajo real con
+cuentas de Claude o Codex; en macOS no se ha probado. Nilo tapa las claves que sabe reconocer, no cualquier texto secreto. El registro
+que un servicio publicado sigue escribiendo mientras funciona es suyo, y ahí Nilo no tapa nada. En el Linux donde se probó, el permiso
+para subir cambios con `git push` desde el chat sigue sin salir, como en las versiones anteriores.
+
+Actualiza con `nilo update`, que pone al día tus proyectos. Esta versión no trae instalador nuevo: si empiezas de cero en
+Windows sin terminal, usa el de 1.3.0 y después `nilo update --apply`.
+
 ## 1.8.4
 
 Los agentes dejan de esperar, de arrancar en vano y de quedarse a medias, y el trabajo se juzga con pruebas que corrieron de verdad.
