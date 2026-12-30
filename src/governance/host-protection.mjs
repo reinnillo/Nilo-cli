@@ -22,7 +22,7 @@ import { p, t } from "#core/texts";
 // Sin distinguir mayúsculas: en Windows y macOS `.Claude/Settings.json` es el mismo fichero.
 const PROTECTED = [
   /(^|\/)\.claude\/settings[^/]*\.json$/i, /(^|\/)\.claude\/hooks(\/|$)/i, /(^|\/)\.claude\/agents\/nilo-[^/]+\.md$/i,
-  /(^|\/)\.codex\/(hooks\.json|config\.toml)$/i, /(^|\/)\.codex\/hooks(\/|$)/i, /(^|\/)\.mcp\.json$/i, /(^|\/)\.git\/(hooks(\/|$)|config(\.worktree)?$)/i,
+  /(^|\/)\.codex\/(hooks\.json|config\.toml)$/i, /(^|\/)\.codex\/(hooks|rules)(\/|$)/i, /(^|\/)\.mcp\.json$/i, /(^|\/)\.git\/(hooks(\/|$)|config(\.worktree)?$)/i,
 ];
 
 export const isHostProtection = (path) => PROTECTED.some((pattern) => pattern.test(path));
@@ -54,7 +54,9 @@ async function meaning(root, path) {
 }
 
 const FILES = [".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json", ".codex/config.toml", ".mcp.json", ".git/config"];
-const FOLDERS = [".claude/hooks", ".codex/hooks", ".git/hooks"];
+const FOLDERS = [".claude/hooks", ".codex/hooks", ".codex/rules", ".git/hooks"];
+/** Desde 1.8.6 (CD3). Una huella anterior no la miraba: lo que ya hubiera ahí se toma como estaba, no como un cambio. */
+const LATER_FOLDER = ".codex/rules";
 
 /** La huella de cada fichero de protección que existe en el proyecto. */
 async function fingerprints(root) {
@@ -80,12 +82,13 @@ async function update(root, env, change) {
 
 function compare(record, now, seen) {
   const at = new Date().toISOString();
-  const changes = [...new Set([...Object.keys(record.files), ...Object.keys(now)])].filter((path) => record.files[path] !== now[path]).sort()
+  const unseen = (path) => !record.folders?.includes(LATER_FOLDER) && path.startsWith(`${LATER_FOLDER}/`);
+  const changes = [...new Set([...Object.keys(record.files), ...Object.keys(now)])].filter((path) => record.files[path] !== now[path] && !unseen(path)).sort()
     .map((path) => ({ path, change: !now[path] ? "borrado" : record.files[path] ? "cambiado" : "nuevo", seen_at: at, ...(record.edits?.[path] ? { session: record.edits[path] } : { seen }) }));
   // Un mismo fichero que vuelve a cambiar no se avisa dos veces; que cambie por fuera pesa más que la edición de la sesión.
   const kept = record.changes.filter((entry) => !changes.some((change) => change.path === entry.path && (change.seen || entry.session)));
   const fresh = changes.filter((change) => !kept.some((entry) => entry.path === change.path));
-  return { record: { ...record, files: now, edits: {}, changes: [...kept, ...fresh] }, result: fresh };
+  return { record: { ...record, files: now, folders: FOLDERS, edits: {}, changes: [...kept, ...fresh] }, result: fresh };
 }
 
 /**
@@ -94,7 +97,7 @@ function compare(record, now, seen) {
  */
 export async function checkProtection(root, { seen, env = process.env } = {}) {
   const now = await fingerprints(root);
-  return update(root, env, (record) => (record ? compare(record, now, seen) : { record: { project: root, files: now, edits: {}, changes: [] }, result: [] }));
+  return update(root, env, (record) => (record ? compare(record, now, seen) : { record: { project: root, files: now, folders: FOLDERS, edits: {}, changes: [] }, result: [] }));
 }
 
 /** La sesión principal va a editar `path`, que puede: su cambio se cuenta como suyo y no como venido de fuera. */
@@ -110,14 +113,28 @@ export async function changingProtection(root, write, { env = process.env } = {}
   await checkProtection(root, { seen: t("antes de que Nilo escribiera los suyos"), env });
   const result = await write();
   const now = await fingerprints(root);
-  await update(root, env, (record) => ({ record: { ...record, project: root, files: now, edits: {}, changes: record?.changes ?? [] }, result: null }));
+  await update(root, env, (record) => ({ record: { ...record, project: root, files: now, folders: FOLDERS, edits: {}, changes: record?.changes ?? [] }, result: null }));
   return result;
+}
+
+/**
+ * Lo que revisa quien sólo mira: compara y dice lo que cambió. Desde el encierro de Codex no se puede apuntar fuera del
+ * proyecto (CD3, 1.8.6): entonces lo dice igual, y lo apuntará quien pueda.
+ */
+export async function reviewProtection(root, { seen, env = process.env } = {}) {
+  try { await checkProtection(root, { seen, env }); } catch (error) {
+    if (!["EPERM", "EACCES", "EROFS"].includes(error.code)) throw error;
+    const record = await readRecord(root, env);
+    const changes = record ? compare(record, await fingerprints(root), seen).record.changes : [];
+    return { outside: changes.filter((entry) => entry.seen), session: changes.filter((entry) => entry.session) };
+  }
+  return pendingProtection(root, { env });
 }
 
 /** El propietario da por bueno lo que hay. */
 export async function acceptProtection(root, { env = process.env } = {}) {
   const now = await fingerprints(root);
-  await update(root, env, () => ({ record: { project: root, files: now, edits: {}, changes: [] }, result: null }));
+  await update(root, env, () => ({ record: { project: root, files: now, folders: FOLDERS, edits: {}, changes: [] }, result: null }));
 }
 
 /** Lo que cambió y nadie dio por bueno: por fuera de Nilo (`outside`) y desde una sesión (`session`). */

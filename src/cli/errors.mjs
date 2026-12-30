@@ -16,7 +16,7 @@ export const EXIT_CODES = Object.freeze({ usage: 2, gate: 3, claim: 4, infrastru
 
 // Sólo códigos, que no se traducen: la clase de una frase la dice quien lanza el error (`core/error-class.mjs`).
 const CLAIM_ERROR = /CLAIM-CONFLICT|ACTOR-CLAIM-(?:MISMATCH|INACTIVE)|EXECUTION-CLAIM-IDENTITY-MISMATCH/;
-const INFRASTRUCTURE_ERROR = /\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE/;
+const INFRASTRUCTURE_ERROR = /\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|EADDRINUSE|ENOSPC)\b|INFRASTRUCTURE|CODEX-SANDBOX/;
 const GATE_ERROR = /AUTHORITY|GRANT-|APPROVAL|AUTHORIZ|FORBIDDEN|OWNER-|AUDITOR-|AUDIT-NO-CANDIDATE|EXECUTION-CLAIM-|HISTORY-AUDITOR|CONFIGURATION-REQUIRED|RELEASE-|SENSITIVE-|DRIFT/;
 
 function missingFlags(args) {
@@ -45,8 +45,14 @@ function fixFrom(message) {
   return command.join(" ");
 }
 
-export function describeCliError(error, args = []) {
-  const message = error instanceof Error ? error.message : String(error);
+/** Lo que el sistema niega a una orden de Nilo dentro del encierro de Codex, dicho con su salida (CD3, 1.8.6) y no con un `EPERM`. */
+function confined(error, env) {
+  if (!env.CODEX_THREAD_ID || !["EPERM", "EACCES", "EROFS"].includes(error?.code)) return null;
+  return t`CODEX-SANDBOX: el encierro de Codex no deja a esta orden de Nilo ${error.syscall ?? "?"}${error.path ? ` ${error.path}` : ""}. Lánzala sola, sin otra orden, tubería, redirección ni variable: así corre fuera del encierro. Si ya iba sola, el propietario tiene que confiar en este proyecto en Codex y abrir otra conversación (nilo doctor dice qué falta)`;
+}
+
+export function describeCliError(error, args = [], { env = process.env } = {}) {
+  const message = confined(error, env) ?? (error instanceof Error ? error.message : String(error));
   const missing = missingFlags(args);
   const klass = error?.errorClass === "usage" || (missing.length && !GATE_ERROR.test(message)) ? "usage"
     : error?.errorClass ?? (CLAIM_ERROR.test(message) ? "claim"
@@ -64,7 +70,7 @@ const personError = ({ message, missing, fix }, ui) => render([{ status: "fail",
 
 /** Frontera de la CLI: escribe el error en el modo pedido y fija el código de salida. */
 export function reportCliError(error, args = [], { stream = process.stderr, env = process.env } = {}) {
-  const report = describeCliError(error, args);
+  const report = describeCliError(error, args, { env });
   noteForImprove({ command: args[0], code: report.code }, { env });
   if (args.includes("--json-errors") || env.NILO_JSON_ERRORS === "1") {
     const { code, message, missing, fix } = report;

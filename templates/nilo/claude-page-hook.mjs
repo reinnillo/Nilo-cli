@@ -4,7 +4,7 @@
 // El manual del proyecto llega solo (ME5, 1.8.2): cuando la orden o el fichero de
 // esta herramienta lleva la señal de una nota, su página entra en la conversación
 // con el resultado. Corre en cada herramienta, así que no arranca la CLI: carga
-// src/agents/memory-touch.mjs del Nilo que lo generó, que es quien lo decide.
+// src/agents/{{NILO_MODULE}}.mjs del Nilo que lo generó, que es quien lo decide.
 //
 // Contrato del hook: JSON por stdin, JSON por stdout y SIEMPRE código 0. Nunca
 // decide sobre la herramienta; un fallo queda en .Nilo/runtime/hooks/errors.log.
@@ -39,8 +39,8 @@ try {
   // Este fichero vive en <proyecto>/.Nilo/hooks: trabaja sobre esa instalación, la
   // de la sesión, y no sobre su cwd, que sigue a cada `cd` del agente (P2, 12.2.0).
   const ROOT = {{NILO_ROOT}};
-  const module = new URL("../src/agents/memory-touch.mjs", pathToFileURL(String.raw`{{NILO_CLI}}`));
-  const { failure, ...response } = await (await import(module.href)).touchHook({ root: ROOT, input, env: process.env });
+  const module = new URL("../src/agents/{{NILO_MODULE}}.mjs", pathToFileURL(String.raw`{{NILO_CLI}}`));
+  const { failure, ...response } = await (await import(module.href)).{{NILO_CALL}}({ root: ROOT, input, env: process.env });
   if (failure) await logError(failure);
   if (Object.keys(response).length) process.stdout.write(JSON.stringify(response));
 } catch (error) { await logError(error); }

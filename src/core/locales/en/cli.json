@@ -40,6 +40,7 @@
  "CHAT-PROJECT: elige --allow o --deny": "CHAT-PROJECT: choose --allow or --deny",
  "CHAT-PROJECT: elige --secrets o --no-secrets": "CHAT-PROJECT: choose --secrets or --no-secrets",
  "CLAUDE.md y AGENTS.md los escribe init y los repone nilo upgrade --apply; el adaptador que escribía agents:sync nombraba roles y comandos retirados": "CLAUDE.md and AGENTS.md are written by init and restored by nilo upgrade --apply; the adapter that agents:sync wrote named removed roles and commands",
+ "CODEX-SANDBOX: el encierro de Codex no deja a esta orden de Nilo {0}{1}. Lánzala sola, sin otra orden, tubería, redirección ni variable: así corre fuera del encierro. Si ya iba sola, el propietario tiene que confiar en este proyecto en Codex y abrir otra conversación (nilo doctor dice qué falta)": "CODEX-SANDBOX: Codex's sandbox does not let this Nilo command {0}{1}. Run it on its own, with no other command, pipe, redirection or variable: that way it runs outside the sandbox. If it was already on its own, the owner has to trust this project in Codex and open another conversation (nilo doctor says what is missing)",
  "CREADO": "CREATED",
  "CREARIA": "WOULD CREATE",
  "Cada agente va a la que tiene más margen en ese momento, y cada encargo guarda por qué.": "Each agent goes to the one with the most headroom at that moment, and each assignment records why.",

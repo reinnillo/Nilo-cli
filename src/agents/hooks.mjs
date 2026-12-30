@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { p, t } from "#core/texts";
 import { DELICATE_FILTER, SECRET_READ_RULES } from "#governance/delicate-actions";
 import { PROTECTION_COMMANDS, changingProtection } from "#governance/host-protection";
@@ -9,6 +9,7 @@ import { readJson, writeJsonAtomic } from "#core/json";
 import { mergeGitignore } from "#core/files";
 import { withLock } from "#core/lock";
 import { VERSION } from "#core/version";
+import { CODEX_RULES, codexRules } from "#agents/codex-rules";
 import { CODEX_SETTINGS, codexSettingValues, codexWrites, hasNiloSettings, withCodexSettings } from "#agents/codex-config";
 import { DELEGATE_ROLE_IDS, EXTERNAL_ENV, RETIRED_ROLE_IDS, ROLE_AGENT_ENV, providerRoleProfile } from "#agents/roles";
 import { nativeProfilePath, nativeProfilesPlan, removeNativeProfiles, syncNativeProfiles } from "#agents/native-profiles";
@@ -47,7 +48,7 @@ const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_F
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
 /** La que pusieron versiones anteriores y ya cubre `*.key` (SE1, 1.8.5): se quita con las de Nilo. */
 const RETIRED_DENY = "Read(**/sesion.key)";
-const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
+const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage|after)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
  * Qué se reancla y qué se vigila.
@@ -90,7 +91,8 @@ const HOOKS = Object.freeze([
   // El manual llega solo al ejecutar una orden o tocar un fichero (ME5, 1.8.2). Lo que dan estos dos eventos entra con el
   // resultado de la herramienta; en Codex va tras ella porque hasta 0.159 su PreToolUse sólo sabía denegar.
   { event: "PreToolUse", handler: "page", matcher: `${SHELL_MATCHER}|Edit|Write|NotebookEdit|Read`, providers: CLAUDE },
-  { event: "PostToolUse", handler: "page", matcher: "apply_patch|Bash", providers: CODEX },
+  // Y, si el encierro de Codex frenó a git, cómo pedir permiso (CD3, 1.8.6).
+  { event: "PostToolUse", handler: "codexAfter", matcher: "apply_patch|Bash", providers: CODEX },
   // Cuando un subagente devuelve (S2, 9.0.0): el estado que cambió mientras trabajaba
   // llega al orchestrator a mitad del turno. Es el único evento que inyecta en la
   // sesión padre al volver un subagente: el contexto de SubagentStop va al subagente.
@@ -157,7 +159,7 @@ const HOOK_GUARANTEES = Object.freeze({
   limit: { handlers: ["failure", "codexUsage"], description: t("cupo agotado de la sesión anotado en su cuenta, con la hora a la que vuelve") },
   claim: { handlers: ["claim"], description: t("claim ligado al agent_id del subagente que lo toma") },
   memory: { handlers: ["memory"], description: t("la nota que el agente guarda con sus herramientas pasa a la memoria del proyecto") },
-  manual: { handlers: ["page"], description: t("páginas del manual que llegan solas al ejecutar una orden o tocar un fichero") },
+  manual: { handlers: ["page", "codexAfter"], description: t("páginas del manual que llegan solas al ejecutar una orden o tocar un fichero") },
   credentials: { handlers: ["credentials"], description: t("credenciales completadas desde el claim de quien llama") },
   write: { handlers: ["write", "codexTool"], description: t("write gate de reservas (sólo deniega; permitir lo decide el host)") },
   git: { handlers: ["git", "codexTool"], description: t("identidad Git antes de commit, push y gh, y en el run de un rol, Git que muta") },
@@ -202,7 +204,8 @@ export const HANDLERS = Object.freeze({
   claim: { file: "claude-claim-hook.mjs", template: "claude-claim-hook.mjs", timeout: 30 },
   memory: { file: "claude-memory-hook.mjs", template: "claude-cli-hook.mjs", command: "memory:hook", match: "(^|[\\\\/])\\.Nilo[\\\\/]memory[\\\\/][^\\\\/]+\\.md$", timeout: 30 },
   // Corre en cada herramienta: decide en su propio proceso, sin arrancar la CLI.
-  page: { file: "claude-page-hook.mjs", template: "claude-page-hook.mjs", timeout: 10 },
+  page: { file: "claude-page-hook.mjs", template: "claude-page-hook.mjs", module: "memory-touch", call: "touchHook", timeout: 10 },
+  codexAfter: { file: "codex-after-hook.mjs", template: "claude-page-hook.mjs", module: "codex-after", call: "afterTool", timeout: 10 },
   // Stop calcula next: el margen del reanclaje.
   autonomy: { file: "claude-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
   codexAutonomy: { file: "codex-autonomy-hook.mjs", template: "claude-cli-hook.mjs", command: "autonomy:hook", timeout: Math.ceil(NEXT_TIME_BUDGET_MS / 1000) + 5, orchestration: true },
@@ -500,7 +503,7 @@ function integrationPaths(root) {
   const { harness, agents } = harnessPaths(root);
   return { hooks: join(harness, "hooks"), local: join(root, ".claude", "settings.local.json"),
     shared: join(root, ".claude", "settings.json"), mcp: join(root, ".mcp.json"),
-    codexHooks: join(root, ".codex", "hooks.json"), codexConfig: join(root, ".codex", "config.toml"),
+    codexHooks: join(root, ".codex", "hooks.json"), codexConfig: join(root, ".codex", "config.toml"), codexRules: join(root, ...CODEX_RULES.split("/")),
     record: join(agents, "integration.json"), previousStatusline: join(agents, "statusline-previous.json"),
     previousSession: join(agents, "session-model-previous.json") };
 }
@@ -511,7 +514,7 @@ export async function agentIntegrationFiles(project) {
   const paths = integrationPaths(root);
   const handlers = await renderHandlers(root);
   return [...new Set([
-    paths.local, paths.shared, paths.mcp, paths.codexHooks, paths.codexConfig, paths.record,
+    paths.local, paths.shared, paths.mcp, paths.codexHooks, paths.codexConfig, paths.codexRules, paths.record,
     paths.previousStatusline, paths.previousSession,
     ...Object.values(handlers).map((entry) => entry.path),
     ...DELEGATE_ROLE_IDS.map((role) => nativeProfilePath(root, role)),
@@ -520,6 +523,8 @@ export async function agentIntegrationFiles(project) {
 
 /** Los hooks de Codex llevan rutas de esta máquina, como la configuración local de Claude Code. */
 const CODEX_HOOKS_GITIGNORE = "/.codex/hooks.json";
+/** Y sus reglas dejan pasar a Nilo en esta máquina: quien clone el proyecto decide en la suya. */
+const CODEX_RULES_GITIGNORE = `/${CODEX_RULES}`;
 
 /** Lo que Codex exige antes de cargar los hooks de un proyecto: es una frontera de seguridad del propietario. */
 export const CODEX_TRUST = t("Codex sólo carga estos hooks en un proyecto de confianza y después de aprobarlos una vez en /hooks; ",
@@ -560,7 +565,7 @@ async function renderHandlers(root) {
   for (const [name, definition] of Object.entries(HANDLERS)) {
     const template = await readFile(new URL(`../../templates/nilo/${definition.template}`, import.meta.url), "utf8");
     handlers[name] = { path: join(hooks, definition.file),
-      content: template.replaceAll("{{NILO_ROOT}}", () => SESSION_ROOT).replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
+      content: template.replaceAll("{{NILO_ROOT}}", () => SESSION_ROOT).replaceAll("{{NILO_CLI}}", cliEntry()).replaceAll("{{NILO_COMMAND}}", definition.command ?? "").replaceAll("{{NILO_MODULE}}", definition.module ?? "").replaceAll("{{NILO_CALL}}", definition.call ?? "").replaceAll("{{NILO_ARGS}}", JSON.stringify(definition.args ?? [])).replaceAll("{{NILO_MATCH}}", () => definition.match ?? "").replaceAll("{{NILO_MATCH_AGENT}}", () => definition.matchAgent ?? definition.match ?? "")
         .replaceAll("{{NEXT_TIME_BUDGET_MS}}", String(NEXT_TIME_BUDGET_MS))
         .replaceAll("{{NILO_ORCHESTRATION}}", String(definition.orchestration === true)).replaceAll("{{NILO_EXTERNAL_ENV}}", EXTERNAL_ENV).replaceAll("{{NILO_ROLE_AGENT_ENV}}", ROLE_AGENT_ENV).replaceAll("{{NILO_HOOKS_FROM}}", HOOKS_FROM_ENV) };
   }
@@ -647,6 +652,7 @@ export async function agentIntegrationStatus(project = ".") {
     const present = matchingHookSlots(codexHooks, entry.event, expected).length > 0;
     if (!present) return { status: "stale", detail: t`el hook ${entry.event} de Codex falta o tiene un comando o un plazo desactualizado`, command: fix };
   }
+  if ((await readText(paths.codexRules)) !== codexRules()) return { status: "stale", detail: t`las reglas de Codex (${CODEX_RULES}) faltan o no son las de esta versión`, command: fix };
   // Los de Claude Code igual (1.3.0): uno escrito como línea de shell no corre en PowerShell.
   for (const entry of hooksFor("claude")) {
     const expected = hookEntry("claude", entry, join(paths.hooks, HANDLERS[entry.handler].file), record.runtime);
@@ -758,7 +764,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     statusline: { replaced: Boolean(previous), restore: "nilo agents:integration --remove --apply" },
     session: { ...sessionModelSettings(modelProfile), profile: modelProfile.profile, replaced: replaced(Object.keys(sessionModelSettings(modelProfile))) },
     memory: { directory: MEMORY_DIRECTORY, index: `${MEMORY_DIRECTORY}/${MEMORY_INDEX}`, replaced: replaced(Object.keys(memorySettings(root))) },
-    codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml",
+    codex: { hooks: ".codex/hooks.json", config: ".codex/config.toml", rules: CODEX_RULES,
       events: codexEvents.map(({ event, matcher }) => (matcher ? { event, matcher } : { event })),
       preserved_hooks: Object.fromEntries(codexEvents.map(({ event }) => [event, withoutNiloHooks(codexCurrent.hooks)[event]?.length ?? 0])),
       settings: CODEX_SETTINGS.map(({ table, key, value }) => `[${table}] ${key} = ${value}`), trust: CODEX_TRUST },
@@ -780,6 +786,8 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
     await mkdir(dirname(paths.codexHooks), { recursive: true });
     await writeJsonAtomic(paths.codexHooks, codexHooks);
     if (codexConfig.changed) await writeFile(paths.codexConfig, codexConfig.text, "utf8");
+    await mkdir(dirname(paths.codexRules), { recursive: true });
+    await writeFile(paths.codexRules, codexRules(), "utf8");
     if (cleanedShared && result.shared_settings.nilo_entries_removed) {
       if (Object.keys(cleanedShared).length) await writeJsonAtomic(paths.shared, cleanedShared);
       else await rm(paths.shared, { force: true });
@@ -792,7 +800,7 @@ export async function syncAgentIntegration({ project = ".", apply = false } = {}
       } else await rm(paths.previousSession, { force: true });
     }
     // Lleva rutas de esta máquina: nunca va al repositorio.
-    await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE]);
+    await mergeGitignore(root, [LOCAL_SETTINGS_GITIGNORE, CODEX_HOOKS_GITIGNORE, CODEX_RULES_GITIGNORE]);
     await writeJsonAtomic(paths.record, { version: VERSION, cli: cliEntry(), runtime: process.execPath, root, machine: await thisMachine(), settings: result.settings, written: writes, written_at: new Date().toISOString(), ...(pending ? { moved: pending } : {}) });
   });
   return result;
@@ -849,6 +857,9 @@ export async function removeAgentIntegration({ project = ".", apply = false } = 
       if (!Object.keys(hooks).length) delete rest.hooks;
       if (Object.keys(rest).length) await writeJsonAtomic(paths.codexHooks, rest); else await rm(paths.codexHooks, { force: true });
     }
+    await rm(paths.codexRules, { force: true });
+    // Su carpeta puede llevar reglas del propietario: sólo se va vacía.
+    await rmdir(dirname(paths.codexRules)).catch((error) => { if (!["ENOENT", "ENOTEMPTY", "EEXIST", "EPERM"].includes(error.code)) throw error; });
     if (codexConfig !== null) {
       const keys = managedKeys(codexWrites(), written.codex);
       const cleaned = withCodexSettings(codexConfig, removedSettings({ current: codexSettingValues(codexConfig, keys), written: written.codex, saved: saved.codex }));

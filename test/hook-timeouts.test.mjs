@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { HANDLERS, HOST_EVENTS, agentIntegrationStatus, codexProtectionSlots, hooksFor, syncAgentIntegration } from "#agents/hooks";
+import { HANDLERS, HOST_EVENTS, agentIntegrationStatus, hooksFor, installedCodexHooks, syncAgentIntegration } from "#agents/hooks";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { liveLeases, takeLease } from "#agents/relay-state";
 
@@ -56,7 +56,7 @@ test("CX1: ningún hook instalado pide más de lo que su host deja a ese evento;
     }
   }
   // Exactamente el máximo: Codex calcula con el plazo recortado la huella que se aprueba en /hooks, y otro valor obligaría a aprobar de nuevo.
-  assert.deepEqual(codex, { "SessionStart codex-session-hook.mjs": 30, "PreToolUse codex-tool-gate.mjs": 30, "PostToolUse claude-claim-hook.mjs": 30, "PostToolUse claude-page-hook.mjs": 10,
+  assert.deepEqual(codex, { "SessionStart codex-session-hook.mjs": 30, "PreToolUse codex-tool-gate.mjs": 30, "PostToolUse claude-claim-hook.mjs": 30, "PostToolUse codex-after-hook.mjs": 10,
     "UserPromptSubmit codex-autonomy-hook.mjs": 15, "Stop codex-autonomy-hook.mjs": 15, "Stop codex-usage-hook.mjs": 30,
     "SessionEnd codex-autonomy-hook.mjs": CODEX_SESSION_END_SECONDS });
   for (const event of ["UserPromptSubmit", "Stop", "SessionEnd"]) assert.equal(claude[`${event} claude-autonomy-hook.mjs`], 15, `Claude Code ${event}`);
@@ -65,7 +65,7 @@ test("CX1: ningún hook instalado pide más de lo que su host deja a ese evento;
 test("CX1: una instalación con el plazo anterior sale desfasada y la integración la corrige sin tocar lo ajeno", async (t) => {
   const data = await fixture(t);
   assert.deepEqual(await agentIntegrationStatus(data.root), { status: "current" }, "el estado espera el mismo plazo que escribe el generador");
-  assert.equal((await codexProtectionSlots(data.root)).status, "present");
+  assert.equal((await installedCodexHooks(data.root)).status, "present");
   const document = await json(data.codexHooks);
   document.hooks.SessionEnd[0].hooks[0].timeout = 15;
   const own = { hooks: [{ type: "command", command: "mi-hook", timeout: 2 }] };

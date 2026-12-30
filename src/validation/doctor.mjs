@@ -13,7 +13,7 @@ import { instructionBlockRange, managedContentMatches } from "#install/install";
 import { agentIntegrationStatus } from "#agents/hooks";
 import { reachableRemedy } from "#governance/project-guards";
 import { agentReach } from "#governance/agent-reach";
-import { PROTECTION_REMEDY, checkProtection, describeProtection, pendingProtection } from "#governance/host-protection";
+import { PROTECTION_REMEDY, describeProtection, reviewProtection } from "#governance/host-protection";
 import { minimumFreeMemory } from "#agents/admission";
 import { agentAccounts } from "#agents/agent-accounts";
 import { observeHookTrust } from "#agents/hook-trust";
@@ -226,8 +226,7 @@ export async function doctor(project = ".", { probe = false, reprove = reproveAu
   }
   // Si alguien cambió por fuera los permisos y hooks que vigilan a los agentes (PX2, 1.8.0).
   if (await exists(configPath)) {
-    await checkProtection(root, { seen: t("al revisar la instalación") });
-    const { outside, session } = await pendingProtection(root);
+    const { outside, session } = await reviewProtection(root, { seen: t("al revisar la instalación") });
     checks.push(outside.length ? { id: "agent-protection", status: "WARN", detail: t`cambió por fuera de Nilo lo que vigila a los agentes: ${describeProtection(outside)}. Si lo reconoces, la orden lo da por bueno; si no, devuélvelo`, command: PROTECTION_REMEDY }
       : { id: "agent-protection", status: "PASS", detail: session.length ? t`lo cambió una sesión tuya, no un agente: ${describeProtection(session)}` : t("nadie cambió por fuera los permisos ni los hooks que vigilan a los agentes") });
   }

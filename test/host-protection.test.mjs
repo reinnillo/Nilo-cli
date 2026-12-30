@@ -23,7 +23,7 @@ import { writeDecision } from "#work/reservations";
  * edición, el gate se lo niega; por la terminal, se ve al terminar y se avisa.
  */
 
-const GUARDED = [".claude/settings.local.json", ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", ".git/hooks/pre-push",
+const GUARDED = [".claude/settings.local.json", ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", ".codex/rules/nilo.rules", ".git/hooks/pre-push",
   ".claude/hooks/mio.mjs", ".mcp.json", ".git/config", ".claude/agents/nilo-auditor.md", "apps/web/.git/hooks/pre-commit", ".Claude/Settings.json"];
 
 async function proyecto(t) {

@@ -410,6 +410,23 @@ conversación que ningún hook abrió lo dice en su primera orden de Nilo, una v
 (`NILO-CODEX-UNPROTECTED`). En Windows el hook usa `commandWindows` con
 el operador `&` de PowerShell; hasta 20.x el comando genérico fallaba allí.
 
+### El encierro de Codex
+
+En su modo normal Codex sólo deja escribir en la carpeta del proyecto, y ni
+siquiera en `.git` o `.codex`. Nilo guarda fuera lo que es del equipo
+(`~/.nilo`), así que `.codex/rules/nilo.rules` deja pasar sus órdenes, igual que
+`Bash(nilo:*)` en Claude Code. Sólo vale para una orden de Nilo suelta: unida a
+otra, con una tubería, una redirección o una variable, corre encerrada entera, y
+si el sistema le niega algo lo dice (`CODEX-SANDBOX`). Como en Claude Code,
+también corre fuera lo que esa orden ejecuta: las pruebas de una unit o de un
+bloque, el Docker del proyecto, las pruebas del sistema publicado y el
+despliegue, cada una con sus propias comprobaciones y permisos.
+
+Guardar en git no lleva regla: una de tipo `prompt` pregunta y aun con el sí corre
+la orden encerrada, y con la aprobación en `never` la rechaza. Cuando el encierro
+frena a git, el hook le dice al modelo que repita la orden pidiendo salir
+(`require_escalated`), y es Codex quien se lo pregunta al propietario.
+
 ## Agentes de otro proveedor (21.2.0)
 
 Un subagente es siempre del proveedor de la sesión: lo crea el host con su

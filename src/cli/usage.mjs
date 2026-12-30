@@ -51,7 +51,8 @@ Uso:
     Para Codex escribe .codex/hooks.json (autonomia y apertura de sesion; va al .gitignore) y, en
     .codex/config.toml, [features] default_mode_request_user_input = true y [shell_environment_policy.set]
     NILO_PROVIDER = "codex", sin tocar lo ajeno. Codex los carga en un proyecto de confianza y tras aprobarlos
-    en /hooks (otra vez si cambian). En Codex el PreToolUse protege escritura y Git; la identidad y credenciales
+    en /hooks (otra vez si cambian). .codex/rules/nilo.rules (tambien en el .gitignore) deja correr las ordenes de
+    Nilo fuera del encierro de Codex, como en Claude Code. En Codex el PreToolUse protege escritura y Git; la identidad y credenciales
     de un run de rol salen de su entorno. No hay reanclaje por turno ni registro equivalente de subagentes.
   nilo agents:hooks:sync [--project PATH] [--apply]
     Alias de agents:integration.
