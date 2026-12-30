@@ -652,7 +652,8 @@ Uso:
     Queda REMOVED con su constancia (removal: razón, agente, estado, run), sale del árbol (un bloque vacío desaparece) y se
     conserva en .Nilo/work/history con su run, hallazgos e historia; su número no se reutiliza. Un run abierto se cierra
     FAILED (unit-remove) y la reserva se suelta; las rutas de la reserva con cambios sin commitear se listan y no se
-    revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED): lo que sobre va en otra unit. Tampoco una que algo
+    revierten. Una unit entregada no se retira (WORK-REMOVE-DELIVERED), salvo que su entrega se deshiciera y el proyecto
+    esté como antes de ella; el rechazo nombra lo que queda. Tampoco una que algo
     sostiene: unit abierta que depende de ella, hallazgo o seguimiento abierto que la nombra, pregunta pendiente del
     Human-Gate que la nombra en affects (o sobre toda la initiative, si es su última unit), claim vivo o delegación
     PREPARED o DISPATCHED. WORK-REMOVE-REFERENCED lista cada una con su remedio; nada se quita en cascada.

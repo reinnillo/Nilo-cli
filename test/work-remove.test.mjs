@@ -1,24 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { harnessPaths } from "#core/paths";
+import { harnessPaths, resolveProject } from "#core/paths";
 import { getWorkItem, listWorkItems, updateWorkItem } from "#work/work-items";
 import { recoverClaims } from "#work/claims";
-import { completeUnitDelegations } from "#agents/delegation-store";
+import { completeUnitDelegations, listDelegations } from "#agents/delegation-store";
+import { applyInstallPlan, buildInstallPlan } from "#install/install";
+import { scmFor } from "#core/scm";
+import { commitSnapshot } from "#core/snapshot";
+import { newBlockRunId, writeBlockRun } from "#work/block-runs";
+import { liveReservations } from "#work/reservations";
 import { blockAuditState } from "#work/block-state";
 import { blockOf } from "#work/blocks";
 import { collectMetrics } from "#runtime/metrics";
 import { showWorkItem } from "#work/work-show";
-import { readCodeRun, startCodeRun } from "#execution/code-run";
+import { readCodeRun, recordDeveloperRound, startCodeRun } from "#execution/code-run";
 import { readInitiativeTree, locateUnitInTree, readArchivedTree } from "#work/unit-placement";
 import { createFinding, acceptFindingLimitation } from "#governance/findings";
 import { openFollowUps } from "#work/block-record";
 import { answerQuestions, pendingQuestions, readHumanGate } from "#work/human-gate";
 import { completeDelegation } from "#agents/delegation-store";
 import { addAuthorizedWorkItem, declareHumanGateAsPlanner, removeAuthorizedUnit, updateAuthorizedUnit } from "./support/planning.mjs";
-import { UNIT, delegar, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
+import { ACTORS, UNIT, delegar, gitIn, proyecto, reclamar, soltar } from "./support/code-cycle.mjs";
 import { checkedNextAction as nextAction } from "./support/next-contract.mjs";
 
 /**
@@ -118,6 +123,106 @@ test("una unit de código en curso: el run se cierra FAILED con unit-remove, la 
   const { item } = await getWorkItem(root, UNIT);
   assert.equal(item.status, "REMOVED", "el estado que dicta el run cerrado no se queda: la unit está retirada");
   await assert.rejects(readFile(join(harnessPaths(root).reservations, "UNIT-DONE.json")), "la reserva se soltó");
+});
+
+/** Una unit de código entregada: cambió un fichero, borró otro y creó uno, y espera su juicio. `deshacer` la deja como estaba. */
+async function entregada(t, name, { antes = null, prefix = "src" } = {}) {
+  const { root } = await fixture(t, name, { kind: "code" });
+  const en = (file) => join(root, prefix, file);
+  await mkdir(join(root, prefix), { recursive: true });
+  await writeFile(en("sobra.mjs"), "export const sobra = 1;\n");
+  if (prefix === "src") { gitIn(root, ["add", "src"]); gitIn(root, ["commit", "-qm", "sobra"]); }
+  if (antes) await antes(root);
+  const original = prefix === "src" ? await readFile(en("base.mjs"), "utf8") : null;
+  await startCodeRun({ project: root, workItemId: UNIT });
+  const claim = await reclamar(root, "developer");
+  const delegationId = await delegar(root, ACTORS.developer, "developer");
+  if (original !== null) await writeFile(en("base.mjs"), "export const base = 9;\n");
+  await rm(en("sobra.mjs"));
+  await writeFile(en("nuevo.mjs"), "export const nuevo = 1;\n");
+  await recordDeveloperRound({ project: root, id: UNIT, agentId: ACTORS.developer, claimId: claim.claim_id, delegationId,
+    response: { summary: "Cambia, borra y crea ficheros del helper", files_changed: [`${prefix}/nuevo.mjs`], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] } });
+  await soltar(root);
+  assert.equal((await getWorkItem(root, UNIT)).item.status, "AWAITING_AUDIT");
+  return { root, delegationId, en, deshacer: async () => {
+    if (original !== null) await writeFile(en("base.mjs"), original);
+    await writeFile(en("sobra.mjs"), "export const sobra = 1;\n");
+    await rm(en("nuevo.mjs"), { force: true });
+  } };
+}
+
+test("EN8: una entrega deshecha se retira y suelta sus ficheros; con uno sin deshacer se rechaza y lo nombra", async (t) => {
+  const { root, en, deshacer, delegationId } = await entregada(t, "deshecha");
+  assert.ok((await liveReservations(root)).some((entry) => entry.unit_id === UNIT), "mientras espera juicio retiene sus ficheros");
+  await assert.rejects(remove(root), /WORK-REMOVE-DELIVERED: .*src\/base\.mjs, src\/nuevo\.mjs, src\/sobra\.mjs/);
+  await deshacer();
+  for (const [file, romper, arreglar] of [
+    ["nuevo.mjs", () => writeFile(en("nuevo.mjs"), "x\n"), () => rm(en("nuevo.mjs"))],
+    ["sobra.mjs", () => rm(en("sobra.mjs")), () => writeFile(en("sobra.mjs"), "export const sobra = 1;\n")]]) {
+    await romper();
+    const before = await snapshot(root);
+    await assert.rejects(remove(root), (error) => /WORK-REMOVE-DELIVERED/.test(error.message) && error.message.includes(`siguen cambiados: src/${file}.`), file);
+    assert.deepEqual(await snapshot(root), before, "un rechazo no escribe nada");
+    await arreglar();
+  }
+  const result = await remove(root);
+  assert.deepEqual([result.removal.status_when_removed, result.removal.working_tree_changes], ["AWAITING_AUDIT", []]);
+  const run = await readCodeRun(root, UNIT);
+  assert.deepEqual([run.state, run.transitions.at(-1).event, run.rounds[0].audit ?? null], ["FAILED", "unit-remove", null], "consta retirada, no un fallo que no hubo");
+  assert.deepEqual((await liveReservations(root)).filter((entry) => entry.unit_id === UNIT), []);
+  assert.equal((await listDelegations(root)).find((entry) => entry.delegation_id === delegationId).status, "BLOCKED", "el encargo de quien la hizo se cierra con ella");
+  await nextAction({ project: root });
+});
+
+test("EN8: lo que ya se guardó en git no está deshecho, y mientras alguien la juzga se espera", async (t) => {
+  const guardada = await entregada(t, "guardada");
+  gitIn(guardada.root, ["add", "-A", "src"]); gitIn(guardada.root, ["commit", "-qm", "la entrega"]);
+  await guardada.deshacer();
+  await assert.rejects(remove(guardada.root), /WORK-REMOVE-DELIVERED: .*guardada en la historia \(\w+ la entrega\)/);
+
+  const { root, deshacer } = await entregada(t, "juzgandose");
+  await deshacer();
+  const block = (await blockOf(root, UNIT)).ref;
+  const at = new Date().toISOString();
+  const runId = newBlockRunId();
+  const run = { schema_version: "1.0.0", run_id: runId, kind: "accept", block, units: [UNIT], status: "RUNNING", started_at: at, heartbeat_at: at, requested_by: { session_id: "s" }, claim_id: null };
+  await writeBlockRun(root, run);
+  await assert.rejects(remove(root), new RegExp(`WORK-REMOVE-JUDGING: .*${runId}`));
+  await writeBlockRun(root, { ...run, status: "COMPLETED", finished_at: at });
+  assert.equal((await remove(root)).status, "removed");
+});
+
+test("EN8: lo que queda de una entrega se mide igual sin git y con varios repos", async (t) => {
+  const { leftOfDelivery } = await import("#quality/candidate-plan");
+  const run = (base, paths, write) => ({ unit: { scope: { write_paths: [write] } }, base_commit: base, untracked_base: {}, rounds: [{ developer: { diff: { base, changed_paths: paths } } }], debug_rounds: [] });
+  const parent = await mkdtemp(join(tmpdir(), "nilo-work-remove-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  // Sin git: la instantánea dice cómo estaba, por su huella.
+  const sinGit = join(parent, "sin-git"); await mkdir(sinGit);
+  await writeFile(join(sinGit, "a.txt"), "a\n");
+  await applyInstallPlan(await buildInstallPlan({ project: sinGit, name: "Sin git", scm: "none" }));
+  const suelto = await resolveProject(sinGit);
+  await commitSnapshot(suelto, ["a.txt"], "a");
+  const base = await scmFor(suelto).headId();
+  await writeFile(join(suelto, "a.txt"), "otra\n");
+  const entrega = run(base, ["a.txt", "b.txt"], "**");
+  assert.deepEqual((await leftOfDelivery(suelto, "U-SIN-GIT", entrega)).paths, ["a.txt"]);
+  await writeFile(join(suelto, "a.txt"), "a\n");
+  const limpia = await leftOfDelivery(suelto, "U-SIN-GIT", entrega);
+  assert.deepEqual([limpia.paths, limpia.saved, limpia.unknown], [[], [], false]);
+  await writeFile(join(suelto, "b.txt"), "b\n"); await commitSnapshot(suelto, ["b.txt"], "la entrega");
+  await rm(join(suelto, "b.txt")); await commitSnapshot(suelto, ["b.txt"], "la quita");
+  assert.equal((await leftOfDelivery(suelto, "U-SIN-GIT", entrega)).saved.length, 2, "guardada y revertida sigue en la historia");
+
+  const { root } = await fixture(t, "repos", { kind: "code" });
+  await mkdir(join(root, "svc")); await writeFile(join(root, "svc", "a.js"), "a\n");
+  for (const args of [["init", "-q"], ["config", "user.email", "h@e.invalid"], ["config", "user.name", "H"], ["add", "."], ["commit", "-qm", "base"]]) gitIn(join(root, "svc"), args);
+  const varios = run(await scmFor(root).headId(), ["svc/a.js"], "svc/**");
+  await writeFile(join(root, "svc", "a.js"), "b\n");
+  assert.deepEqual((await leftOfDelivery(root, "U-REPOS", varios)).paths, ["svc/a.js"]);
+  gitIn(join(root, "svc"), ["commit", "-qam", "la entrega"]);
+  assert.equal((await leftOfDelivery(root, "U-REPOS", varios)).saved.length, 1);
+  assert.equal((await leftOfDelivery(root, "U-REPOS", run(null, ["svc/a.js"], "svc/**"))).unknown, true);
 });
 
 test("la última unit de su initiative: la initiative sale de queue/ y su número no se reutiliza", async (t) => {

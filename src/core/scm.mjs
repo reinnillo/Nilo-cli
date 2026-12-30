@@ -136,8 +136,8 @@ function gitProvider(root, { known = false } = {}) {
     revisionDate: async (revision) => gitAsync(root, ["show", "-s", "--format=%cI", revision]),
     /** ¿Existe esa revisión? Falla, como las demás, si la raíz no es la de su repositorio. */
     hasRevision: async (ref) => await gitAsync(root, ["cat-file", "-e", `${ref}^{commit}`], { optional: true }) !== null,
-    /** Las revisiones de `from` (excluida) a `to`, una línea cada una. */
-    log: async (from, to) => (await gitAsync(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`], { optional: true }) ?? "").split("\n").filter(Boolean),
+    /** Las revisiones de `from` (excluida) a `to`, una línea cada una; con `paths`, sólo las que cambiaron alguna. */
+    log: async (from, to, paths = null) => (await gitAsync(root, ["log", "--oneline", "--no-decorate", `${from}..${to}`, ...(paths ? ["--", ...paths] : [])], { optional: true }) ?? "").split("\n").filter(Boolean),
     isIgnored: (path) => git(root, ["check-ignore", "-q", "--", path], { optional: true }) !== null,
     isTracked: (path) => git(root, ["ls-files", "--error-unmatch", "--", path], { optional: true }) !== null,
     /** ¿Se puede congelar algo? Sin identidad de git no hay commit posible. */
@@ -280,11 +280,12 @@ function noneProvider(root) {
     contentId: (revision, path) => snapshotDigest(root, resolveSnapshot(root, revision), path),
     revisionDate: async (revision) => snapshot(revision).created_at,
     hasRevision: async (ref) => resolveSnapshot(root, ref) !== null,
-    log: async (from, to) => {
+    log: async (from, to, paths = null) => {
       const older = resolveSnapshot(root, from);
       const newer = resolveSnapshot(root, to);
       if (!newer) return [];
       return snapshotLineage(root, newer, { until: older?.id ?? null }).lineage
+        .filter((entry) => !paths || paths.some((path) => snapshotDigest(root, entry, path) !== (entry.parent ? snapshotDigest(root, resolveSnapshot(root, entry.parent), path) : null)))
         .map((entry) => `${entry.id.slice(0, 12)} ${entry.message.split("\n")[0]}`);
     },
     isIgnored: (path) => excludedFromSnapshot(root, path),
@@ -594,10 +595,11 @@ function workspaceProvider(root, repositories) {
       const present = repositories.filter((repository) => revisionOf(ref, repository));
       return present.length > 0 && (await each((repository) => repository.provider.hasRevision(revisionOf(ref, repository)), present)).every(Boolean);
     },
-    log: async (from, to) => (await each(async (repository) => {
+    log: async (from, to, paths = null) => (await each(async (repository) => {
       const newer = revisionOf(to, repository);
-      if (!single && !newer) return [];
-      const lines = await repository.provider.log(revisionOf(from, repository), newer);
+      const local = paths?.filter((path) => owns(repository, path)).map((path) => inner(repository, path)) ?? null;
+      if ((!single && !newer) || local?.length === 0) return [];
+      const lines = await repository.provider.log(revisionOf(from, repository), newer, local);
       return repository.prefix ? lines.map((line) => `${repository.prefix}: ${line}`) : lines;
     })).flat(),
     isIgnored: (path) => routed(path, (repository, local) => repository.provider.isIgnored(local)),

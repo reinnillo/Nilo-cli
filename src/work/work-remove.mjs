@@ -10,6 +10,10 @@ import { UNIT_REMOVE_EVENT } from "#execution/run-events";
 import { DELIVERED_STATUSES, isClosed, isOpenStatus } from "#work/unit-states";
 import { candidateWritePaths, dropReservation, liveUnitClaims, reservedChanges, unitReservation } from "#work/reservations";
 import { unitLocation, unitLocations } from "#work/unit-storage";
+import { blockOf } from "#work/blocks";
+import { liveBlockRun } from "#work/block-runs";
+import { leftOfDelivery } from "#quality/candidate-plan";
+import { scmFor } from "#core/scm";
 import { assertInitiativeTree, readInitiativeTree, removeUnitFromTree } from "#work/unit-placement";
 import { archiveRemovedUnit } from "#work/work-plan";
 import { assertStoreIntegrity } from "#work/store-journal";
@@ -30,7 +34,10 @@ import { delegationCovers } from "#agents/delegation-scope";
  * depende de ella— con la constancia `removal`, sale del árbol vivo y se conserva
  * en el historial con su run, sus hallazgos y su historia, y la sigue encontrando
  * quien la busca por id. Lo entregado (`AWAITING_AUDIT` en adelante) ya está en el
- * árbol de trabajo y se juzga con su bloque: lo que sobre va en otra unit.
+ * árbol de trabajo y se juzga con su bloque: lo que sobre va en otra unit. Salvo lo
+ * que se deshizo (EN8, 1.8.4): si el proyecto está como antes de la entrega, no
+ * queda nada que juzgar, y la unit se retira y suelta sus ficheros. Lo decide lo
+ * que hay en el proyecto, no la etiqueta; Nilo no deshace nada.
  */
 
 const TERMINAL_RUN_STATES = new Set(["COMPLETED", "FAILED"]);
@@ -87,6 +94,7 @@ export async function openReferences(root, item, initiativeId, { leaving = new S
   for (const delegation of (await listDelegations(root, { includeArchived: false })).filter((entry) => ["PREPARED", "DISPATCHED"].includes(entry.status) && delegationCovers(entry, item.id))) {
     add(t("delegación"), delegation.delegation_id, `${delegation.status} a ${delegation.agent_id} (${delegation.to_role})`,
       t`espera a que termine o ciérrala: nilo delegation:complete --delegation-id ${delegation.delegation_id} --outcome FAILED`);
+    if (delegation.status === "DISPATCHED" && delegation.work_item_id === item.id && delegation.to_role === item.assigned_role) references.at(-1).implements = true;
   }
   return references;
 }
@@ -109,6 +117,23 @@ export async function treeWithout(root, initiativeId, id) {
   return { tree: found.tree, left };
 }
 
+/** Rechaza retirar una unit entregada, salvo que su entrega se haya deshecho y nadie la esté juzgando. */
+async function requireUndone(root, item, run) {
+  const refuse = (detail) => { throw new Error(t`WORK-REMOVE-DELIVERED: ${item.id} está en ${item.status} y ya entregó su trabajo, que se juzga con su bloque; no se retira. ${detail}`); };
+  const elsewhere = t("Lo que sobre va en otra unit (nilo work:add --from FILE)");
+  if (item.status !== "AWAITING_AUDIT" || !run || TERMINAL_RUN_STATES.has(run.state)) refuse(elsewhere);
+  const block = await blockOf(root, item.id);
+  const judging = block ? await liveBlockRun(root, block.ref) : null;
+  if (judging) throw new Error(t`WORK-REMOVE-JUDGING: ${block.ref} se está juzgando ahora; espera su veredicto con nilo code:block:status --run ${judging.run_id} --wait`);
+  const { paths, saved, unknown, base } = await leftOfDelivery(root, item.id, run);
+  if (saved.length) refuse(t`Está guardada en la historia (${saved.slice(0, 3).join("; ")}). ${elsewhere}`);
+  if (paths.length) {
+    const scm = scmFor(root);
+    refuse(t`De su entrega siguen cambiados: ${paths.join(", ")}. Si la anulas, déjalos como estaban (${scm.restoreHint(paths[0], base)}; lo que creó se borra) y vuelve a retirarla`);
+  }
+  if (unknown) refuse(t`No se sabe cómo estaba todo antes de ella, así que no se puede comprobar que se deshizo. ${elsewhere}`);
+}
+
 export async function removeWorkUnit({ project = ".", id, reason, agentId, claimId, delegationId, planningContext, sessionId } = {}) {
   const root = await resolveProject(project);
   // La autoridad va primero, como en work:add y work:update: quien no puede planificar no sondea la unit.
@@ -120,12 +145,12 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
     const { item, initiative_id: initiativeId } = await getWorkItem(root, id);
     // Retirar escribe varios ficheros de la initiative: ninguno puede estar cambiado por fuera.
     await assertStoreIntegrity(root, { initiatives: [initiativeId] });
-    if (DELIVERED_STATUSES.includes(item.status)) {
-      throw new Error(t(p`WORK-REMOVE-DELIVERED: ${id} está en ${item.status} y ya entregó su trabajo, que se juzga con su bloque; `,
-        "no se retira. Lo que sobre va en otra unit (nilo work:add --from FILE)"));
-    }
+    const run = item.kind === "code" ? await findCodeRun(root, id) : null;
+    const undone = DELIVERED_STATUSES.includes(item.status);
+    if (undone) await requireUndone(root, item, run);
     if (isClosed(item.status)) throw new Error(t`WORK-REMOVE-CLOSED: ${id} ya está ${item.status}; no hay nada que retirar`);
-    const references = await openReferences(root, item, initiativeId);
+    // Con la entrega deshecha, el encargo de quien la hizo no espera nada: lo cierra el final del ciclo.
+    const references = (await openReferences(root, item, initiativeId)).filter((entry) => !(undone && entry.implements));
     if (references.length) {
       const error = new Error(t`WORK-REMOVE-REFERENCED: ${references.length} referencia(s) abiertas a ${id}; no se retiró nada:\n`
         + references.map((entry) => `  - ${entry.kind} ${entry.ref}: ${entry.detail}; ${entry.remedy}`).join("\n"));
@@ -133,7 +158,6 @@ export async function removeWorkUnit({ project = ".", id, reason, agentId, claim
       throw error;
     }
     const { tree, left } = await treeWithout(root, initiativeId, id);
-    const run = item.kind === "code" ? await findCodeRun(root, id) : null;
     // Lo que la unit escribió y sigue sin commitear: Nilo no lo revierte, decide quien lo ve.
     const reservation = await unitReservation(root, id, run ? candidateWritePaths(run) : item.write_set ?? []);
     const changes = reservation.patterns.length ? (await reservedChanges(root, reservation)).uncommitted : [];
