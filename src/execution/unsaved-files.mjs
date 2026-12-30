@@ -1,9 +1,9 @@
 import { join } from "node:path";
-import { isSecretName } from "#chat/secrets";
 import { readJson } from "#core/json";
 import { exists } from "#core/paths";
 import { installationRepositories, scmProviderName } from "#core/scm";
 import { t } from "#core/texts";
+import { credentialIn } from "#core/untrusted-text";
 import { mountRevision } from "#execution/block-tree";
 import { parseCommand } from "#execution/command-line";
 import { unownedPaths } from "#work/unowned-changes";
@@ -59,7 +59,7 @@ function saveCommand(root, paths) {
 
 /** Lo que falta guardar, para quien lo tiene que decidir: los ficheros, la orden y por qué. Un fichero con claves no se guarda: se ignora. */
 export function unsavedNotice(root, paths) {
-  const secrets = paths.filter((path) => isSecretName(path.split("/").at(-1)));
+  const secrets = paths.filter((path) => credentialIn(root, path));
   const files = paths.filter((path) => !secrets.includes(path));
   const some = (list) => list.slice(0, NAMED).join(", ") + (list.length > NAMED ? t` y ${list.length - NAMED} más` : "");
   return { command: files.length ? saveCommand(root, files.slice(0, NAMED)) : `git status`,

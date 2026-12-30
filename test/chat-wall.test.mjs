@@ -7,6 +7,8 @@ import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyInstallPlan, buildInstallPlan } from "#install/install";
 import { resolveProject } from "#core/paths";
+import { scmProviderName } from "#core/scm";
+import { createBaseSnapshot } from "#core/snapshot";
 import { assertOwnerCommand, machinePaths } from "#autonomy/machine";
 import { externalInvocation } from "#agents/external-agents";
 import { EXTERNAL_AGENTS } from "#agents/external-catalog";
@@ -21,7 +23,7 @@ import { configureDeploy, readDeployState } from "#execution/deploy";
 import { readBlockRecord } from "#work/block-record";
 import { AUTHORIZE, PROJECT_GATE, answerHumanGate, readHumanGate } from "#work/human-gate";
 import { codeBlock, unreadable } from "#chat/readable";
-import { isSecretName, maskSecrets, secretFiles } from "#chat/secrets";
+import { maskSecrets, secretFiles } from "#chat/secrets";
 import { answerApproval, openConversation, runTurn, sendMessage } from "#chat/turn";
 import { closeWall, openWall, shownPath, wallEnvironment } from "#chat/wall";
 import { fakeClis } from "./support/fake-cli.mjs";
@@ -97,7 +99,6 @@ test("OF1: una orden para el equipo enseña los ficheros del proyecto que nombra
   assert.match(wide.details.join("\n"), /`\.env`: guarda claves[\s\S]*`largo\.txt`: es largo \(5001 líneas\)[\s\S]*`foto\.bin`: no es texto/);
   assert.match((await hostOrder.prepare({ args: ["ls"], cwd: home }, { root })).refuse, /no es de este proyecto/);
 
-  assert.deepEqual([".env", ".env.prod", ".env.local", "tls.key", "id_ed25519", ".env.example", ".env.sample", "environment.ts", "keys.json"].map(isSecretName), [true, true, true, true, true, false, false, false, false]);
   await mkdir(join(root, "node_modules/x"), { recursive: true });
   await writeFile(join(root, "node_modules/x/.env"), "A=1");
   assert.deepEqual(await secretFiles(root), [join(root, ".env")]);
@@ -586,6 +587,27 @@ test("EV1: las claves del proyecto no las lee ni una orden ni un programa, salvo
   t.after(() => open.close());
   assert.equal((await execute(open.agent(), ["cat", ".env"], { cwd: root, env: wallEnvironment(env) })).stdout, "CLAVE=uno");
   assert.equal((await configureChatProject({ project: root, secrets: false, env })).secrets, false);
+});
+
+test("SE1: sin git, dentro del encierro una clave tapada no se ve cambiada ni se guarda, y un certificado público sí se lee", real, async (t) => {
+  const { root, env } = await project(t);
+  const config = join(root, ".Nilo/config.json");
+  await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")), scm: { provider: "none" } }));
+  assert.equal(scmProviderName(root), "none");
+  const block = (label) => `-----BEGIN ${label}-----\nMIIBszCCAVmgAwIBAgIUQ0\n-----END ${label}-----\n`;
+  for (const [path, text] of [["server.key", block("PRIVATE KEY")], ["cert.pem", block("CERTIFICATE")], [".env", "CLAVE=uno\n"], ["almacen.p12", "dos"], ["app.js", "app\n"]]) await writeFile(join(root, path), text);
+  await rm(join(root, ".Nilo/scm"), { recursive: true, force: true });
+  await createBaseSnapshot(root);
+  const wall = await openWall({ root, env });
+  assert.equal(wall.available, true, wall.why);
+  t.after(() => wall.close());
+  assert.deepEqual(wall.covered, [".env", "almacen.p12", "server.key"]);
+  const nilo = (...args) => execute(wall.agent(), [process.execPath, join(import.meta.dirname, "../bin/nilo.mjs"), ...args], { cwd: root, env: wallEnvironment(env) });
+  const status = await nilo("scm:status");
+  assert.equal(status.code, 0, status.stderr);
+  assert.doesNotMatch(status.stdout, /server\.key|almacen|cert\.pem|\.env/);
+  assert.match((await execute(wall.agent(), ["cat", "cert.pem"], { cwd: root, env: wallEnvironment(env) })).stdout, /BEGIN CERTIFICATE/);
+  assert.match((await nilo("scm:commit", "--path", "server.key", "--summary", "x")).stderr, /SCM-PATH-EXCLUDED/);
 });
 
 test("EV1: el agente sabe qué está tapado y cómo se permite, y una clave que guarda git se avisa una vez", async (t) => {

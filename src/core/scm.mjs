@@ -4,7 +4,7 @@ import { availableParallelism } from "node:os";
 import { projectTree } from "#core/project-boundary";
 import { scopedRead } from "#core/read-scope";
 import { blobAt, candidate, changedPaths, changedUnder, filesUnder, git, gitAsync, gitPaths, gitResultAsync, headOf, hashWorkingFile, isAncestor, knownRepositoryRoot, workingTree, workingTreePaths } from "#core/git";
-import { assertSnapshotStore, commitSnapshot, examplesWithKey, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles, snapshotFilesUnder,
+import { assertSnapshotStore, commitSnapshot, coveredPath, coveredPaths, examplesWithKey, excludedFromSnapshot, headId, manifestChanges, resolveSnapshot, snapshotBlob, snapshotDigest, snapshotFiles, snapshotFilesUnder,
   snapshotEnvironment, snapshotLineage, storedContent, workingHash, workingManifest } from "#core/snapshot";
 import { p, t } from "#core/texts";
 
@@ -635,6 +635,8 @@ function workspaceProvider(root, repositories) {
      * ahí: lo ya congelado en los anteriores queda en su historia.
      */
     commitPaths: (paths, messages) => {
+      const covered = coveredPaths(own.provider.root, paths);
+      if (covered.length) throw coveredPath(covered);
       // Con un repo, su operación tal cual: la que falla sin repositorio lo hace al llamarla.
       if (single) return own.provider.commitPaths(paths, messages);
       return (async () => {

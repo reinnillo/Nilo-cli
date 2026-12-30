@@ -4,7 +4,7 @@ import { readJson, sha256, writeJsonAtomic } from "#core/json";
 import { exists, harnessPaths } from "#core/paths";
 import { withLock } from "#core/lock";
 import { t } from "#core/texts";
-import { credentialPath, exampleWithKey } from "#core/untrusted-text";
+import { credentialFile, keyContent } from "#core/untrusted-text";
 import { RETENTION_MS } from "#work/runtime-areas";
 
 /**
@@ -31,14 +31,13 @@ export async function captureCandidate(tree, paths) {
   const files = [];
   const omitted = [];
   for (const path of paths) {
-    if (credentialPath(path)) { omitted.push({ path, reason: "credential" }); continue; }
     const info = await stat(join(tree, path)).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
     // Borrarlo es parte de lo que reprobó.
     if (!info) { files.push({ path, sha256: null, bytes: null }); continue; }
     if (!info.isFile()) { omitted.push({ path, reason: "not-a-file" }); continue; }
     if (info.size > MAX_FILE_BYTES) { omitted.push({ path, reason: "too-large" }); continue; }
     const bytes = await readFile(join(tree, path));
-    if (exampleWithKey(path, bytes.toString("utf8"))) { omitted.push({ path, reason: "credential" }); continue; }
+    if (credentialFile(path, () => bytes)) { omitted.push({ path, reason: "credential" }); continue; }
     files.push({ path, sha256: sha256(bytes), bytes });
   }
   return { files, omitted };
@@ -58,6 +57,24 @@ export async function failedContent(root, { path, sha256: digest }) {
   const bytes = await readFile(objectPath(root, digest)).catch(() => null);
   if (!bytes || sha256(bytes) !== digest) throw new Error(t`FAILED-CANDIDATE-CORRUPT: el contenido guardado de ${path} falta o no es el que reprobó`);
   return bytes;
+}
+
+/**
+ * Las claves que quedaron guardadas con una entrega reprobada antes de 1.8.5 (SE1): los objetos que sólo guardan claves y los
+ * registros que los nombran, ya sin ellas.
+ */
+export async function failedCredentialCopies(root) {
+  const records = await listFailedCandidates(root);
+  const isKey = (file) => file.sha256 !== null && credentialFile(file.path, () => keyContent(join(failuresPath(root), "objects"), file.sha256));
+  const held = records.map((record) => ({ record, keys: record.files.filter(isKey) })).filter(({ keys }) => keys.length);
+  const content = new Set(records.flatMap((record) => record.files.filter((file) => !isKey(file)).map((file) => file.sha256)));
+  const digests = [...new Set(held.flatMap(({ keys }) => keys.map((file) => file.sha256)))].filter((digest) => !content.has(digest)).sort();
+  const stored = new Set(await readdir(join(failuresPath(root), "objects")).catch(() => []));
+  const at = (name) => `.Nilo/runtime/failures/${name}`;
+  return { paths: held.flatMap(({ keys }) => keys.map((file) => file.path)),
+    objects: digests.filter((digest) => stored.has(digest)).map((digest) => ({ relative_path: at(`objects/${digest}`), path: objectPath(root, digest) })),
+    records: held.map(({ record, keys }) => ({ relative_path: at(`${record.id}.json`), content: `${JSON.stringify({ ...record,
+      files: record.files.filter((file) => !keys.includes(file)), omitted: [...record.omitted, ...keys.map(({ path }) => ({ path, reason: "credential" }))] }, null, 2)}\n` })) };
 }
 
 /** Borra los registros vencidos y el contenido que ya no nombra ninguno. */

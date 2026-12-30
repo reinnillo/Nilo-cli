@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { sha256 } from "#core/json";
 import { scmFor } from "#core/scm";
-import { SENSITIVE_NAMES, credentialPath, exampleWithKey } from "#core/untrusted-text";
+import { SENSITIVE_NAMES, coveredContent, credentialIn, credentialPath, exampleWithKey } from "#core/untrusted-text";
+import { secretFiles } from "#chat/secrets";
+import { captureCandidate, failedContent, listFailedCandidates, storeFailedCandidate } from "#execution/failed-candidates";
 import { scmStatus } from "#install/scm-provider";
 import { leftOutside } from "#work/reservations";
 import { SCM_STORE, commitSnapshot, createBaseSnapshot, resolveSnapshot, snapshotFiles, snapshotPaths } from "#core/snapshot";
@@ -172,7 +174,7 @@ test("upgrade: borra de objects/ lo que sólo guardaba credenciales, sin tocar l
   assert.deepEqual(migration.retirements.map((entry) => entry.relative_path), [`.Nilo/scm/objects/${sha256("API_KEY=base\n")}`]);
   assert.ok(migration.retirements.every((entry) => entry.backup === false && entry.path === join(objects, entry.relative_path.split("/").at(-1))));
   assert.deepEqual(migration.report, { removed: 1, paths: [".env"] });
-  assert.deepEqual(await credentialObjects(join(root, "sin-scm")), { retirements: [], report: null });
+  assert.deepEqual(await credentialObjects(join(root, "sin-scm")), { targets: [], retirements: [], report: null });
 });
 
 test("upgrade --apply: el objeto de .env desaparece de .Nilo entero, también del backup, y el .env de trabajo sigue", async (t) => {
@@ -193,4 +195,97 @@ test("upgrade --apply: el objeto de .env desaparece de .Nilo entero, también de
   assert.deepEqual(copies, [], "ninguna copia de la credencial en .Nilo");
   assert.equal(await readFile(join(root, ".env"), "utf8"), "API_KEY=secreta\n");
   assert.equal((await applyUpgrade({ project: root })).scm_credentials, undefined, "la segunda vez no queda nada");
+});
+
+// SE1 (1.8.5): una sola respuesta a «¿esto es una clave?». El chat tapaba `.pem` y `.key` y el almacén los guardaba como código.
+const pem = (label) => `-----BEGIN ${label}-----\nMIIBszCCAVmgAwIBAgIUQ0\n-----END ${label}-----\n`;
+const COVER = "# Nilo tapa este fichero en el chat, porque guarda claves. El propietario lo permite, en la carpeta del proyecto, con: nilo chat:project --secrets\n";
+const KEYS = { ".env": "A=1\n", ".env.production": "A=1\n", "config/.env.local": "A=1\n", "server.key": pem("PRIVATE KEY"), "tls/cadena.pem": `${pem("CERTIFICATE")}${pem("RSA PRIVATE KEY")}`,
+  "raro.pem": "esto no se sabe qué es\n", "master.key": "0123456789abcdef0123456789abcdef", "dudoso.pem": `${pem("CERTIFICATE")}passphrase: hola\n`, "id_ecdsa": pem("OPENSSH PRIVATE KEY"), "id_rsa.bak": "x\n",
+  "almacen.p12": "\0\u0001", "almacen.pfx": pem("CERTIFICATE"), "private_key.json": "{}\n", "src/private_key.js": `export const key = \`${pem("EC PRIVATE KEY")}\`;\n`, "firma.key": pem("PGP PRIVATE KEY BLOCK"),
+  ".env.example": "TOKEN=q8Zr71LmPw0x\n", "tapado.key": COVER };
+const CONTENT = { "cert.pem": pem("CERTIFICATE"), "tls/ca.pem": `# Autoridad\nsubject=CN\n${pem("CERTIFICATE")}\n${pem("TRUSTED CERTIFICATE")}`, "publica.key": pem("PUBLIC KEY"), "repo.key": pem("PGP PUBLIC KEY BLOCK"),
+  "id_ed25519.pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 ana@casa\n", "src/private_key.ts": "export const load = (path) => read(path);\n", "src/tokens.ts": "export {};\n", ".env.sample": "TOKEN=\n", ".env.defaults": "PUERTO=80\n", "keys.json": "{}\n" };
+
+test("SE1: el chat, el almacén, la inspección y lo reprobado dan la misma respuesta para cada fichero", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-keys-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await write(root, ".Nilo/config.json", `${JSON.stringify({ scm: { provider: "none" } })}\n`);
+  for (const [path, text] of Object.entries({ ...KEYS, ...CONTENT })) await write(root, path, text);
+  const all = Object.keys({ ...KEYS, ...CONTENT });
+  const expected = Object.keys(KEYS).sort();
+  const covered = (await secretFiles(root)).map((path) => path.slice(root.length + 1).replaceAll("\\", "/")).sort();
+  assert.deepEqual(covered, expected, "el chat");
+  const base = await createBaseSnapshot(root);
+  assert.deepEqual(Object.keys(base.files).sort(), Object.keys(CONTENT).sort(), "la instantánea");
+  assert.deepEqual(all.filter((path) => credentialIn(root, path)).sort(), expected, "la inspección");
+  const captured = await captureCandidate(root, all);
+  assert.deepEqual(captured.omitted.map((entry) => entry.path).sort(), expected, "lo que se guarda de una entrega reprobada");
+  for (const path of expected) await assert.rejects(commitSnapshot(root, [path], "x"), /SCM-PATH-EXCLUDED/, path);
+  for (const path of Object.keys(CONTENT)) await write(root, path, `${CONTENT[path]}${path.endsWith(".pem") || path.endsWith(".key") ? "" : "\n"}`);
+  await commitSnapshot(root, Object.keys(CONTENT), "feat: certificados");
+  const objects = await Promise.all(readdirSync(snapshotPaths(root).objects).map((name) => readFile(join(snapshotPaths(root).objects, name), "utf8")));
+  assert.equal(objects.some((text) => /PRIVATE KEY|passphrase/.test(text)), false);
+});
+
+test("SE1: lo que no se puede leer es una clave, y un entorno de Python llamado .env no", async (t) => {
+  const root = await project(t);
+  assert.equal(credentialIn(root, "no-esta.pem"), true);
+  await mkdir(join(root, "carpeta.key"));
+  assert.equal(credentialIn(root, "carpeta.key"), true);
+  await rm(join(root, ".env"));
+  await write(root, ".env/pyvenv.cfg", "home = /usr\n");
+  await write(root, ".env/lib/site.py", "x = 1\n");
+  assert.equal((await secretFiles(root)).some((path) => path.includes("site.py") || path.includes("pyvenv")), false);
+});
+
+test("SE1: con una clave tapada nada cambia, y la copia falsa no se guarda ni con otro nombre", async (t) => {
+  const root = await project(t);
+  await write(root, "server.key", pem("PRIVATE KEY"));
+  await write(root, "cert.pem", pem("CERTIFICATE"));
+  await write(root, "real.conf", "ajustes\n");
+  await createBaseSnapshot(root);
+  // Lo que ve un turno de chat: el tapado en el sitio de cada clave.
+  for (const path of ["server.key", ".env", "real.conf"]) await write(root, path, COVER);
+  assert.deepEqual(await scmFor(root).workingTreePaths(), ["real.conf"]);
+  await assert.rejects(commitSnapshot(root, ["server.key"], "x"), /SCM-PATH-EXCLUDED/);
+  await assert.rejects(commitSnapshot(root, ["real.conf"], "x"), /SCM-PATH-COVERED: real\.conf está tapado/);
+  await write(root, "real.conf", "ajustes\n");
+  const tree = await mountBlockTree(root, { block: "x/P-000/B-000", units: [] });
+  t.after(() => tree.release());
+  assert.equal(await readFile(join(tree.path, "cert.pem"), "utf8"), pem("CERTIFICATE"));
+  assert.equal(coveredContent(Buffer.from("# Nilo es esto\n\nCorre: nilo chat:project --secrets\n")), false, "un documento que nombra el comando no es un tapado");
+});
+
+test("SE1: un certificado que se borra se ve borrado y se congela", async (t) => {
+  const root = await project(t);
+  await createBaseSnapshot(root);
+  await write(root, "cert.pem", pem("CERTIFICATE"));
+  await commitSnapshot(root, ["cert.pem"], "feat: certificado");
+  await rm(join(root, "cert.pem"));
+  assert.deepEqual(await scmFor(root).workingTreePaths(), ["cert.pem"]);
+  await commitSnapshot(root, ["cert.pem"], "chore: fuera");
+  assert.deepEqual(await scmFor(root).workingTreePaths(), []);
+});
+
+test("SE1: upgrade saca las claves que se copiaron con una lista más corta, y deja el certificado", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "nilo-scm-keys-upgrade-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [path, text] of [["app.js", "app\n"], ["server.key", pem("PRIVATE KEY")], ["cert.pem", pem("CERTIFICATE")]]) await write(root, path, text);
+  await applyInstallPlan(await buildInstallPlan({ project: root, name: "Claves", scm: "none" }));
+  await legacyHead(root, ["app.js", "server.key", "cert.pem"]);
+  const files = [["server.key", pem("PRIVATE KEY")], ["app.js", "malo\n"]].map(([path, text]) => ({ path, sha256: sha256(text), bytes: Buffer.from(text) }));
+  await storeFailedCandidate(root, { block: "x/P-000/B-000", base: "b", captured: { files, omitted: [] }, units: [] });
+  assert.deepEqual((await applyUpgrade({ project: root })).scm_credentials.paths, ["server.key"]);
+  const applied = await applyUpgrade({ project: root, apply: true });
+  assert.equal(applied.applied, true, JSON.stringify(applied.errors ?? applied));
+  assert.match(applied.scm_credentials.detail, /conviene cambiar esas claves/);
+  const held = [];
+  for (const entry of readdirSync(join(root, ".Nilo"), { recursive: true, withFileTypes: true })) if (entry.isFile() && (await readFile(join(entry.parentPath, entry.name), "utf8")).includes("BEGIN PRIVATE KEY")) held.push(entry.name);
+  assert.deepEqual(held, [], "ninguna copia de la clave en .Nilo");
+  assert.equal(existsSync(join(snapshotPaths(root).objects, sha256(pem("CERTIFICATE")))), true);
+  const [record] = await listFailedCandidates(root);
+  assert.deepEqual([record.files.map((file) => file.path), record.omitted], [["app.js"], [{ path: "server.key", reason: "credential" }]]);
+  assert.equal(String(await failedContent(root, record.files[0])), "malo\n");
+  assert.equal((await applyUpgrade({ project: root })).scm_credentials, undefined);
 });

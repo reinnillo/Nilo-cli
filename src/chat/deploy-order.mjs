@@ -5,12 +5,13 @@ import { WINDOWS_BUSY, sha256 } from "#core/json";
 import { porcelainEntries } from "#core/git";
 import { installationRepositories, scmFor } from "#core/scm";
 import { either, t } from "#core/texts";
+import { credentialPath } from "#core/untrusted-text";
 import { deployEnvironment, deployReady, planText, publish } from "#execution/deploy";
 import { chatPaths } from "#chat/conversation";
 import { execute, noAnswer, orderEnvironment, quoted } from "#chat/gate";
 import { FILE_CHARS, runOnHost, saidOutput } from "#chat/host-order";
 import { readChatProject, updateChatProject } from "#chat/projects";
-import { isSecretName, maskSecrets } from "#chat/secrets";
+import { maskSecrets } from "#chat/secrets";
 
 /**
  * `nilo deploy` pedido desde el chat (DC1, 1.8.0): el propietario ve qué commit sale,
@@ -71,7 +72,8 @@ async function deployFiles({ store, commit, before, plan, env }) {
   const files = [];
   const hidden = [];
   for (const [index, path] of paths.entries()) {
-    const content = isSecretName(basename(path)) || /[^\p{L}\p{N}\p{P}\p{S} ]|`/u.test(path) ? null : await ours(store, before ? ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", before, commit, "--", `:(literal)${path}`] : ["show", "--no-textconv", `${commit}:${path}`], env);
+    // Una diferencia enseña también lo de antes: aquí basta el nombre para no enseñarlo.
+    const content = credentialPath(path) || /[^\p{L}\p{N}\p{P}\p{S} ]|`/u.test(path) ? null : await ours(store, before ? ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", before, commit, "--", `:(literal)${path}`] : ["show", "--no-textconv", `${commit}:${path}`], env);
     if (index >= FILES_SHOWN || content === null || content.length > FILE_CHARS || content.includes("\0")) hidden.push(path);
     else files.push({ name: path, text: content.replace(/\r\n/g, "\n").trimEnd() });
   }

@@ -567,8 +567,9 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   // M1: en la raíz de un ecosistema de antes, las instalaciones de sus servicios, el localizador y el gobierno.
   const ecosystem = await ecosystemArchive(root);
   for (const entry of ecosystem?.targets ?? []) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
-  // 21.1.0 (S2, #93): sin git, las credenciales que se congelaron salen de `.Nilo/scm/objects/`.
+  // 21.1.0 (S2, #93) y 1.8.5 (SE1): las claves que se copiaron en `.Nilo` salen de ahí.
   const scmCredentials = await credentialObjects(root);
+  for (const entry of scmCredentials.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
   // 21.6.0 (R1): el estado de un proveedor externo es el de una cuenta, `default` para lo que había.
   const providerAccounts = await providerAccountMigration(root);
   for (const entry of providerAccounts.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
@@ -639,7 +640,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...(usageLedger.report ? { usage_ledger: usageLedger.report } : {}),
     ...(scm ? { scm: scm.report } : {}),
     ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
-      detail: t("sin git, las credenciales son entorno: sus copias salen de .Nilo/scm/objects sin pasar por el backup, y el fichero de trabajo no se toca") } } : {}),
+      detail: t("las claves son entorno, no contenido: sus copias salen de .Nilo sin pasar por el backup, y el fichero de trabajo no se toca. Si esta carpeta se compartió o se copió a otro sitio, conviene cambiar esas claves") } } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: t("no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)") } } : {}),

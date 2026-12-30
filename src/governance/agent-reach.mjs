@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { systemRun } from "#core/system";
 import { t } from "#core/texts";
+import { credentialIn } from "#core/untrusted-text";
 import { isSecretFile } from "#governance/delicate-actions";
 
 /**
  * Hasta dónde llega un agente en este equipo (PX1, 1.8.0): lo que puede la cuenta con
  * que corre, que es el límite de verdad. Las reglas de Nilo evitan un descuido; quitar
  * alcance sólo lo hace el propietario, y aquí va cómo. Sólo mira si algo existe: nunca
- * lee ni enseña una clave, y no pregunta nada a la red.
+ * enseña una clave, y no pregunta nada a la red.
  */
 
 const names = (folder) => { try { return readdirSync(folder); } catch { return []; } };
@@ -41,7 +42,7 @@ export function agentReach(root, { env = process.env, platform = process.platfor
   if (env.GH_TOKEN || env.GITHUB_TOKEN || has(hosts, /^\S+:/m)) found.push({ what: t("usar tu cuenta de GitHub"), how: t("gh tiene una sesión"), remedy: t("gh auth logout, o entra con un token que sólo alcance los repositorios de este trabajo") });
   const keys = names(join(home, ".ssh")).filter((name) => /^id_/.test(name) && !name.endsWith(".pub"));
   if (keys.length) found.push({ what: t("entrar en otras máquinas con tus llaves"), how: t`${keys.length} en ~/.ssh`, remedy: t("ponles contraseña, o corre tus agentes con otro usuario") });
-  const secrets = [...names(root), ...names(join(root, "config")).map((name) => `config/${name}`)].filter((name) => isSecretFile(name) && existsSync(join(root, name)));
+  const secrets = [...names(root), ...names(join(root, "config")).map((name) => `config/${name}`)].filter((name) => isSecretFile(name) && existsSync(join(root, name)) && credentialIn(root, name));
   if (secrets.length) found.push({ what: t("leer claves de producción"), how: secrets.slice(0, 5).join(", "), remedy: t("guárdalas fuera del proyecto, donde sólo las lea quien despliega") });
   return found;
 }

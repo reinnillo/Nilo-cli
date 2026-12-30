@@ -6,7 +6,7 @@ import { canonicalJson, sha256 } from "#core/json";
 import { withLock } from "#core/lock";
 import { REPO_MARKERS, SKIP_DIRECTORIES, projectTree } from "#core/project-boundary";
 import { either, p, t } from "#core/texts";
-import { credentialExample, credentialPath, exampleWithKey } from "#core/untrusted-text";
+import { coveredContent, credentialExample, credentialFile, exampleWithKey, keyContent } from "#core/untrusted-text";
 import { assertStoreIntegrity, storeWrite } from "#core/store-journal";
 
 /**
@@ -99,11 +99,12 @@ function keyInExample(root, path) {
 }
 
 /**
- * ¿Es `path` entorno y no contenido (#93, 21.1.0)? Sin git no hay un `.gitignore` que diga que `.env` lo es: lo dice su
- * nombre (`credentialPath`), y en un ejemplo, que lleve una clave dentro (AM2, 1.8.2). No se mide, no se congela y el
- * árbol del bloque lo copia como copia lo instalado.
+ * ¿Es `path` entorno y no contenido (#93, 21.1.0)? Sin git no hay un `.gitignore` que diga que `.env` o una clave privada lo
+ * son: lo dice `credentialFile`. No se mide, no se congela y el árbol del bloque lo copia como copia lo instalado. `digest`
+ * es lo que una instantánea guarda de él: decide si el fichero ya no está.
  */
-const privateFile = (root, path) => credentialPath(path) || keyInExample(root, path) !== null;
+const privateFile = (root, path, digest = null) => credentialFile(path, () => keyContent(root, path)
+  ?? (digest && !existsSync(join(root, path)) ? keyContent(snapshotPaths(root).objects, digest) : null));
 
 /** Los ejemplos que no se guardan porque llevan dentro lo que parece una clave: `[{ path, rule }]`. */
 export function examplesWithKey(root) {
@@ -112,9 +113,9 @@ export function examplesWithKey(root) {
 
 /**
  * El límite de lo que mide una instantánea, tal como está ahora: una función que
- * dice si `path` (relativa, con `/`) queda fuera. Recuerda qué directorio es un
- * repo durante su vida, así que filtrar los ficheros de una instantánea cuesta
- * un `stat` por directorio, no por fichero.
+ * dice si `path` (relativa, con `/`) queda fuera; `digest`, lo que se guardó de él.
+ * Recuerda qué directorio es un repo durante su vida, así que filtrar los ficheros
+ * de una instantánea cuesta un `stat` por directorio, no por fichero.
  */
 export function snapshotBoundary(root) {
   const repositories = new Map();
@@ -122,17 +123,17 @@ export function snapshotBoundary(root) {
     if (!repositories.has(directory)) repositories.set(directory, REPO_MARKERS.some((marker) => existsSync(join(root, directory, marker))));
     return repositories.get(directory);
   };
-  return (path) => {
+  return (path, digest) => {
     const segments = path.split("/");
-    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment)) || privateFile(root, path)) return true;
+    if (segments.slice(0, -1).some((segment) => SKIP_DIRECTORIES.has(segment)) || privateFile(root, path, digest)) return true;
     for (let depth = 1; depth < segments.length; depth += 1) if (isRepository(segments.slice(0, depth).join("/"))) return true;
     return false;
   };
 }
 
 /** ¿Es `path` (relativa, con `/`) algo que una instantánea no mide? */
-export function excludedFromSnapshot(root, path) {
-  return snapshotBoundary(root)(path);
+export function excludedFromSnapshot(root, path, digest) {
+  return snapshotBoundary(root)(path, digest);
 }
 
 /**
@@ -145,7 +146,7 @@ export function excludedFromSnapshot(root, path) {
  */
 export function snapshotFiles(root, snapshot) {
   const excluded = snapshotBoundary(root);
-  return Object.fromEntries(Object.entries(snapshot?.files ?? {}).filter(([path]) => !excluded(path)));
+  return Object.fromEntries(Object.entries(snapshot?.files ?? {}).filter(([path, digest]) => !excluded(path, digest)));
 }
 
 /** Lo que `snapshot` guardaba de una carpeta que ahora es otro repo (RN1, 1.8.2): ya no es de la raíz, pero es el «antes» de ese repo. */
@@ -156,7 +157,7 @@ export function snapshotFilesUnder(snapshot, prefix) {
 /** El sha256 de `path` en `snapshot` visto desde el límite de ahora, o null. */
 export function snapshotDigest(root, snapshot, path) {
   const digest = snapshot?.files?.[path];
-  return digest && !excludedFromSnapshot(root, path) ? digest : null;
+  return digest && !excludedFromSnapshot(root, path, digest) ? digest : null;
 }
 
 /** Los ficheros que mide una instantánea, relativos a la raíz y ordenados. */
@@ -299,17 +300,25 @@ export async function createBaseSnapshot(root, options = {}) {
   });
 }
 
+/** El rechazo de guardar lo que está tapado (SE1, 1.8.5): lo que se ve en su sitio no es el fichero. */
+export const coveredPath = (paths) => new Error(t(p`SCM-PATH-COVERED: ${paths.join(", ")} ${either(paths.length > 1, "están tapados", "está tapado")} porque `,
+  "Nilo no enseña las claves en el chat: lo que se ve aquí no es su contenido, y guardarlo lo cambiaría por él; quítalo de las rutas a congelar"));
+
+/** De `paths`, las que ahora mismo están tapadas. */
+export const coveredPaths = (root, paths) => paths.filter((path) => { const bytes = keyContent(root, path); return bytes && coveredContent(bytes); });
+
 /**
  * Congela `paths` tal como están: la cabeza nueva es la anterior con esas rutas
  * actualizadas (o quitadas, si ya no existen). Su contenido queda en `objects/`.
  */
 export async function commitSnapshot(root, paths, message) {
   const boundary = snapshotBoundary(root);
-  const excluded = paths.filter(boundary);
+  const saved = resolveSnapshot(root, "HEAD")?.files ?? {};
+  const excluded = paths.filter((path) => boundary(path, saved[path]));
   if (excluded.length) {
-    const credentials = excluded.filter(credentialPath);
-    const examples = excluded.filter((path) => !credentialPath(path) && keyInExample(root, path));
-    const others = excluded.filter((path) => !credentialPath(path) && !examples.includes(path));
+    const examples = excluded.filter((path) => keyInExample(root, path));
+    const credentials = excluded.filter((path) => !examples.includes(path) && privateFile(root, path, saved[path]));
+    const others = excluded.filter((path) => !credentials.includes(path) && !examples.includes(path));
     throw new Error(`SCM-PATH-EXCLUDED: ${[
       credentials.length && t(p`${credentials.join(", ")} ${either(credentials.length > 1, "son ficheros", "es un fichero")} de credenciales: es entorno de la máquina, no `,
         "contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar"),
@@ -329,6 +338,7 @@ export async function commitSnapshot(root, paths, message) {
       const file = join(root, path);
       if (!existsSync(file)) { delete files[path]; continue; }
       const bytes = readFileSync(file);
+      if (coveredContent(bytes)) throw coveredPath([path]);
       const digest = sha256(bytes);
       const object = join(scm.objects, digest);
       if (!existsSync(object)) writeAtomic(object, bytes);
@@ -349,6 +359,7 @@ export function keepContent(root, paths) {
     const file = join(root, path);
     if (!existsSync(file) || excludedFromSnapshot(root, path)) continue;
     const bytes = readFileSync(file);
+    if (coveredContent(bytes)) continue;
     const object = join(objects, sha256(bytes));
     if (!existsSync(object)) writeAtomic(object, bytes);
   }
@@ -379,9 +390,9 @@ export function storedContent(root, path, digest) {
 }
 
 /**
- * Los objetos guardados que sólo guardan credenciales (#93, 21.1.0): antes de
- * 21.1.0 congelar `.env` lo copiaba a `objects/`. Uno que también guarda una ruta
- * que no es de credenciales es contenido compartido y no está. `{ digest, paths }`.
+ * Los objetos guardados que sólo guardan credenciales: antes de 21.1.0 congelar `.env` lo copiaba a `objects/` (#93), y
+ * antes de 1.8.5, un `.key` o un `.pem` (SE1). Decide lo que guardó cada uno, no lo que haya ahora. Uno que también guarda
+ * una ruta que no es de credenciales es contenido compartido y no está. `{ digest, paths }`.
  */
 export function credentialOnlyObjects(root) {
   const { snapshots, objects } = snapshotPaths(root);
@@ -393,7 +404,7 @@ export function credentialOnlyObjects(root) {
       references.get(digest).add(path);
     }
   }
-  return readdirSync(objects).filter((digest) => references.has(digest) && [...references.get(digest)].every(credentialPath)).sort()
+  return readdirSync(objects).filter((digest) => references.has(digest) && [...references.get(digest)].every((path) => credentialFile(path, () => keyContent(objects, digest)))).sort()
     .map((digest) => ({ digest, paths: [...references.get(digest)].sort() }));
 }
 

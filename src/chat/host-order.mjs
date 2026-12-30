@@ -10,8 +10,9 @@ import { ACCOUNT_CREDENTIALS, CHAT_ENV } from "#autonomy/machine";
 import { chatPaths } from "#chat/conversation";
 import { insideProject, noAnswer, shown } from "#chat/gate";
 import { codeBlock } from "#chat/readable";
-import { isSecretName, maskSecrets } from "#chat/secrets";
+import { maskSecrets } from "#chat/secrets";
 import { t } from "#core/texts";
+import { credentialFile } from "#core/untrusted-text";
 
 /**
  * Una orden que sale del encierro (OF1, 1.8.0): `ejecutar 'ORDEN'`. Corre en el equipo
@@ -53,7 +54,7 @@ async function namedFiles(root, cwd, command) {
     if (!within(project, real)) return refuse(t`${name} es un enlace a algo de fuera de este proyecto. Nombra el fichero de verdad.`);
     if (/[`\n\r]/.test(name)) return refuse(t("Un fichero que nombra la orden lleva en su nombre caracteres que no se pueden enseñar. Cámbiaselo."));
     const bytes = await readFile(real);
-    const text = isSecretName(name.split(sep).at(-1)) ? { why: t("guarda claves") } : bytes.includes(0) ? { why: t("no es texto") } : bytes.length > FILE_CHARS ? { why: t`es largo (${bytes.toString("utf8").split("\n").length} líneas)` } : { text: bytes.toString("utf8").replace(/\r\n/g, "\n").trimEnd() };
+    const text = credentialFile(name.replaceAll(sep, "/"), () => bytes) ? { why: t("guarda claves") } : bytes.includes(0) ? { why: t("no es texto") } : bytes.length > FILE_CHARS ? { why: t`es largo (${bytes.toString("utf8").split("\n").length} líneas)` } : { text: bytes.toString("utf8").replace(/\r\n/g, "\n").trimEnd() };
     read.push({ name, path: real, mode: info.mode & 0o777, sha256: sha256(bytes), bytes, ...text });
   }
   return { files: read };

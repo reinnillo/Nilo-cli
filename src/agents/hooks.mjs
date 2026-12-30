@@ -45,6 +45,8 @@ const GH_ORDER = "(?:^|[\\s;&|(])gh\\s";
 const CONCERNS = `\\bgit\\b[^;&|]*\\b(?:commit|push)\\b|${GH_ORDER}|${DELICATE_FILTER}`;
 /** Lo que toda sesión de Nilo tiene negado: trabajar sobre otra máquina (X1, 22.0.0) y abrir claves de producción (PX1, 1.8.0). */
 export const NILO_DENY = Object.freeze([...REMOTE_SHELL_DENY, ...SECRET_READ_RULES]);
+/** La que pusieron versiones anteriores y ya cubre `*.key` (SE1, 1.8.5): se quita con las de Nilo. */
+const RETIRED_DENY = "Read(**/sesion.key)";
 const MARKER = /[\\/]hooks[\\/](?:claude-(?:context-hook|write-gate|git-guard|index-hook|relay-hook|autonomy-hook|subagent-hook|claim-hook|memory-hook|request-hook|page-hook|session-hook|credential-hook|usage-hook|failure-hook)|codex-(?:relay|autonomy|session|usage)-hook|codex-tool-gate|context-gate)\.mjs/i;
 
 /**
@@ -439,7 +441,7 @@ function withoutNiloEntries(document) {
   if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
   if (document.permissions) {
     const allow = (document.permissions.allow ?? []).filter((rule) => !isNiloRule(rule));
-    const deny = (document.permissions.deny ?? []).filter((rule) => !NILO_DENY.includes(rule));
+    const deny = (document.permissions.deny ?? []).filter((rule) => !NILO_DENY.includes(rule) && rule !== RETIRED_DENY);
     next.permissions = { ...document.permissions, allow, deny };
     if (!allow.length) delete next.permissions.allow;
     if (!deny.length) delete next.permissions.deny;

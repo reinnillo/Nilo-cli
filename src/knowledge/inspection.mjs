@@ -1,10 +1,10 @@
 import { readFile, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { readJson, sha256 } from "#core/json";
 import { harnessPaths, resolveProject, underRoot } from "#core/paths";
 import { scmFor } from "#core/scm";
 import { locale, p, t } from "#core/texts";
-import { credentialExample, credentialPath, containsSensitiveMaterial, exampleWithKey } from "#core/untrusted-text";
+import { credentialExample, credentialIn, containsSensitiveMaterial, exampleWithKey } from "#core/untrusted-text";
 import { ecosystemDirectories, projectStack } from "#core/project-stack";
 import { minimumFreeMemory } from "#agents/admission";
 import { lightCommand } from "#execution/command-kind";
@@ -139,7 +139,7 @@ async function sensitiveTracked(root) {
   const found = [];
   let scanned = 0;
   for (const path of tracked) {
-    if (credentialPath(basename(path))) { found.push({ path, line: 1, sha256: null, credential_file: true }); continue; }
+    if (!credentialExample(path) && credentialIn(root, path)) { found.push({ path, line: 1, sha256: null, credential_file: true }); continue; }
     const absolute = join(root, path);
     const info = await stat(absolute).catch(() => null);
     if (!info?.isFile() || info.size > SECRET_SCAN_MAX_BYTES) continue;

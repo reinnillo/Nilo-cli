@@ -102,6 +102,7 @@
  "{0} tiene la línea {1} ilegible; restáuralo ({2})": "{0} has line {1} unreadable; restore it ({2})",
  "{0} vacío": "{0} empty",
  "{0} {1:no se miden|no se mide} en las instantáneas (directorio generado, de dependencias o de otro repositorio) y no se puede congelar": "{0} {1:are not measured|is not measured} in the snapshots (a generated, dependency or other repository's directory) and cannot be frozen",
+ "SCM-PATH-COVERED: {0} {1:están tapados|está tapado} porque Nilo no enseña las claves en el chat: lo que se ve aquí no es su contenido, y guardarlo lo cambiaría por él; quítalo de las rutas a congelar": "SCM-PATH-COVERED: {0} {1:are covered|is covered} because Nilo does not show keys in the chat: what you see here is not its content, and saving it would replace the real one; remove it from the paths to freeze",
  "{0} {1:son ficheros|es un fichero} de credenciales: es entorno de la máquina, no contenido, y sin git Nilo no lo mide ni lo guarda (como git no versiona lo que ignora); quítalo de las rutas a congelar": "{0} {1:are credentials files|is a credentials file}: that is the machine's environment, not content, and without git Nilo neither measures nor saves it (just as git does not version what it ignores); remove it from the paths to freeze",
  "{0}(no se verá lo que pegues) ": "{0}(what you paste won't show) ",
  "{0}: el actor de la escritura de {1} es un agent_id o null": "{0}: the actor of the write of {1} is an agent_id or null",

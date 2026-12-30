@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { t } from "#core/texts";
+import { KEY_PATTERNS, keyFileName } from "#core/untrusted-text";
 
 /**
  * Lo que no tiene vuelta atrás (PX1, 1.8.0): un solo catálogo de órdenes delicadas.
@@ -202,11 +203,11 @@ const SQL = /\b(drop\s+(table|database|schema)|truncate\s|delete\s+from|alter\s+
 const SQL_PROGRAMS = new Set(["psql", "mysql", "mariadb"]);
 
 /** Los ficheros que guardan claves de producción o llaves privadas. El `.env` de desarrollo no está: se trabaja con él. */
-const SECRET_FILE = /(^|[\\/])(\.env\.(production|prod|live)(\.[\w-]+)?|id_(rsa|ed25519|ecdsa|dsa)|[^\\/]+\.(pem|p12|pfx|key))$/i;
+const PRODUCTION_ENV = /(^|[\\/])\.env\.(production|prod|live)(\.[\w-]+)?$/i;
 const READERS = new Set(["cat", "less", "more", "head", "tail", "grep", "rg", "sed", "awk", "cp", "base64", "xxd", "strings", "type", "Get-Content", "gc", "bat", "nl", "tac"]);
-export const isSecretFile = (path) => SECRET_FILE.test(path);
+export const isSecretFile = (path) => PRODUCTION_ENV.test(path) || keyFileName(path);
 /** Lo mismo para las herramientas de lectura de Claude Code, que se niegan por patrón. */
-export const SECRET_READ_RULES = Object.freeze([".env.production", ".env.production.*", ".env.prod", ".env.live", "*.pem", "*.p12", "*.pfx", "id_rsa", "id_ed25519", "id_ecdsa", "sesion.key"].map((name) => `Read(**/${name})`));
+export const SECRET_READ_RULES = Object.freeze([".env.production", ".env.production.*", ".env.prod", ".env.live", ...KEY_PATTERNS].map((name) => `Read(**/${name})`));
 
 const PREVIEW = new Set(["--dry-run", "--help", "-h", "--version"]);
 
