@@ -169,5 +169,6 @@
  "| Plataforma | `{0} {1}` |": "| Platform | `{0} {1}` |",
  "| Proyecto | {0} |": "| Project | {0} |",
  "| `.Nilo` del proyecto | `{0}` |": "| Project `.Nilo` | `{0}` |",
- "¿Quieres ayudar enviando esto?": "Do you want to help by sending this?"
+ "¿Quieres ayudar enviando esto?": "Do you want to help by sending this?",
+ "Nilo no pudo anotar cuánto tardó esto ({0}); el trabajo sigue.": "Nilo could not record how long this took ({0}); the work goes on."
 }

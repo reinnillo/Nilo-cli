@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordStage, recordStages, readStages, timingLedgerPath } from "#runtime/timing-ledger";
+import { recordStage, recordStages, readStageSummary, readStages, summarizeStages, timingLedgerPath } from "#runtime/timing-ledger";
+import { withLock } from "#core/lock";
+import { harnessPaths } from "#core/paths";
 import { transcriptStages, recordTranscriptTiming } from "#runtime/transcript-timing";
 import { recordSessionUsage } from "#runtime/session-usage";
 
@@ -35,6 +37,54 @@ test("las fechas desconocidas son null; el registro rechaza entradas inválidas 
   await assert.rejects(recordStages(root, [valid, { ...valid, kind: "imaginary" }]), /TIMING-STAGE-INVALID/);
   await assert.rejects(recordStage(root, { ...valid, started_at: "bad" }), /TIMING-DATE-INVALID/);
   assert.equal((await readStages(root)).length, 1);
+});
+
+/** Con el registro tomado por otro mientras corre `work`. */
+const ocupado = (root, work) => withLock(harnessPaths(root).locks, "timing-ledger", work);
+const aparte = async (root) => (await readdir(join(root, ".Nilo/runtime/metrics"))).filter((name) => name.startsWith("stages-pending-"));
+
+test("EN4: con el registro ocupado, medir no falla y ninguna medida se pierde ni se cuenta dos veces", async (t) => {
+  const root = await fixture(t);
+  const stage = (id, extra = {}) => ({ id, kind: "test", source: "fixture", started_at: at(0), ...extra });
+  await recordStage(root, stage("a"));
+  await ocupado(root, async () => {
+    await recordStage(root, stage("a", { ended_at: at(2) }));
+    await recordStages(root, [stage("b"), stage("c")]);
+    await assert.rejects(recordStage(root, { ...stage("d"), kind: "imaginary" }), /TIMING-STAGE-INVALID/, "un dato inválido sigue siendo un error de quien llama");
+  });
+  assert.equal((await aparte(root)).length, 2);
+  const leidas = async () => (await readStages(root)).map((entry) => [entry.id, entry.duration_ms]).sort();
+  assert.deepEqual(await leidas(), [["a", 2000], ["b", null], ["c", null]], "la lectura junta lo que quedó aparte, y su revisión vale");
+  // La siguiente escritura lo lleva al registro, antes que lo suyo.
+  await recordStage(root, stage("a", { ended_at: at(5) }));
+  assert.deepEqual(await aparte(root), []);
+  assert.deepEqual(await leidas(), [["a", 5000], ["b", null], ["c", null]]);
+});
+
+test("EN4: resumir el registro cuenta una sola vez lo que quedó aparte", async (t) => {
+  const root = await fixture(t);
+  await recordStage(root, { id: "viejo", kind: "test", source: "fixture", started_at: at(0), ended_at: at(1) });
+  await ocupado(root, () => recordStage(root, { id: "aparte", kind: "test", source: "fixture", started_at: at(0), ended_at: at(3) }));
+  assert.equal((await summarizeStages(root, { before: Date.parse(at(30)) })).lines, 2, "sin aplicar, dice lo que sobra y no toca nada");
+  assert.equal((await aparte(root)).length, 1);
+  await summarizeStages(root, { before: Date.parse(at(30)), apply: true });
+  assert.deepEqual([(await readStageSummary(root)).stages.map((row) => [row.count, row.duration_ms]), await readStages(root), await aparte(root)], [[[2, 4000]], [], []]);
+});
+
+test("EN4: un registro que no se deja escribir tampoco para a quien mide", async (t) => {
+  const root = await fixture(t);
+  // El registro es una carpeta: añadirle una línea falla en cualquier sistema.
+  await mkdir(timingLedgerPath(root), { recursive: true });
+  assert.equal((await recordStage(root, { id: "s", kind: "test", source: "fixture", started_at: at(0) })).id, "s");
+  await rm(timingLedgerPath(root), { recursive: true });
+  assert.deepEqual((await readStages(root)).map((stage) => stage.id), ["s"]);
+  // Sin sitio donde dejarla se pierde, pero se dice y el trabajo sigue.
+  await rm(join(root, ".Nilo/runtime"), { recursive: true });
+  await writeFile(join(root, ".Nilo/runtime"), "");
+  const dicho = []; const write = process.stderr.write;
+  process.stderr.write = (text) => { dicho.push(text); return true; };
+  try { await recordStage(root, { id: "z", kind: "test", source: "fixture" }); } finally { process.stderr.write = write; }
+  assert.match(dicho.join(""), /no pudo anotar cuánto tardó/);
 });
 
 test("los extremos invertidos conservan la evidencia con duración desconocida, para cualquier fuente", async (t) => {

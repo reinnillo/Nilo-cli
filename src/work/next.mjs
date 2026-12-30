@@ -692,7 +692,7 @@ function preparedDelegationStep(delegations, sessions, matches) {
   if (!pending) return null;
   return { do: t("Resolver la delegación preparada"), command: "nilo delegation:list",
     why: !preparationLive(pending)
-      ? t`la preparación de ${pending.delegation_id} venció sin confirmarse y ya no retiene el tope de subagentes Opus; confirma la respuesta del host si el subagente arrancó, o ciérrala como bloqueada`
+      ? t`la preparación de ${pending.delegation_id} venció sin confirmarse y ya no retiene el tope de subagentes Opus; confirma la respuesta del host si el subagente arrancó; si no, delega otra vez y la nueva la cierra`
       : ids.has(pending.session_id)
       ? t`la delegación ${pending.delegation_id} está preparada y no consta que su agente arrancara: lánzalo con la llamada de su launch (en Claude Code el arranque se anota solo; en otro host, delegation:started) o ciérrala como bloqueada`
       : t`la delegación ${pending.delegation_id} de otra sesión sigue preparada; no crees otra hasta resolverla` };

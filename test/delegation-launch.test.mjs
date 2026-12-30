@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createDelegation } from "#agents/agents";
@@ -11,6 +11,9 @@ import { bindClaim, claimBlock, claimWorkItem, releaseAgentClaims } from "#work/
 import { escalateCodeRun, findCodeRun, openDebuggingTask, readCodeRun, recordDeveloperRound } from "#execution/code-run";
 import { debugOutcomes } from "#execution/code-run-status";
 import { blockOf } from "#work/blocks";
+import { withLock } from "#core/lock";
+import { harnessPaths } from "#core/paths";
+import { readStages } from "#runtime/timing-ledger";
 import { nextAction } from "#work/next";
 import { recordDecision } from "#work/role-decision";
 import { CODE_UNIT, UNIT, auditar, ejecutar, entregar, escribir, proyecto, reclamar } from "./support/code-cycle.mjs";
@@ -67,6 +70,33 @@ test("VF3: una delegación que se rechaza no deja un ciclo abierto", async (t) =
   await assert.rejects(() => delegarUnit(root, muda.session_id), /DELEGATION-BLOCKED/);
   assert.equal(await findCodeRun(root, UNIT), null);
   assert.deepEqual(await listDelegations(root), []);
+});
+
+test("EN4: con el registro de tiempos ocupado se delega, se reclama y se entrega igual", async (t) => {
+  const { root, sessionId } = await escenario(t, "ocupado");
+  const delegation = await withLock(harnessPaths(root).locks, "timing-ledger", async () => {
+    const preparada = await delegarUnit(root, sessionId);
+    await launchHook({ project: root, input: lanzado(preparada, "a1") });
+    await claimWorkItem({ project: root, id: UNIT, owner: preparada.agent_id, role: "developer" });
+    assert.equal((await nextAction({ project: root, sessionId })).in_flight.length, 1);
+    return preparada;
+  });
+  assert.equal((await guardada(root, delegation.delegation_id)).status, "DISPATCHED");
+  const medidas = (await readStages(root)).map((stage) => stage.source);
+  assert.ok(medidas.includes("delegation") && medidas.includes("claim"), `ninguna medida se perdió: ${medidas}`);
+});
+
+test("EN4: una preparada que venció sin lanzarse no impide otra; una vigente sí", async (t) => {
+  const { root, sessionId } = await escenario(t, "vencida");
+  const primera = await delegarUnit(root, sessionId);
+  await assert.rejects(delegarUnit(root, sessionId, UNIT, { agentId: "dev-otra" }), /DELEGATION-PREPARED/);
+  const path = join(harnessPaths(root).runtime, "agents", "delegations", `${primera.delegation_id}.json`);
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), prepared_at: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString() }));
+  const segunda = await delegarUnit(root, sessionId, UNIT, { agentId: "dev-otra" });
+  assert.equal(segunda.status, "PREPARED");
+  const vencida = await guardada(root, primera.delegation_id);
+  assert.equal(vencida.status, "FAILED");
+  assert.match(vencida.evidence.join(" "), new RegExp(segunda.delegation_id));
 });
 
 test("VF3: dos agentes lanzados a la vez quedan cada uno con su delegación, llegue antes el que llegue", async (t) => {

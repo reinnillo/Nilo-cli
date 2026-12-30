@@ -33,7 +33,7 @@ import { EXTERNAL_ENV, assertProviderId, BRIEF_ROLES, DELEGATE_ROLE_IDS, isCodeR
 import { highestRisk } from "#work/unit-definition";
 import { executionRulesLine } from "#agents/briefs";
 import { ownFilesRule } from "#work/runtime-areas";
-import { admitDelegation } from "#agents/admission";
+import { admitDelegation, preparationLive } from "#agents/admission";
 import { CHAT_ENV, UNATTENDED_ENV, sessionAccount } from "#autonomy/machine";
 import { takeLease } from "#agents/relay-state";
 import { carryInitiative, purposeOf } from "#agents/session-carry";
@@ -557,9 +557,12 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
       throw delegationBlocked(latestSession);
     }
     // Una preparación sin resolver bloquea otra; volver a delegar al mismo subagente vivo no crea un segundo agente (A3, 20.1.0).
-    const duplicate = (await listDelegations(root, { includeArchived: false })).find((entry) => entry.to_role === role
+    // La preparada que venció sin lanzarse (su proceso murió) no la espera nadie: la sustituye ésta (EN4, 1.8.4).
+    const same = (await listDelegations(root, { includeArchived: false })).filter((entry) => entry.to_role === role
       && (entry.status === "PREPARED" || (entry.status === "DISPATCHED" && entry.agent_id !== agentId))
       && (planned ? entry.plan === plan : block ? entry.block === block.ref && block.units.some((unit) => delegationCovers(entry, unit)) : delegationCovers(entry, id)));
+    const abandoned = same.filter((entry) => entry.status === "PREPARED" && !preparationLive(entry));
+    const duplicate = same.find((entry) => !abandoned.includes(entry));
     if (duplicate) throw new Error(t`${either(duplicate.status === "PREPARED", "DELEGATION-PREPARED", "DELEGATION-OPEN")}: la delegación ${duplicate.delegation_id} sigue abierta; resuélvela antes de crear otra`);
     // Un subagente Opus más sólo si cabe en el tope (A3, 20.1.0), con lo que corre de verdad (L2) y bajo el
     // candado (N2, 22.4.1): dos delegaciones a la vez no pasan las dos. Volver a delegar a uno vivo no suma otro.
@@ -579,6 +582,7 @@ export async function createDelegation({ project = ".", sessionId, id, block: bl
     await mkdir(paths.delegations, { recursive: true });
     await writeJsonAtomic(join(paths.delegations, `${delegation.delegation_id}.json`), delegation);
     await recordDelegationTiming(root, delegation);
+    for (const entry of abandoned) await writeFailedDelegation(root, entry, new Error(t`venció sin que constara su arranque; la sustituye ${delegation.delegation_id}`));
   });
   // Delegar es empezar a trabajarla: el fin de turno sigue con ella (SS1, 1.8.0). Lo que lanza Nilo en nombre de una sesión no: puede estar cerrada.
   if (!byNilo) await carryInitiative(root, session, delegation.initiative_id);

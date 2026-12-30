@@ -1,4 +1,5 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic, writeTextAtomic } from "#core/json";
 import { withLock } from "#core/lock";
@@ -8,10 +9,57 @@ import { t } from "#core/texts";
 /** Etapas observadas por sus dueños. Una revisión sustituye a la anterior por id.
  * Los intervalos pueden solaparse: ciclo, claim y herramienta no se suman.
  * null significa desconocido; nunca se reparte un total ni se reconstruye historia.
+ *
+ * Medir no para el trabajo (EN4, 1.8.4): quien mide ya guardó lo suyo. Lo que no
+ * entra en el registro, porque otro lo tiene o no se deja escribir, va a un fichero
+ * aparte; toda lectura lo cuenta y la siguiente escritura lo junta.
  */
 export const STAGE_KINDS = Object.freeze(["model", "tool", "test", "coordination", "claim", "cycle",
   "wait-owner", "wait-capacity", "wait-provider", "exploration", "provider+tool"]);
 export const timingLedgerPath = (root) => join(harnessPaths(root).runtime, "metrics", "stages.jsonl");
+
+const metricsPath = (root) => join(harnessPaths(root).runtime, "metrics");
+const PENDING = /^stages-pending-\d+-[a-f0-9-]{36}\.jsonl$/;
+/** Cuánto espera una medida su turno: no pierde nada por no esperar más. */
+const LEDGER_WAIT_MS = 1_000;
+
+/** Los ficheros con lo que no entró, del más antiguo al más reciente. */
+async function pendingFiles(root) {
+  const names = await readdir(metricsPath(root)).catch((error) => { if (error.code === "ENOENT") return []; throw error; });
+  return names.filter((name) => PENDING.test(name)).sort().map((name) => join(metricsPath(root), name));
+}
+
+/** El registro y lo que espera entrar en él, en su orden: una revisión posterior va detrás. */
+async function ledgerText(root) {
+  // Lo pendiente primero: si otro lo junta mientras tanto, el registro que se lee después ya lo trae.
+  const pending = [];
+  for (const path of await pendingFiles(root)) pending.push(await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; }));
+  const text = await readFile(timingLedgerPath(root), "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; });
+  // Un append en curso puede dejar la última línea incompleta; aún no es un evento.
+  return [text.slice(0, text.lastIndexOf("\n") + 1), ...pending].join("");
+}
+
+/** Con el candado: lleva al registro lo que esperaba. Va antes que lo nuevo, y repetirlo no cuenta dos veces (mismo id). */
+async function absorbPending(root) {
+  for (const path of await pendingFiles(root)) {
+    await appendFile(timingLedgerPath(root), await readFile(path, "utf8"), "utf8");
+    await rm(path, { maxRetries: 3 });
+  }
+}
+
+/** Añade las líneas al registro o, si no puede, las deja aparte. Si ni eso puede, lo dice y no falla. */
+async function writeLines(root, text) {
+  try {
+    await mkdir(metricsPath(root), { recursive: true });
+    await withLock(harnessPaths(root).locks, "timing-ledger", async () => {
+      await absorbPending(root);
+      await appendFile(timingLedgerPath(root), text, "utf8");
+    }, { timeoutMs: LEDGER_WAIT_MS });
+  } catch {
+    await writeTextAtomic(join(metricsPath(root), `stages-pending-${Date.now()}-${randomUUID()}.jsonl`), text)
+      .catch((error) => { process.stderr.write(t`Nilo no pudo anotar cuánto tardó esto (${error.message}); el trabajo sigue.` + "\n"); });
+  }
+}
 
 export async function recordStages(root, stages) {
   if (!stages.length) return [];
@@ -30,8 +78,7 @@ export async function recordStages(root, stages) {
       started_at: started, ended_at: ended, duration_ms: duration !== null && duration >= 0 ? duration : null,
       ...(duration !== null && duration < 0 ? { unmeasured: t("el final informado precede al inicio") } : {}) };
   });
-  await mkdir(join(harnessPaths(root).runtime, "metrics"), { recursive: true });
-  await withLock(harnessPaths(root).locks, "timing-ledger", () => appendFile(timingLedgerPath(root), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, "utf8"));
+  await writeLines(root, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   return lines;
 }
 
@@ -39,13 +86,8 @@ export const recordStage = async (root, stage) => (await recordStages(root, [sta
 
 /** Sólo lee etapas ya registradas. No abre delegaciones, runs ni transcripts. */
 export async function readStages(root, filters = {}) {
-  const text = await readFile(timingLedgerPath(root), "utf8").catch((error) => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
   const stages = new Map();
-  // Un append en curso puede dejar la última línea incompleta; aún no es un evento.
-  for (const line of text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean)) {
+  for (const line of (await ledgerText(root)).split("\n").filter(Boolean)) {
     const stage = JSON.parse(line);
     stages.set(stage.id, stage);
   }
@@ -63,7 +105,8 @@ export const stageSummaryPath = (root) => join(harnessPaths(root).runtime, "metr
 export async function summarizeStages(root, { before, apply = false }) {
   const path = timingLedgerPath(root);
   const work = async () => {
-    const text = await readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return ""; throw error; });
+    if (apply) await absorbPending(root);
+    const text = await ledgerText(root);
     const time = (stage) => Date.parse(stage.ended_at ?? stage.started_at ?? "");
     const stages = await readStages(root);
     const old = stages.filter((stage) => time(stage) < before);
