@@ -228,7 +228,6 @@
  "acceptance.test_command no puede usar shell (| & ; < > $ `): corre sin shell desde la raíz del proyecto. Para otro directorio, el flag del runner (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); para varios pasos, cada uno como validación del proyecto en quality.validations con su cwd": "acceptance.test_command can't use shell syntax (| & ; < > $ `): it runs without a shell from the project root. For another directory, use the runner's flag (npm --prefix DIR test, pnpm -C DIR test, node --test DIR/x.test.mjs); for several steps, make each one a project validation in quality.validations with its cwd",
  "acceptance.visual_evidence debe nombrar un directorio concreto dentro del proyecto": "acceptance.visual_evidence must name a specific directory inside the project",
  "aceptación ejecutada por Nilo en el host: {0}": "acceptance run by Nilo on the host: {0}",
- "aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque": "acceptance run by Nilo on the candidate's base, in the block's isolated tree",
  "aceptación verificada": "acceptance verified",
  "ajusta tu lado a esos campos; si ya los cumple y quien falla es {0}, dilo en tu entrega con la salida que lo demuestra y pide un diagnóstico": "adjust your side to those fields; if it already meets them and the one failing is {0}, say so in your delivery with the output that shows it and ask for a diagnosis",
  "ajusta tu lado a los campos de ahora, que están en «Lo que te pasas con otras units» de tu brief, y vuelve a entregar": "adjust your side to the current fields, which are under \"What you exchange with other units\" in your brief, and deliver again",
@@ -627,5 +626,8 @@
  "Mandan de la general a la concreta. Van enteras en tu encargo; si no te llegó alguna, nilo memory:show NOMBRE. Sus documentos puedes leerlos; no amplían tu alcance.": "They rule from general to concrete. They come whole in your assignment; if one did not arrive, nilo memory:show NAME. You may read their documents; they do not widen your scope.",
  "## Normas de lo que escribes": "## Norms of what you write",
  "- Antes de entregar, córrelo como la auditoría, y los tipos y el estilo del proyecto: nilo code:run:try --checks --id {0} --agent-id ID --claim-id UUID --delegation-id UUID": "- Before delivering, run it as the audit will, with the project's types and style: nilo code:run:try --checks --id {0} --agent-id ID --claim-id UUID --delegation-id UUID",
- "  Lo de `code:run:try`, si no cambiaste nada después, entra solo: no lo copies. Sin ello, declara al menos una prueba.": "  What `code:run:try` ran goes in by itself if you changed nothing afterwards: don't copy it. Without it, declare at least one test."
+ "  Lo de `code:run:try`, si no cambiaste nada después, entra solo: no lo copies. Sin ello, declara al menos una prueba.": "  What `code:run:try` ran goes in by itself if you changed nothing afterwards: don't copy it. Without it, declare at least one test.",
+ "no consta de qué revisión partió la entrega": "there is no record of which revision the delivery started from",
+ "la base {0} no se pudo montar entera: {1}": "base {0} could not be mounted whole: {1}",
+ "aceptación ejecutada por Nilo sobre la base del candidato, entera y en su propio árbol": "acceptance run by Nilo on the candidate's base, whole and in its own tree"
 }

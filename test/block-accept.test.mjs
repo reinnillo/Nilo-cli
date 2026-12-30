@@ -124,7 +124,7 @@ async function reorganizacion(t, { baseRota = false, candidatoRoto = false } = {
   await entregar(root);
   const vistos = [];
   const runCommand = async ({ tree }) => {
-    const content = await readFile(join(tree ?? root, "src", "base.mjs"), "utf8");
+    const content = (await readFile(join(tree ?? root, "src", "base.mjs"), "utf8")).replaceAll("\r\n", "\n");
     vistos.push(content);
     const failed = content.includes("ROTO");
     return { exit_code: failed ? 1 : 0, stdout: "", stderr: failed ? "base.mjs: la prueba falla" : "", started_at: new Date().toISOString(),
@@ -157,6 +157,32 @@ test("una reorganización roja en la base no puede probar que conserva nada: REF
   const failure = audit.failures.find((entry) => /REFACTOR-BASE-RED/.test(entry.check));
   assert.match(failure.observed, /en la base terminó con exit 1: base\.mjs: la prueba falla/);
   assert.match(failure.recommendation, /unit change previa/);
+});
+
+test("RO1: una reorganización se compara con el proyecto entero como era, no con sus ficheros viejos junto a los nuevos de otra tarea", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "nilo-refactor-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = await proyecto(parent, "vecina", { risk: "medium" });
+  const { CODE_UNIT } = await import("./support/code-cycle.mjs");
+  await updateAuthorizedUnit({ project: root, id: UNIT, reason: "La unit es una reorganización del helper",
+    spec: { code_unit: { ...CODE_UNIT, intent: "refactor", objective: { ...CODE_UNIT.objective, non_goals: ["Cambiar el comportamiento del helper"] } } } });
+  await writeFile(join(root, "src", "base.mjs"), "export const nuevo = 1;\n", "utf8");
+  await entregar(root);
+  // Otra tarea guarda en medio un fichero que ya usa lo nuevo: con el base.mjs viejo al lado nunca estuvo en el proyecto.
+  await mkdir(join(root, "otra"), { recursive: true });
+  await writeFile(join(root, "otra", "usa.mjs"), 'import { nuevo } from "../src/base.mjs";\n', "utf8");
+  gitIn(root, ["add", "otra"]); gitIn(root, ["commit", "-qm", "otra tarea"]);
+  const vistos = [];
+  const runCommand = async ({ tree, against }) => {
+    const usa = existsSync(join(tree, "otra", "usa.mjs"));
+    const exit_code = usa && !(await readFile(join(tree, "src", "base.mjs"), "utf8")).includes("nuevo") ? 1 : 0;
+    vistos.push([against, usa, exit_code]);
+    return { exit_code, stdout: "", stderr: exit_code ? "no exporta nuevo" : "" };
+  };
+  const block = (await blockOf(root, UNIT)).ref;
+  const result = await acceptBlock({ project: root, block, sessionId: await planningSession(root), runCommand });
+  assert.deepEqual(vistos.slice(0, 2), [["base", false, 0], ["candidate", true, 0]]);
+  assert.equal(result.verdict, "PASS", JSON.stringify(result.findings));
 });
 
 test("BA1: una reorganización roja en ambos sigue reprobando aunque el comando sea PREEXISTENTE", async (t) => {

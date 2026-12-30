@@ -138,9 +138,10 @@ export async function mountSavedTree(root, { inside = false } = {}) {
 /**
  * Monta una revisión pasada con `contents` encima (`[{ path, bytes }]`; `null`
  * lo borra) y después `current`, los ficheros que se toman del proyecto de
- * ahora: una comprobación nueva sobre código que ya pasó (RF2, 1.6.1).
+ * ahora: una comprobación nueva sobre código que ya pasó (RF2, 1.6.1), o el
+ * proyecto como era antes de una entrega (RO1, 1.8.4).
  */
-export async function mountRevision(root, { revision, contents = [], current = [] }) {
+export async function mountRevision(root, { revision, contents = [], current = [], outputs = [] }) {
   await scmFor(root).verify();
   const replaced = new Set([...contents.map((entry) => entry.path), ...current]);
   return mountTree(root, { revision, skip: (file) => replaced.has(file), fill: async (tree) => {
@@ -151,5 +152,5 @@ export async function mountRevision(root, { revision, contents = [], current = [
       await writeFile(target, bytes);
     }
     await copyFrom(root, tree, current);
-  } });
+  }, outputs });
 }

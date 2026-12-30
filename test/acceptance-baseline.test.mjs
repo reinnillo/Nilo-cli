@@ -103,25 +103,28 @@ test("BA1: un fallo previo del comando no anula un defecto independiente que sos
 });
 
 for (const deleted of [false, true]) {
-  test(`BA1: restaura rutas nuevas y ${deleted ? "borradas" : "modificadas"} aunque la ejecución de la base lance un error`, async (t) => {
+  test(`RO1: la base se prueba entera y aparte, con rutas nuevas y ${deleted ? "borradas" : "modificadas"}, y su árbol se quita aunque la ejecución lance un error`, async (t) => {
     const data = await caso(t);
     const basePath = join(data.root, "src/base.mjs");
     if (deleted) await rm(basePath);
     else await writeFile(basePath, "export const base = 9;\n");
     data.document.rounds[0].developer.scope_paths = [data.path, "src/base.mjs"];
     const tree = await mountBlockTree(data.root, { block: data.block, units: [{ unit: UNIT, run: data.document }] });
+    let base = null;
     try {
       await assert.rejects(judgeDelivery({ ...data, id: UNIT, checkResults: null, tree: tree.path,
-        runCommand: async ({ against }) => {
+        runCommand: async ({ against, tree: at }) => {
           if (against !== "base") return { exit_code: 1 };
-          assert.equal(await readFile(join(tree.path, "src/base.mjs"), "utf8"), "export const base = 1;\n");
-          assert.equal(existsSync(join(tree.path, data.path)), false);
+          base = at;
+          assert.equal((await readFile(join(base, "src/base.mjs"), "utf8")).trim(), "export const base = 1;");
+          assert.equal(existsSync(join(base, data.path)), false);
+          assert.equal(existsSync(join(tree.path, data.path)), true, "el árbol del candidato no se toca");
           throw new Error("fallo del ejecutor al comprobar la base");
         } }), /fallo del ejecutor/);
-      assert.equal(existsSync(join(tree.path, data.path)), true, "la ruta creada vuelve al candidato");
+      assert.equal(existsSync(base), false, "el árbol de la base se quita");
       assert.equal(existsSync(join(tree.path, "src/base.mjs")), !deleted);
       if (!deleted) assert.equal(await readFile(join(tree.path, "src/base.mjs"), "utf8"), "export const base = 9;\n");
-      assert.equal(existsSync(basePath), !deleted, "el proyecto no participa en la restauración");
+      assert.equal(existsSync(basePath), !deleted, "el proyecto no se toca");
     } finally { await tree.release(); }
   });
 }

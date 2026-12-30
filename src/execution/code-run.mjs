@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { usageError } from "#core/error-class";
 import { canonicalJson, readJson, sha256, writeJsonAtomic } from "#core/json";
@@ -10,7 +10,7 @@ import { p, t } from "#core/texts";
 import { parseCommand, runUnitLocalOperation } from "#execution/execution";
 import { deliveredPathsOf, inheritedCandidate } from "#quality/candidate-plan";
 import { candidateBase, candidateUntrackedBase } from "#work/candidate-base";
-import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reservedWithoutBefore, reserveDeclared } from "#work/reservations";
+import { explainExtensions, reservationCovers, openingBase, reservedChanges, unitReservation, reserveDeclared } from "#work/reservations";
 import { runtimeTiming } from "#runtime/telemetry";
 import { recordStage } from "#runtime/timing-ledger";
 import { pathMatchesPattern, validateCodeUnit, verifyDiffScope } from "#execution/code-unit";
@@ -47,6 +47,7 @@ import { memoryReadPriority } from "#knowledge/memory";
 import { normReads } from "#knowledge/memory-norms";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
+import { baseGap, mountBaseTree } from "#execution/base-tree";
 import { redactSecrets } from "#execution/redact-secrets";
 import { archivePath, archivedRuns, currentRun, loadRun, runPath, runUnit } from "#execution/code-run-store";
 import { DEFAULT_MAX_ROUNDS, MAX_DEBUG_SESSIONS, TERMINAL_STATES, appendLogEvents, applyTransition, debugSessions, logEvent, logPath, mutateRun, persistTimedRun, withRunLock } from "#execution/code-run-transitions";
@@ -1387,64 +1388,13 @@ async function runAcceptanceCommand({ unit, ...options }) {
   return visual ? { ...command, visual_evidence: visual } : command;
 }
 
-/** Escribe `bytes` en `target`, o lo quita si son null (el archivo no existía). */
-async function placeContent(target, bytes) {
-  if (bytes === null) { await rm(target, { force: true }); return; }
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, bytes);
-}
-
-/**
- * La aceptación sobre la base (F1, 22.8.0; BA1): en el mismo
- * árbol aislado del bloque, lo que la entrega cambió vuelve a su contenido en la
- * base del candidato, corre `run` y lo de la entrega vuelve a su sitio. Si la
- * base no guarda el contenido de algo que cambió (una instantánea sin git que
- * sólo guarda su hash), no se puede probar sobre ella y se dice.
- */
-/**
- * Por qué no se puede volver a la base de `paths`, o null (BA1; RN1, 1.8.2): no guarda el contenido de algo que existía, o no
- * se sabe si existía. Tomar lo segundo por «no existía» quitaba los ficheros, la prueba fallaba porque no estaban y un
- * defecto de la entrega pasaba por anterior a ella.
- */
-function baseGap({ root, base, paths, untracked, reservation }) {
-  const scm = scmFor(root);
-  if (!base) return null;
-  const [unknown] = reservedWithoutBefore(scm, reservation, base, paths);
-  if (unknown) return t`la base ${String(base).slice(0, 12)} no dice qué había en ${unknown}, un repositorio que entonces no tenía historia o no existía`;
-  const missing = paths.find((path) => path in untracked || (scm.contentId(base, path) !== null && scm.blobAt(base, path) === null));
-  return missing ? t`la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}` : null;
-}
-
-async function onBaseContent({ tree, run, ...asked }) {
-  const { root, base, paths } = asked;
-  const scm = scmFor(root);
-  const gap = baseGap(asked);
-  if (gap) throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: ${gap}; la aceptación no se puede comparar sobre ella`);
-  const restored = [];
-  for (const path of paths) {
-    const existed = Boolean(base) && scm.contentId(base, path) !== null;
-    restored.push({ path, base: existed ? scm.blobAt(base, path) : null });
-  }
-  const saved = [];
-  try {
-    for (const { path, base: bytes } of restored) {
-      const target = join(tree, path);
-      saved.push({ target, bytes: await readFile(target).catch(() => null) });
-      await placeContent(target, bytes);
-    }
-    return await run();
-  } finally {
-    for (const { target, bytes } of saved.reverse()) await placeContent(target, bytes);
-  }
-}
-
 /** El fallo de una reorganización cuya aceptación no pasa en la base: no puede probar que conserva nada. */
 function refactorBaseFailure(command, unit) {
   const output = (command.stderr || command.stdout || "").trim().split("\n").slice(-3).join(" | ").slice(0, 400);
   return { check: t("la reorganización conserva el comportamiento (REFACTOR-BASE-RED)"), cause: "refactor-base",
     expected: t`${unit.acceptance.test_command} termina con exit 0 en la base del candidato, antes de la reorganización`,
     observed: t`en la base terminó con exit ${command.exit_code}${output ? `: ${output}` : ""}`,
-    evidence: t("aceptación ejecutada por Nilo sobre la base del candidato, en el árbol aislado del bloque") + outputPlace(command),
+    evidence: t("aceptación ejecutada por Nilo sobre la base del candidato, entera y en su propio árbol") + outputPlace(command),
     constraint: t("una unit intent refactor prueba que conserva el comportamiento pasando su aceptación en la base y en el candidato"),
     recommendation: t("la aceptación tiene que pasar antes de reorganizar: si la base está rota, arréglala en una unit change previa; ",
       "si la prueba es nueva, va en una unit change, no en la reorganización") };
@@ -1692,15 +1642,20 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   let declaredClass = null;
   let acceptanceComparison = null;
   // Una reorganización corre su aceptación primero en la base y después en el
-  // candidato, en el mismo árbol aislado del bloque (F1, 22.8.0). Sin árbol (la
-  // prueba previa del developer) no hay dónde volver a la base sin tocar el proyecto.
+  // candidato, cada una en su árbol (F1, 22.8.0; RO1, 1.8.4). Sin el del bloque
+  // (la prueba previa del developer) no se compara nada.
   const refactor = unit.intent === "refactor" && Boolean(tree);
   const accept = async () => {
     const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...options });
     const against = { root, base: changes.base, paths: changes.paths, untracked: candidateUntrackedBase(document), reservation };
-    const base = () => onBaseContent({ ...against, tree,
-      run: () => run({ label: "acceptance:base", against: "base" }) });
+    /** La aceptación en la base entera, o `{ gap }`. */
+    const base = async () => {
+      const mounted = await mountBaseTree({ ...against, outputs: [unit.acceptance.visual_evidence].filter(Boolean) });
+      if (mounted.gap) return mounted;
+      try { return await run({ label: "acceptance:base", against: "base", tree: mounted.path }); } finally { await mounted.release(); }
+    };
     let onBase = refactor ? await base() : null;
+    if (onBase?.gap) throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: ${onBase.gap}; la aceptación no se puede comparar sobre ella`);
     const candidate = await run();
     // Sin el contenido de la base (una instantánea que sólo guarda hashes) no hay con qué comparar: el fallo cuenta
     // como siempre y se dice. Una reorganización sí lo necesita, y su base ya lo exigió arriba.
@@ -1717,6 +1672,10 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     if (candidate.exit_code !== 0 && tree) {
       const repeated = await run({ label: "acceptance:repeat" });
       onBase ??= await base();
+      if (onBase.gap) {
+        acceptanceComparison = { status: "UNAVAILABLE", reason: t`${onBase.gap}; no se compara el fallo con ella` };
+        return [candidate, { ...repeated, attempt: 2 }];
+      }
       acceptanceComparison = { status: classifyAcceptance(candidate, repeated, onBase), level: "command", base: changes.base,
         write_paths: scope.write_paths,
         scope_notice: t("se clasifica el comando completo; la aceptación puede abarcar más que el write-set de la unit") };
