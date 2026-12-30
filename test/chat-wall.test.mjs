@@ -607,7 +607,7 @@ test("SE1: sin git, dentro del encierro una clave tapada no se ve cambiada ni se
   assert.equal(status.code, 0, status.stderr);
   assert.doesNotMatch(status.stdout, /server\.key|almacen|cert\.pem|\.env/);
   assert.match((await execute(wall.agent(), ["cat", "cert.pem"], { cwd: root, env: wallEnvironment(env) })).stdout, /BEGIN CERTIFICATE/);
-  assert.match((await nilo("scm:commit", "--path", "server.key", "--summary", "x")).stderr, /SCM-PATH-EXCLUDED/);
+  assert.match((await nilo("scm:commit", "--path", "server.key", "--summary", "x")).stderr, /SCM-PATH-COVERED/);
 });
 
 test("EV1: el agente sabe qué está tapado y cómo se permite, y una clave que guarda git se avisa una vez", async (t) => {
