@@ -71,10 +71,11 @@ export function awaitingDiagnosis(record) {
 }
 
 /**
- * Una auditoría que paró porque lo instalado no era lo del lockfile no juzgó el
- * bloque (H3, 9.0.0): ni gasta el diagnóstico pendiente ni espera al debugger.
+ * Una auditoría que paró porque lo instalado no era lo del lockfile (H3, 9.0.0) o
+ * porque a la copia le faltaba algo sin guardar (JU1, 1.8.4) no juzgó el bloque:
+ * ni gasta el diagnóstico pendiente ni espera al debugger.
  */
-const byDependencies = (entry) => entry.kind === "audit" && entry.blocked_by === "dependencies";
+const stoppedBy = (entry, ...causes) => entry.kind === "audit" && causes.includes(entry.blocked_by);
 
 /**
  * Un juicio de parte del bloque (VF2, 1.7.0): alguna hermana seguía abierta, así
@@ -84,7 +85,7 @@ const byDependencies = (entry) => entry.kind === "audit" && entry.blocked_by ===
 const apartFromBlock = (entry) => entry.kind === "audit" && entry.joint === false;
 
 function lastJudging(record) {
-  return record.entries.filter((entry) => !byDependencies(entry) && !apartFromBlock(entry)).at(-1) ?? null;
+  return record.entries.filter((entry) => !stoppedBy(entry, "dependencies", "unsaved") && !apartFromBlock(entry)).at(-1) ?? null;
 }
 
 /** Los commits de las units que se cerraron después de la última comprobación conjunta en PASS: se despliegan con la siguiente, no antes. */
@@ -97,7 +98,13 @@ export function commitsApart(record) {
 /** La auditoría que paró por la deriva de dependencias, si es la última entrada: el bloque espera la instalación. */
 export function awaitingInstall(record) {
   const last = record.entries.at(-1);
-  return last && byDependencies(last) ? last : null;
+  return last && stoppedBy(last, "dependencies") ? last : null;
+}
+
+/** La que paró porque la prueba necesita ficheros sin guardar, si es la última entrada: el bloque espera a que se guarden. */
+export function awaitingSave(record) {
+  const last = record.entries.at(-1);
+  return last && stoppedBy(last, "unsaved") ? last : null;
 }
 
 const followUpKey = (entry) => `${entry.kind}:${entry.category ?? ""}:${entry.validation ?? ""}:${entry.finding ?? ""}:${entry.failures?.[0] ?? ""}`;

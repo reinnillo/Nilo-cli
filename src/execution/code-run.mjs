@@ -48,6 +48,7 @@ import { normReads } from "#knowledge/memory-norms";
 import { acceptanceExitCode, captureVisualEvidence } from "#execution/visual-evidence";
 import { CONTRACT_AMEND_EVENT, CONTRACT_WIDEN_EVENT, ESCALATE_PLANNER_EVENT, UNIT_REMOVE_EVENT } from "#execution/run-events";
 import { baseGap, mountBaseTree } from "#execution/base-tree";
+import { absentInBase, unsavedOutside, withUnsaved } from "#execution/unsaved-files";
 import { redactSecrets } from "#execution/redact-secrets";
 import { archivePath, archivedRuns, currentRun, loadRun, runPath, runUnit } from "#execution/code-run-store";
 import { DEFAULT_MAX_ROUNDS, MAX_DEBUG_SESSIONS, TERMINAL_STATES, appendLogEvents, applyTransition, debugSessions, logEvent, logPath, mutateRun, persistTimedRun, withRunLock } from "#execution/code-run-transitions";
@@ -1613,7 +1614,7 @@ function interfaceFailure(entry, unitId) {
  * eso lleva la identidad de la entrega (`audited`): `recordJudgement` sólo la
  * escribe si sigue siendo la activa.
  */
-export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand, tree = null }) {
+export async function judgeDelivery({ root, id, document, agentId, claimId, checkResults, runCommand, tree = null, changes: mounted = null }) {
   assertState(document, "AUDITING", "auditBlock");
   const byAcceptance = checkResults === null;
   const { checks: declaredChecks, findings: findingChecks } = byAcceptance ? { checks: [], findings: [] } : splitFindingChecks(checkResults);
@@ -1641,6 +1642,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   let commands = [];
   let declaredClass = null;
   let acceptanceComparison = null;
+  let unsaved = [];
   // Una reorganización corre su aceptación primero en la base y después en el
   // candidato, cada una en su árbol (F1, 22.8.0; RO1, 1.8.4). Sin el del bloque
   // (la prueba previa del developer) no se compara nada.
@@ -1648,15 +1650,34 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   const accept = async () => {
     const run = (options = {}) => runAcceptanceCommand({ root, workItemId: id, unit, runCommand, claimId, owner: agentId, tree, ...options });
     const against = { root, base: changes.base, paths: changes.paths, untracked: candidateUntrackedBase(document), reservation };
+    const places = { outputs: [unit.acceptance.visual_evidence].filter(Boolean), commands: [unit.acceptance.test_command] };
     /** La aceptación en la base entera, o `{ gap }`. */
-    const base = async () => {
-      const mounted = await mountBaseTree({ ...against, outputs: [unit.acceptance.visual_evidence].filter(Boolean) });
-      if (mounted.gap) return mounted;
-      try { return await run({ label: "acceptance:base", against: "base", tree: mounted.path }); } finally { await mounted.release(); }
+    const base = async (extra = []) => {
+      const mount = await mountBaseTree({ ...against, ...places, unsaved: extra });
+      if (mount.gap) return mount;
+      try {
+        // Lo que la entrega trae nuevo no pudo fallar antes: sin ello en la base, su rojo sólo dice que falta.
+        const [absent] = refactor ? [] : await absentInBase(unit.acceptance.test_command, { tree, base: mount.path, created: createdPathsOf(delivery) });
+        if (absent) return { gap: t`en la base ${String(changes.base).slice(0, 12)} no existía ${absent}, que es lo que comprueba el comando` };
+        return await run({ label: extra.length ? "acceptance:base:unsaved" : "acceptance:base", against: "base", tree: mount.path });
+      } finally { await mount.release(); }
     };
     let onBase = refactor ? await base() : null;
     if (onBase?.gap) throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: ${onBase.gap}; la aceptación no se puede comparar sobre ella`);
     const candidate = await run();
+    // Antes de decir de quién es un rojo: si la copia no lleva algo que el proyecto tiene sin guardar, se mira si es por eso (JU1, 1.8.4).
+    const red = [candidate, onBase].filter((entry) => entry && entry.exit_code !== 0 && !entry.timed_out);
+    const outside = tree && red.length ? await unsavedOutside(root) : [];
+    if (outside.length) {
+      const whole = candidate.exit_code === 0 ? await base(outside)
+        : await withUnsaved(root, { changes: mounted ?? changes.paths, unsaved: outside, ...places }, (path) => run({ label: "acceptance:unsaved", against: "unsaved", tree: path }));
+      if (whole.exit_code === 0) {
+        unsaved = outside;
+        return [candidate, { ...whole, against: "unsaved" }];
+      }
+      // Ni con ello pasa: se compara con la base, que también lo lleva puesto para que no falle por lo que le falta.
+      if (candidate.exit_code !== 0) onBase = null;
+    }
     // Sin el contenido de la base (una instantánea que sólo guarda hashes) no hay con qué comparar: el fallo cuenta
     // como siempre y se dice. Una reorganización sí lo necesita, y su base ya lo exigió arriba.
     const gap = candidate.exit_code !== 0 && tree && !onBase ? baseGap(against) : null;
@@ -1671,7 +1692,8 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
     }
     if (candidate.exit_code !== 0 && tree) {
       const repeated = await run({ label: "acceptance:repeat" });
-      onBase ??= await base();
+      onBase ??= await base(outside);
+      if (onBase.gap && refactor) throw new Error(t`ACCEPTANCE-BASE-UNAVAILABLE: ${onBase.gap}; la aceptación no se puede comparar sobre ella`);
       if (onBase.gap) {
         acceptanceComparison = { status: "UNAVAILABLE", reason: t`${onBase.gap}; no se compara el fallo con ella` };
         return [candidate, { ...repeated, attempt: 2 }];
@@ -1735,7 +1757,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   // Una aceptación que falla con lo instalado distinto del
   // lockfile no dice nada del candidato hasta instalar (H3, 9.0.0).
   const dependencyDrift = failedCommandDrift(commands);
-  const blocked = dependencyDrift.length > 0 || (!passed && (acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands)));
+  const blocked = unsaved.length > 0 || dependencyDrift.length > 0 || (!passed && (acceptanceComparison?.status === "INESTABLE" || isInfrastructureOrBindingFailure(failures, commands)));
   const result = blocked ? "BLOCKED" : (passed ? "PASS" : "FAIL");
   const classification = classifyAudit({ result, blocked, failures, commands, verification,
     pendingScopeFailure: !verification.ok, declared: declaredClass, dependencyDrift, acceptanceComparison });
@@ -1760,7 +1782,7 @@ export async function judgeDelivery({ root, id, document, agentId, claimId, chec
   }
   // La suite del proyecto no es de la unit: corre una vez por bloque (`auditBlock`).
   return { audited, result, blocked, checks, failures, commands, verification, contradicted, followUps, classification, recovery,
-    dependencyDrift, verifiedFindings, acceptanceComparison, ...(returned ? { returned: { max_rounds: maxRounds } } : {}),
+    dependencyDrift, unsaved, verifiedFindings, acceptanceComparison, ...(returned ? { returned: { max_rounds: maxRounds } } : {}),
     // Una reorganización muestra lo que pesaba y pesa (F1, 22.8.0): la evidencia de que redujo.
     ...(unit.intent === "refactor" ? { weight: delivery.weight ?? [] } : {}) };
 }

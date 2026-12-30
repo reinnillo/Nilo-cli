@@ -31,14 +31,24 @@ export const unownedMeasurePath = (root) => join(harnessPaths(root).runtime, "un
  * la caché de fechas del árbol sin git, que guarda quien se queda la medida.
  */
 export async function measureUnownedChanges(root, { repositories = installationRepositories(root), reservations = () => liveReservations(root), now = Date.now(), persist = false } = {}) {
+  const free = await unownedPaths(root, { repositories, reservations, persist });
+  return free && { measured_at: new Date(now).toISOString(), total: free.length, paths: free.slice(0, UNOWNED_LISTED) };
+}
+
+/** Todas las rutas sin dueño, medidas ahora; null sin control de versiones. */
+export async function unownedPaths(root, { repositories = installationRepositories(root), reservations = () => liveReservations(root), persist = false } = {}) {
   const scm = scmFor(root, { repositories });
   if (!scm.available()) return null;
-  const measured_at = new Date(now).toISOString();
   const paths = (await scm.workingTreePaths({ persist })).filter((path) => !path.startsWith(".Nilo/"));
-  if (!paths.length) return { measured_at, total: 0, paths: [] };
+  if (!paths.length) return [];
   const covered = reservationsMatcher(await reservations());
-  const free = paths.filter((path) => !covered(path)).sort();
-  return { measured_at, total: free.length, paths: free.slice(0, UNOWNED_LISTED) };
+  return paths.filter((path) => !covered(path)).sort();
+}
+
+/** De `paths`, las que siguen sin guardar. */
+export async function stillUnsaved(root, paths) {
+  const now = new Set(await scmFor(root).workingTreePaths());
+  return paths.filter((path) => now.has(path));
 }
 
 /** La última medida guardada, o null si nunca se midió. */

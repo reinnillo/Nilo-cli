@@ -18,6 +18,7 @@ import { closeStatusMemory, markStaleMemory } from "#knowledge/memory";
 import { markStaleNotes, notesToCheck } from "#knowledge/notes";
 import { deliveredPaths, uncommittedCandidatePaths } from "#quality/candidate-plan";
 import { mountBlockTree } from "#execution/block-tree";
+import { unsavedNotice, unsavedOutside, withUnsaved } from "#execution/unsaved-files";
 import { asSuiteEntry, runContainerChecks } from "#execution/container-check";
 import { REPEATED_FAILURE_UNITS, captureCandidate, storeFailedCandidate, unreviewedFailures } from "#execution/failed-candidates";
 import { openBlockFollowUps, preexistingCitations } from "#work/block-follow-ups";
@@ -56,6 +57,11 @@ import { annotatePass, assertCheckCoverage, assertFindingChecks, passBlockers, s
 function blockAwaitsInstall(ref, drift) {
   return new Error(t(p`BLOCK-AWAITS-INSTALL: lo instalado no es lo que fija el lockfile y el bloque ${ref} no se puede juzgar; `,
     p`instala con ${drift.map((entry) => entry.command).join(t(" y "))} y vuelve a auditar`));
+}
+
+/** Un bloque cuya prueba necesita algo sin guardar: juzgarlo antes daría lo mismo (JU1, 1.8.4). */
+function blockAwaitsSave(ref, { command, why }) {
+  return new Error(t`BLOCK-AWAITS-SAVE: el bloque ${ref} no se puede juzgar todavía: ${why} Guárdalo (${command}) o quítalo, y vuelve a juzgarlo`);
 }
 
 /** Las units de cada check: el fichero es una lista de checks, cada uno con la unit que juzga. */
@@ -160,6 +166,7 @@ async function readyBlock(root, ref) {
   const state = await blockAuditState(root, ref);
   if (state.ready === "debug") throw blockAwaitsDiagnosis(state.block);
   if (state.ready === "install") throw blockAwaitsInstall(state.block, state.dependency_drift);
+  if (state.ready === "save") throw blockAwaitsSave(state.block, state.unsaved);
   if (!state.ready) {
     const waiting = state.units.map((entry) => (entry.phase === "working" ? `${entry.unit} (${entry.run_state ?? t("sin run")})`
       : t`${entry.unit} (entregada, espera a ${(entry.waits_for ?? []).join(", ")})`));
@@ -329,12 +336,12 @@ async function closeUnits({ root, state, units, runs, judge, checksOf, runComman
   for (let pending = units; ;) {
     // La aceptación y la suite corren en el árbol del bloque, sin lo que otras
     // units llevan a medias (S1, 20.1.0); se quita al terminar de juzgar.
-    const tree = await mountBlockTree(root, { block: state.block, units: pending.map((unit) => ({ unit, run: runs.get(unit).run })) });
+    const tree = await mountBlockTree(root, { block: state.block, units: pending.map((unit) => ({ unit, run: runs.get(unit).run })), commands: await closedCommands(root, state) });
     let captured;
     let pass;
     try {
       captured = await captureCandidate(tree.path, tree.changes).catch((error) => ({ error: error.message }));
-      pass = await judgeUnits({ root, state, units: pending, runs, judge, checksOf, runCommand, tree: tree.path });
+      pass = await judgeUnits({ root, state, units: pending, runs, judge, checksOf, runCommand, tree: tree.path, changes: tree.changes });
     } finally { await tree.release(); }
     if (pass.result) return pass.result;
     passes.push(pass);
@@ -385,20 +392,38 @@ async function closedAcceptances(root, state, judged) {
   return validations;
 }
 
+/** Las aceptaciones de las units ya cerradas del bloque: la comprobación conjunta las vuelve a correr en su copia. */
+async function closedCommands(root, state) {
+  return (await Promise.all(state.judged.map(async (unit) => (await getWorkItem(root, unit)).item.code_unit?.acceptance?.test_command))).filter(Boolean);
+}
+
+/** Lo que falta guardar para que pase lo que falló de la suite, si es eso (JU1, 1.8.4); vacío si no lo explica. */
+async function suiteNeedsUnsaved({ root, state, units, judge, runs, validations, failed, changes, runCommand }) {
+  const again = validations.filter((entry) => failed.some((result) => result.id === entry.id));
+  const unsaved = again.length === failed.length ? await unsavedOutside(root) : [];
+  if (!unsaved.length) return [];
+  const commands = [...units.map((unit) => runs.get(unit).run.unit.acceptance.test_command), ...await closedCommands(root, state)];
+  const results = await withUnsaved(root, { changes, unsaved, commands }, (tree) => runAuditSuite({ root, unitId: units[0] ?? state.judged[0], validations: again,
+    runCommand, claimId: judge.claimId, owner: judge.agentId, tree }));
+  return results.every((entry) => entry.exit_code === 0) ? unsaved : [];
+}
+
 /** Lo que entregó cada unit cerrada del bloque: decide qué validaciones comprueban algo que el bloque cambió. */
 async function closedDeliveries(root, state) {
   return (await Promise.all(state.judged.map((unit) => readUnitCodeRun(root, unit)))).flatMap(deliveredPaths);
 }
 
 /** Los veredictos de cada unit y la comprobación conjunta, en el árbol del bloque; o `result` si para antes de juzgar. */
-async function judgeUnits({ root, state, units, runs, judge, checksOf, runCommand, tree }) {
+async function judgeUnits({ root, state, units, runs, judge, checksOf, runCommand, tree, changes }) {
   const { agentId, claimId, model } = judge;
   const judged = [];
   for (const unit of units) {
     const { run } = runs.get(unit);
     judged.push({ unit, judgement: await judgeDelivery({ root, id: unit, document: run, agentId, claimId, checkResults: checksOf(unit),
-      runCommand, tree }) });
+      runCommand, tree, changes }) });
   }
+  const unsaved = [...new Set(judged.flatMap((entry) => entry.judgement.unsaved))];
+  if (unsaved.length) return { result: await blockedByUnsaved({ root, state, units, judge, unsaved, suite: [] }) };
   // Lo instalado no es lo del lockfile y una aceptación falló: el árbol no es
   // reproducible y ninguna unit es culpable hasta instalar (H3, 9.0.0).
   const acceptanceDrift = failedCommandDrift(judged.flatMap((entry) => entry.judgement.commands));
@@ -441,6 +466,8 @@ async function judgeUnits({ root, state, units, runs, judge, checksOf, runComman
     }
     const failed = suite.filter((entry) => entry.exit_code !== 0);
     const suiteDrift = failedCommandDrift(failed);
+    const missing = failed.length && !suiteDrift.length && !diagnosis ? await suiteNeedsUnsaved({ root, state, units, judge, runs, validations, failed, changes, runCommand }) : [];
+    if (missing.length) return { result: await blockedByUnsaved({ root, state, units, judge, unsaved: missing, suite }) };
     if (suiteDrift.length) return { result: await blockedByDependencies({ root, state, units, judge, drift: suiteDrift, suite, architectureChecks: architectural.checks }) };
     // Sin ninguna abierta no hay culpable que nombrar ni a quién devolverlo: lo encauza la sesión en otra unit.
     if (failed.length && !units.length) return { result: await jointFailure({ root, state, judge, suite, failed }) };
@@ -630,6 +657,21 @@ async function blockedByDependencies({ root, state, units: held, judge, drift, s
   return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", blocked_by: "dependencies", culprits: [],
     units, findings: [], suite: suiteSummary(suite), follow_ups: [], dependency_drift: drift,
     next: t`instala las dependencias (${drift.map((entry) => entry.command).join(t(" y "))}) y vuelve a auditar el bloque`, record: recordPath, audited_at: at };
+}
+
+/**
+ * Una prueba falla sólo porque a la copia le falta algo que el proyecto tiene sin guardar (JU1, 1.8.4): no es de la tarea ni
+ * un fallo antiguo. Nada se escribe en las units ni se gasta ronda; el registro lleva los ficheros y `next` dice qué hacer.
+ */
+async function blockedByUnsaved({ root, state, units: held, judge, unsaved, suite }) {
+  const at = new Date().toISOString();
+  const units = held.map((unit) => ({ unit, held: true }));
+  const record = await appendBlockEntry(root, state.block, { kind: "audit", at, auditor: judge.agentId, model: judge.model, verdict: "BLOCKED",
+    blocked_by: "unsaved", culprits: [], units, findings: [], suite: suiteSummary(suite), unsaved });
+  if (judge.claimId) await releaseBlockClaim({ project: root, block: state.block, claimId: judge.claimId, owner: judge.agentId, via: "code:block:audit" });
+  const { command, why } = unsavedNotice(root, unsaved);
+  return { schema_version: BLOCK_AUDIT_SCHEMA_VERSION, block: state.block, verdict: "BLOCKED", blocked_by: "unsaved", culprits: [],
+    units, findings: [], suite: suiteSummary(suite), follow_ups: [], unsaved, next: `${command}: ${why}`, record, audited_at: at };
 }
 
 /**

@@ -279,6 +279,12 @@ function blockStep(item, claim, state, { delegations = [], sessions = [], initia
       why: t(p`${state.dependency_drift.map((entry) => entry.detail).join("; ")}. La última auditoría paró sin juzgar: ninguna unit gastó ronda. `,
         "Con lo instalado igual al lockfile lo entregado se puede volver a juzgar") };
   }
+  // La prueba sólo pasa con algo que el proyecto tiene sin guardar (JU1, 1.8.4): guardarlo o quitarlo lo decide la sesión.
+  if (state.ready === "save") {
+    const { command, why, paths } = state.unsaved;
+    return { do: t`Guardar lo que falta para juzgar el bloque ${state.block}`, command: `nilo code:block:show --block ${state.block}`, cause: waitCause("unsaved-files", { unit: item.id, block: state.block, files: paths.slice(0, 10) }),
+      why: t`${why} La orden: ${command}. Ninguna unit gastó ronda; en cuanto cambie alguno, el bloque se vuelve a juzgar. Si no sabes si van en el proyecto, pregúntale al propietario` };
+  }
   if (own.waits_for) {
     return { do: t`Esperar a ${own.waits_for.join(", ")}: ${item.id} se juzga después`,
       command: `nilo code:block:show --block ${state.block}`, cause: blockCause(state, own),

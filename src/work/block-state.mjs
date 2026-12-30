@@ -1,6 +1,6 @@
 import { p, t } from "#core/texts";
 import { getWorkItem } from "#work/work-items";
-import { awaitingDiagnosis, awaitingInstall, commitsApart, readBlockRecord } from "#work/block-record";
+import { awaitingDiagnosis, awaitingInstall, awaitingSave, commitsApart, readBlockRecord } from "#work/block-record";
 import { dependencyDrift } from "#execution/dependency-drift";
 import { unstableAudit } from "#execution/code-run-status";
 import { parseBlockRef, readBlock } from "#work/blocks";
@@ -8,6 +8,8 @@ import { dependencyRefs } from "#work/dependency-refs";
 import { changedInterfaces, interfacesOfUnit } from "#work/interface-state";
 import { liveBlockRuns } from "#work/block-runs";
 import { codeRunDeliveries, readUnitCodeRun } from "#work/candidate";
+import { stillUnsaved } from "#work/unowned-changes";
+import { unsavedNotice } from "#execution/unsaved-files";
 import { candidateWritePaths, reservationOverlaps, unitReservation } from "#work/reservations";
 import { auditedByAgent } from "#work/unit-states";
 
@@ -178,7 +180,10 @@ export async function blockAuditState(root, ref) {
   const drift = any ? await remainingDrift(root, awaitingInstall(record)) : [];
   // Todo se juzgó por separado y nadie lo comprobó junto: la última que faltaba se retiró (`work:remove`).
   const apart = !members.length && judged.length > 0 && commitsApart(record).length > 0;
-  const ready = blocked ? "debug" : drift.length ? "install" : any ? "audit" : apart ? "joint" : null;
+  // Y la que paró por ficheros sin guardar, a que cambie alguno: cuáles hacían falta sólo lo dice volver a probar (JU1, 1.8.4).
+  const missing = any || apart ? awaitingSave(record)?.unsaved ?? [] : [];
+  const unsaved = missing.length && (await stillUnsaved(root, missing)).length === missing.length ? missing : [];
+  const ready = blocked ? "debug" : drift.length ? "install" : unsaved.length ? "save" : any ? "audit" : apart ? "joint" : null;
   const instability = unstableUnits(members, [...pending.acceptance, ...pending.auditor]);
   // Lo que juzgan los runs vivos (BL2, 1.3.0): se espera su veredicto, no se lanza otro.
   const runs = (await liveBlockRuns(root)).filter((run) => run.block === block.ref);
@@ -189,7 +194,7 @@ export async function blockAuditState(root, ref) {
     ...(instability.length ? { instability } : {}),
     ...(runs.length ? { runs: runs.map((run) => ({ run_id: run.run_id, kind: run.kind, units: run.units ?? [], started_at: run.started_at, heartbeat_at: run.heartbeat_at })) } : {}),
     ...(blocked ? { suite_failures: blocked.suite.filter((entry) => entry.exit_code !== 0).map(({ id, category, command, exit_code, output_file: file }) => ({ id, category, command, exit_code, ...(file ? { output_file: file } : {}) })) } : {}),
-    ...(drift.length ? { dependency_drift: drift } : {}) };
+    ...(drift.length ? { dependency_drift: drift } : {}), ...(unsaved.length ? { unsaved: { paths: unsaved, ...unsavedNotice(root, unsaved) } } : {}) };
 }
 
 /** La deriva que paró la última auditoría, medida de nuevo en cada lockfile que la tenía. */

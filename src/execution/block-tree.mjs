@@ -24,6 +24,12 @@ import { candidateWritePaths, reservedChanges, unitReservation } from "#work/res
 /** Lo que la instalación tiene y no es del proyecto: el estado de Nilo no se enlaza en un árbol que no es una instalación. */
 const HARNESS_STATE = ".Nilo";
 
+/**
+ * Las carpetas de `.Nilo/runtime/` que nombran `commands` (JU1, 1.8.4): una aceptación puede llamar a un guion que quien
+ * planifica dejó ahí, y git no lo guarda. Sin él la prueba no corre, y no es culpa de nadie que lo entregara.
+ */
+const namedState = (commands) => [...new Set(commands.flatMap((command) => [...String(command).replaceAll("\\", "/").matchAll(/(?:^|[\s"'=])(?:\.\/)?(\.Nilo\/runtime\/[\w.-]+)\//g)].map((match) => match[1])))];
+
 /** Lo que cada unit del bloque tiene distinto de HEAD en su reserva, sin commitear. */
 async function blockChanges(root, units) {
   const paths = new Set();
@@ -66,8 +72,9 @@ async function placeEnvironment(root, tree, entry, outputs, links) {
  * el árbol; si montarlo falla, se quita solo. Antes corre lo que quien lo usa deje en
  * `closing`. `environment: false`: sólo lo que se guarda, sin nada de lo instalado.
  * `inside`: dentro de `.Nilo/`, para quien sólo alcanza la carpeta del proyecto.
+ * `commands`: los que van a correr en él, por lo que nombran del estado de Nilo.
  */
-async function mountTree(root, { revision, skip = () => false, fill, outputs = [], environment = true, inside = false }) {
+async function mountTree(root, { revision, skip = () => false, fill, outputs = [], environment = true, inside = false, commands = [] }) {
   const scm = scmFor(root);
   const nest = inside ? harnessPaths(root).runtime : tmpdir();
   await mkdir(nest, { recursive: true });
@@ -89,6 +96,7 @@ async function mountTree(root, { revision, skip = () => false, fill, outputs = [
     for (const entry of (environment ? await scm.environmentPaths() : []).filter((file) => file.split("/")[0] !== HARNESS_STATE)) {
       await placeEnvironment(root, path, entry, outputs, links);
     }
+    for (const entry of namedState(commands)) if (await exists(join(root, entry))) await placeEnvironment(root, path, entry, outputs, links);
     return { path, release, closing };
   } catch (error) {
     await release();
@@ -111,7 +119,7 @@ async function copyFrom(root, tree, files) {
  * Monta el árbol de `block` con sus `units` (`[{ unit, run }]`). Devuelve su
  * ruta, la revisión de la que parte (`base`), lo que cambió y `release`.
  */
-export async function mountBlockTree(root, { block, units, environment = true, inside = false }) {
+export async function mountBlockTree(root, { block, units, environment = true, inside = false, commands = [] }) {
   const scm = scmFor(root);
   // Lo que se monta es lo que congeló la CLI (I2, 21.1.0): un almacén cambiado por fuera no llega a juzgarse.
   await scm.verify();
@@ -120,7 +128,8 @@ export async function mountBlockTree(root, { block, units, environment = true, i
     const replaced = new Set(own);
     const base = await scm.headId();
     const outputs = units.map(({ run }) => run?.unit?.acceptance?.visual_evidence).filter(Boolean);
-    const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs, environment, inside });
+    const tree = await mountTree(root, { revision: "HEAD", skip: (file) => replaced.has(file), fill: (path) => copyFrom(root, path, own), outputs, environment, inside,
+      commands: [...commands, ...units.map(({ run }) => run?.unit?.acceptance?.test_command).filter(Boolean)] });
     return { ...tree, base, changes: own };
   } catch (error) {
     throw new Error(t(p`BLOCK-TREE-UNAVAILABLE: no se pudo montar el árbol aislado del bloque ${block} (HEAD más lo reservado por sus `,
@@ -141,7 +150,7 @@ export async function mountSavedTree(root, { inside = false } = {}) {
  * ahora: una comprobación nueva sobre código que ya pasó (RF2, 1.6.1), o el
  * proyecto como era antes de una entrega (RO1, 1.8.4).
  */
-export async function mountRevision(root, { revision, contents = [], current = [], outputs = [] }) {
+export async function mountRevision(root, { revision, contents = [], current = [], outputs = [], commands = [] }) {
   await scmFor(root).verify();
   const replaced = new Set([...contents.map((entry) => entry.path), ...current]);
   return mountTree(root, { revision, skip: (file) => replaced.has(file), fill: async (tree) => {
@@ -152,5 +161,5 @@ export async function mountRevision(root, { revision, contents = [], current = [
       await writeFile(target, bytes);
     }
     await copyFrom(root, tree, current);
-  }, outputs });
+  }, outputs, commands });
 }

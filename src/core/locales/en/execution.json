@@ -629,5 +629,10 @@
  "  Lo de `code:run:try`, si no cambiaste nada después, entra solo: no lo copies. Sin ello, declara al menos una prueba.": "  What `code:run:try` ran goes in by itself if you changed nothing afterwards: don't copy it. Without it, declare at least one test.",
  "no consta de qué revisión partió la entrega": "there is no record of which revision the delivery started from",
  "la base {0} no se pudo montar entera: {1}": "base {0} could not be mounted whole: {1}",
- "aceptación ejecutada por Nilo sobre la base del candidato, entera y en su propio árbol": "acceptance run by Nilo on the candidate's base, whole and in its own tree"
+ "aceptación ejecutada por Nilo sobre la base del candidato, entera y en su propio árbol": "acceptance run by Nilo on the candidate's base, whole and in its own tree",
+ "BLOCK-AWAITS-SAVE: el bloque {0} no se puede juzgar todavía: {1} Guárdalo ({2}) o quítalo, y vuelve a juzgarlo": "BLOCK-AWAITS-SAVE: block {0} cannot be judged yet: {1} Save it ({2}) or remove it, and judge it again",
+ "en la base {0} no existía {1}, que es lo que comprueba el comando": "in base {0} there was no {1}, which is what the command checks",
+ "se juzga en una copia con lo guardado y lo de la tarea, y la prueba sólo pasa con lo que el proyecto tiene sin guardar y no es de ninguna tarea.": "it is judged in a copy with what is saved plus the task's own work, and the test only passes with what the project has unsaved and belongs to no task.",
+ " Guarda lo que sea del proyecto: {0}.": " Save what belongs to the project: {0}.",
+ " {0} parece llevar claves: no lo guardes, añádelo a .gitignore y entrará solo.": " {0} seems to hold secrets: do not save it, add it to .gitignore and it will be included by itself."
 }

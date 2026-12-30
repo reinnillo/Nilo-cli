@@ -28,12 +28,12 @@ export function baseGap({ root, base, paths, untracked, reservation }) {
   return missing ? t`la base ${String(base).slice(0, 12)} no guarda el contenido de ${missing}` : null;
 }
 
-/** Monta la base. Devuelve su ruta y `release`, o `gap`: por qué no se puede. */
-export async function mountBaseTree({ root, base, paths, untracked, reservation, outputs = [] }) {
+/** Monta la base. Devuelve su ruta y `release`, o `gap`: por qué no se puede. `unsaved`: lo que se pone encima, sin guardar y de nadie. */
+export async function mountBaseTree({ root, base, paths, untracked, reservation, outputs = [], commands = [], unsaved = [] }) {
   const gap = baseGap({ root, base, paths, untracked, reservation });
   if (gap) return { gap };
   try {
-    return await mountRevision(root, { revision: base, current: Object.keys(untracked), outputs });
+    return await mountRevision(root, { revision: base, current: [...new Set([...Object.keys(untracked), ...unsaved])], outputs, commands });
   } catch (error) {
     return { gap: t`la base ${String(base).slice(0, 12)} no se pudo montar entera: ${error.message}` };
   }

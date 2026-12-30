@@ -38,6 +38,7 @@ export const OWNER_WORDS = toOwner(() => Object.freeze({
   "legacy-tree": t`El plan es de una versión anterior y el agente va a ponerlo al día. ${NOTHING}`,
   "store-drift": t`Los datos del plan cambiaron por fuera de Nilo: el agente va a revisarlos. ${NOTHING}`,
   "store-busy": t`Nilo está guardando otra cosa: sigue en un momento. ${NOTHING}`,
+  "unsaved-files": t("Hay ficheros tuyos sin guardar que hacen falta para comprobar el trabajo: el agente te dirá cuáles."),
   "dependencies-drift": t`Falta instalar lo que el proyecto necesita: el agente se encarga. ${NOTHING}`,
   "follow-up": t`Quedó algo por cerrar de un trabajo anterior: el agente se encarga. ${NOTHING}`,
   "deploy-failed": t("La última publicación falló: el agente va a mirar por qué."),

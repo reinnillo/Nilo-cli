@@ -36,6 +36,7 @@ export const WAIT_CAUSES = Object.freeze({
   "store-drift": t("el almacén de trabajo cambió por fuera de sus comandos"),
   "store-busy": t("otro comando está escribiendo"),
   "dependencies-drift": t("lo instalado no es lo del lockfile"),
+  "unsaved-files": t("la prueba necesita ficheros que están en el proyecto sin guardar"),
   "follow-up": t("un bloque ya cerrado dejó algo por encauzar"),
   "deploy-failed": t("el último despliegue falló"),
   "live-failed": t("el recorrido de lo publicado falló"),
