@@ -67,6 +67,15 @@ test("JU1: si la prueba necesita un fichero sin guardar, el bloque espera y lo n
   assert.equal((await data.juzgar(necesita("servicio/package.json"))).verdict, "PASS");
 });
 
+test("JU1: con la ejecución de verdad, un guion sin guardar que la prueba llama ni la aprueba ni la reprueba", async (t) => {
+  const data = await caso(t, { command: "node comprobar.mjs" });
+  await escribe(data.root, "comprobar.mjs", "process.exit(0);\n");
+  const result = await data.juzgar(undefined);
+  assert.deepEqual([result.verdict, result.blocked_by, result.unsaved], ["BLOCKED", "unsaved", ["comprobar.mjs"]]);
+  gitIn(data.root, ["add", "comprobar.mjs"]); gitIn(data.root, ["commit", "-qm", "el guion"]);
+  assert.equal((await data.juzgar(undefined)).verdict, "PASS");
+});
+
 test("JU1: contar con un vecino cambiado y sin guardar no culpa a la entrega", async (t) => {
   const data = await caso(t, { antes: async (root) => { await escribe(root, "vecino.mjs", "viejo\n"); gitIn(root, ["add", "vecino.mjs"]); gitIn(root, ["commit", "-qm", "vecino"]); } });
   await escribe(data.root, "vecino.mjs", "nuevo\n");

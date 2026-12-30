@@ -151,6 +151,6 @@ test("con un antes, un fallo que ya existía sigue sin contar", async (t) => {
   const { result, vistos, round } = await entregada(t, true);
   assert.equal(round.audit.acceptance_comparison.status, "PREEXISTENTE");
   assert.equal(result.verdict, "PASS");
-  assert.equal(vistos.at(-1), "export const valor = 0;\n", "la base es lo que guardaba la raíz");
+  assert.equal(vistos.at(-1).replaceAll("\r\n", "\n"), "export const valor = 0;\n", "la base es lo que guardaba la raíz, como la saca git");
   assert.ok(round.developer.diff.changed_paths.includes("src/servicio/index.mjs"));
 });

@@ -118,7 +118,7 @@ function assertClaimRequest({ owner, role, ttlSeconds }) {
 }
 
 /** El documento de un claim. Un claim de bloque (8.1.0) comparte `claim_id` con las demás units del bloque y lo nombra. */
-function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttlSeconds, block = null }) {
+function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttlSeconds, block = null, testing = false }) {
   const acquired = new Date();
   return {
     schema_version: "1.2.0",
@@ -130,6 +130,8 @@ function claimDocument({ claimId, id, owner, role, security, item, writeSet, ttl
     previous_status: item.status,
     write_set: writeSet,
     ...(block ? { block } : {}),
+    // Sólo para correr su prueba antes de llamar al auditor (JU2, 1.8.4): da permiso para eso y para nada más.
+    ...(testing ? { testing } : {}),
     acquired_at: acquired.toISOString(),
     timing_started_at: acquired.toISOString(),
     expires_at: new Date(acquired.getTime() + ttlSeconds * 1000).toISOString(),
@@ -310,7 +312,7 @@ export async function claimBlock({ project = ".", block: ref, owner, role = "aud
       throw new Error(t`BLOCK-CLAIM-REFUSED: ${owner} no puede tomar lo entregado de ${block.ref}; no se reclamó ninguna unit:\n${refused.map((entry) => `  - ${entry}`).join("\n")}`);
     }
     const claimId = randomUUID();
-    const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, ...entry }));
+    const claims = admitted.map(({ id, ...entry }) => claimDocument({ claimId, id, owner, role, ttlSeconds, block: block.ref, testing, ...entry }));
     for (const [index, claim] of claims.entries()) await writeClaim(root, paths, claim, admitted[index].item);
     await confirmFromClaim(root, { owner, role, units, block: block.ref });
     return withReleased({ schema_version: "1.0.0", block: block.ref, claim_id: claimId, owner, role, work_item_ids: units, expires_at: claims[0].expires_at }, released);
@@ -689,7 +691,8 @@ export async function requireExecutionClaim(project, id, { claimId, owner, role 
   const claim = await readJson(unitFile(harnessPaths(root).claims, item.id)).catch(() => null);
   if (!await isClaimLive(root, claim)) throw new Error("EXECUTION-CLAIM-REQUIRED");
   if (!claimId || !owner || claim.claim_id !== claimId || claim.owner !== owner || (role && claim.role !== role)) throw new Error("EXECUTION-CLAIM-IDENTITY-MISMATCH");
-  if (claim.work_item_id !== item.id || !(await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
+  const testing = claim.testing === true && item.status === "AWAITING_AUDIT";
+  if (claim.work_item_id !== item.id || !(testing || await allowedRole(root, item, claim.role, claim.owner))) throw new Error("EXECUTION-CLAIM-ROLE-INVALID");
   if (JSON.stringify(claim.write_set) !== JSON.stringify(item.write_set) && claim.write_set.length) throw new Error("EXECUTION-WRITE-SET-DRIFT");
   return { item, claim };
 }

@@ -248,8 +248,12 @@ test("RP1: los comandos de entrega traen su ruta en .Nilo/runtime, el launch_pro
   await mkdir(join(root, ...response.split("/").slice(0, -1)), { recursive: true });
   await writeFile(join(root, ...response.split("/")), JSON.stringify({ summary: "Implementado el helper en src/entrega.mjs",
     files_changed: ["src/entrega.mjs"], assumptions: [], direct_tests: [{ command: "node --version", exit_code: 0, stdout: "v", stderr: "" }] }), "utf8");
-  execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "nilo.mjs"), "code:run:develop", "--id", UNIT, "--agent-id", "dev-rp1",
-    "--claim-id", claim.claim_id, "--delegation-id", delegation.delegation_id, "--response", response], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  const delivered = execFileSync(process.execPath, [join(import.meta.dirname, "..", "bin", "nilo.mjs"), "code:run:develop", "--id", UNIT, "--agent-id", "dev-rp1",
+    "--claim-id", claim.claim_id, "--delegation-id", delegation.delegation_id, "--response", response], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // Su prueba corre antes de llamar al auditor (JU2, 1.8.4), en su propio proceso: se espera a que acabe.
+  const { blockRunStatus } = await import("#execution/block-run");
+  const checked = await blockRunStatus({ project: root, runId: JSON.parse(delivered).block_run.check.run_id, wait: true, timeoutMs: 120_000, pollMs: 200 });
+  assert.equal(checked.status, "COMPLETED", checked.error);
   const status = execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, encoding: "utf8" });
   assert.doesNotMatch(status, /code-runs/);
   assert.match(status, /src\/entrega\.mjs/);

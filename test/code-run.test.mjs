@@ -2256,6 +2256,9 @@ test("code:run:try --checks corre las validaciones registradas que aplican a lo 
   assert.match(visto.validations[1].output_tail, /TS2322/);
   assert.deepEqual(visto.validations_skipped.map((entry) => entry.id), ["web"], "lo que no toca se dice y no corre; lo que nadie pide, ni se nombra");
   assert.deepEqual((await readCodeRun(data.root, id)).acceptance_try.validations.map((entry) => entry.exit_code), [0, 2, 0], "queda en la ronda");
+  const real = await tryAcceptance({ project: data.root, id, agentId: "dev-1", ...actor, checks: true });
+  assert.deepEqual(real.validations.map((entry) => entry.exit_code), [0, 0, 0], "por el carril de verdad, con el mismo claim");
+  await pide({ checks: true });
   // Coincide con el juicio: las mismas que pide el riesgo, sin las que son sólo para quien desarrolla.
   const { auditValidationPlan } = await import("#quality/audit-validations");
   const juicio = await auditValidationPlan(data.root, config, [{ id, risk: "medium" }], { paths: ["src/feature.mjs"] });

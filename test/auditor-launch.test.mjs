@@ -56,10 +56,10 @@ async function entregada(t, { config = null } = {}) {
   const auditor = (options) => launchAuditor({ ...options, startRun });
   const detach = async () => {};
   /** Lo que lanza la entrega: primero su prueba (JU2, 1.8.4) y, al cerrarse ella, el auditor. */
-  const lanzar = async ({ runCommand = ejecuta() } = {}) => {
+  const lanzar = async ({ runCommand = ejecuta(), real = false } = {}) => {
     const first = await launchDeliveredBlock({ project: root, unit: UNIT, delegationId, env, detach, auditor });
     if (!first.check) return first;
-    const checked = await superviseBlockRun({ project: root, runId: first.check.run_id, env, detach, auditor, runCommand });
+    const checked = await superviseBlockRun({ project: root, runId: first.check.run_id, env, detach, auditor, ...(real ? {} : { runCommand }) });
     return { ...first, checked, ...checked.following };
   };
   return { root, env, auditor, detach, delegationId, lanzar, block: (await blockOf(root, UNIT)).ref };
@@ -132,6 +132,16 @@ test("JU2: la prueba corre antes de llamar al auditor, él recibe el resultado y
   assert.equal(verdict.verdict, "PASS");
   assert.deepEqual(veces, ["acceptance"], "una vez por entrega");
   assert.equal((await readCodeRun(root, UNIT)).rounds[0].audit.commands[0].exit_code, 0);
+});
+
+test("JU2: con la ejecución de verdad, la prueba corre con el permiso justo y el auditor recibe su salida", async (t) => {
+  const { root, lanzar } = await entregada(t);
+  const { checked, auditor } = await lanzar({ real: true });
+  assert.deepEqual([checked.status, checked.error], ["COMPLETED", undefined]);
+  assert.equal(auditor.launched, true, auditor.reason);
+  const { acceptance_run: vista } = await roleBrief({ project: root, role: "auditor", id: UNIT });
+  assert.equal(vista.exit_code, 0);
+  assert.match(vista.output_tail, /^v\d+/, "lo que imprimió node --version");
 });
 
 test("JU2: si algo cambió desde que se probó, el juicio la vuelve a correr", async (t) => {
