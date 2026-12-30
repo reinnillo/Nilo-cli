@@ -17,6 +17,7 @@ import { parseCommand } from "#execution/command-line";
 import { lightCommand } from "#execution/command-kind";
 import { dockerEnvironment } from "#execution/docker-access";
 import { useProjectDocker } from "#execution/project-docker";
+import { redactRecord } from "#execution/redact-secrets";
 import { minimumFreeMemory } from "#agents/admission";
 import { resolveExecutable } from "#core/system";
 
@@ -241,10 +242,11 @@ export async function runUnitLocalOperation({ project = ".", workItemId, command
   // árbol aislado de un bloque, con el mismo `cwd` relativo (S1, 20.1.0).
   const { whole, ...result } = await spawnCaptured(operation, { root, tree, whole: true });
   // La operación y el candidato se conservan enteros: son lo que permite reconocer
-  // qué se ejecutó y sobre qué árbol.
+  // qué se ejecutó y sobre qué árbol. Quien lo pidió recibe la salida tal cual; en el
+  // registro queda tapada (SE2, 1.8.5), y la huella es la de la operación que corrió.
   const run = { schema_version: "2.1.0", run_id: randomUUID(), lane: "unit-policy", work_item_id: workItemId,
     operation, operation_sha256: sha256(operation), candidate: candidateBinding, authorization, ...(tree ? { tree } : {}),
     result: { ...result, stdout_trust: "UNTRUSTED", stderr_trust: "UNTRUSTED" } };
-  await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), run);
+  await writeJsonAtomic(join(executionPaths(root).runs, `${run.run_id}.json`), redactRecord(run));
   return { ...run, whole };
 }

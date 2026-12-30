@@ -8,23 +8,35 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { t } from "#core/texts";
 
-/** Los tokens de acceso que se reconocen sueltos, por su forma: lo que se redacta es también lo que se rechaza guardar (ME1, 1.8.2). */
-const ACCESS_TOKEN = String.raw`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{20,})\b`;
-const ACCESS_TOKENS = new RegExp(ACCESS_TOKEN, "g");
+/** Donde empieza una palabra, también tras un salto escrito como `\n`: en una línea de JSON la `n` no es parte de ella (SE2, 1.8.5). */
+const WORD_START = String.raw`(?:(?<=\\[nrt])|(?<![A-Za-z0-9_]))`;
 
-/** Quita del texto los secretos con formato conocido. */
-export function redactUntrustedText(value) {
-  return String(value)
+/** Los tokens de acceso que se reconocen sueltos, por su forma: lo que se redacta es también lo que se rechaza guardar (ME1, 1.8.2). */
+const ACCESS_TOKEN = String.raw`${WORD_START}(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-(?:ant-)?[A-Za-z0-9_-]{20,})\b`;
+const ACCESS_TOKENS = new RegExp(ACCESS_TOKEN, "g");
+/** «Bearer» y su credencial. En minúsculas y seguido de una palabra corriente («bearer of the news») es prosa: sólo lo tapa `redactUntrustedText`. */
+const BEARER = new RegExp(String.raw`${WORD_START}((?:Bearer|BEARER|bearer(?!\s+[a-z]+(?![A-Za-z0-9._~+/-])))\s+)[A-Za-z0-9._~+/-]+=*`, "g");
+const JWT = new RegExp(String.raw`${WORD_START}eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`, "g");
+
+/** Quita del texto los secretos que se reconocen por su forma, vayan donde vayan: una llave privada, un token suelto, una dirección con contraseña. */
+export function redactTokens(text) {
+  return text
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[REDACTED]")
-    .replace(/\b(api[_-]?key|token|secret|password|passwd|authorization|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?([^\r\n,;]+)/gi, "$1=[REDACTED]")
-    .replace(/\b(?:eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_JWT]")
+    .replace(BEARER, "$1[REDACTED]")
+    .replace(JWT, "[REDACTED_JWT]")
     // Tokens con formato conocido aunque vayan sueltos, sin "token:" delante: el
     // feedback se publica tal cual en un tracker público.
     .replace(ACCESS_TOKENS, "[REDACTED_TOKEN]")
     // El de un bot de chat va en la dirección a la que se llama: un error de red lo enseñaría.
     .replace(/(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g, "[REDACTED_TOKEN]")
     .replace(/(https?:\/\/|postgres(?:ql)?:\/\/|mysql:\/\/|mongodb(?:\+srv)?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
+}
+
+/** Quita del texto los secretos con formato conocido y el valor de lo que se llama como uno. */
+export function redactUntrustedText(value) {
+  return redactTokens(String(value))
+    .replace(/\b(bearer\s+)[A-Za-z0-9._~+\/-]+=*/g, "$1[REDACTED]")
+    .replace(/\b(api[_-]?key|token|secret|password|passwd|authorization|cookie|set-cookie)\s*["']?\s*[:=]\s*["']?([^\r\n,;]+)/gi, "$1=[REDACTED]");
 }
 
 export const MAX_UNTRUSTED_CHARS = 16 * 1024;

@@ -10,6 +10,7 @@ import { EXTERNAL_AGENTS, profileLaunch } from "#agents/external-catalog";
 import { projectRoleProfile } from "#agents/model-profile";
 import { shellRules } from "#agents/shell-tools";
 import { t, toAgent } from "#core/texts";
+import { redactSecrets } from "#execution/redact-secrets";
 import { SECRET_READ_RULES, delicatePrefixes } from "#governance/delicate-actions";
 import { parseStructured } from "#agents/external-failures";
 import { recordProviderEnding } from "#agents/external-providers";
@@ -231,8 +232,8 @@ export async function superviseUnattended({ project = ".", sessionId, env = proc
  */
 export async function closeUnattended(root, session, result, { env = process.env, system = {} } = {}) {
   const directory = unattendedSessionDirectory(root, session.session_id);
-  await writeFile(join(directory, "stdout.log"), result.stdout ?? "", "utf8");
-  await writeFile(join(directory, "stderr.log"), result.stderr ?? "", "utf8");
+  await writeFile(join(directory, "stdout.log"), redactSecrets(result.stdout ?? ""), "utf8");
+  await writeFile(join(directory, "stderr.log"), redactSecrets(result.stderr ?? ""), "utf8");
   const agent = EXTERNAL_AGENTS[session.provider];
   const structured = parseStructured(agent.output?.format ?? null, result.stdout ?? "");
   const ending = session.status === "INTERRUPTED" ? { status: "INTERRUPTED" }

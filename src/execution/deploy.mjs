@@ -1,5 +1,6 @@
 import { p, t } from "#core/texts";
 import { machineDockerEnvironment } from "#execution/docker-access";
+import { redactSecrets } from "#execution/redact-secrets";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { WINDOWS_BUSY, readJson, writeJsonAtomic } from "#core/json";
@@ -274,7 +275,7 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
     steps.push(said(t("comprobar que responde"), result));
   }
   const passed = result.exit_code === 0;
-  const reason = String(result.output ?? "").trim().split("\n").slice(-3).join(" | ").slice(0, 300);
+  const reason = redactSecrets(String(result.output ?? "")).trim().split("\n").slice(-3).join(" | ").slice(0, 300);
   let rolledBack = null;
   let restored = null;
   if (!passed && rollback) {
@@ -290,7 +291,7 @@ async function attemptDeploy(root, { command, verify, rollback }, pending, { run
   const blocks = pending.map((entry) => entry.block);
   const walked = Boolean((await readJson(harnessPaths(root).config)).live_verification);
   const attempt = { at: now(), command, exit_code: result.exit_code, passed, head, blocks,
-    output: (steps.length === 1 ? String(result.output ?? "") : steps.join("\n")).slice(-OUTPUT_TAIL), ...(passed ? {} : { reason }), ...(rolledBack === null ? {} : { rolled_back: rolledBack, restored }) };
+    output: redactSecrets(steps.length === 1 ? String(result.output ?? "") : steps.join("\n")).slice(-OUTPUT_TAIL), ...(passed ? {} : { reason }), ...(rolledBack === null ? {} : { rolled_back: rolledBack, restored }) };
   for (const entry of pending) {
     await appendBlockEntry(root, entry.block, { kind: "deploy", at: attempt.at, command, exit_code: attempt.exit_code, passed,
       commits: entry.commits, head, output: attempt.output });

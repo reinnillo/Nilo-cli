@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { readJson } from "#core/json";
 import { takeTurn } from "#core/machine-load";
 import { p, t, toAgent } from "#core/texts";
+import { redactSecrets } from "#execution/redact-secrets";
 import { checkProtection } from "#governance/host-protection";
 import { endOwner, openOwner } from "#core/process-owners";
 import { detachedEnvironment, processIdentity } from "#core/process-table";
@@ -861,10 +862,10 @@ const lastMessagePath = (root, run) => (externalAgent(run.provider).lastMessage 
 export async function closeExternalRun(root, run, result, { env = process.env, before = null } = {}) {
   const agent = externalAgent(run.provider);
   const runDirectory = externalRunDirectory(root, run.run_id);
-  await writeFile(join(runDirectory, "stdout.log"), result.stdout, "utf8");
-  await writeFile(join(runDirectory, "stderr.log"), result.stderr, "utf8");
+  await writeFile(join(runDirectory, "stdout.log"), redactSecrets(result.stdout), "utf8");
+  await writeFile(join(runDirectory, "stderr.log"), redactSecrets(result.stderr), "utf8");
   // Lo que dijo antes de recordarle que entregara (FE2, 1.7.4).
-  if (before) for (const stream of ["stdout", "stderr"]) await writeFile(join(runDirectory, `${stream}-before-reminder.log`), before[stream], "utf8");
+  if (before) for (const stream of ["stdout", "stderr"]) await writeFile(join(runDirectory, `${stream}-before-reminder.log`), redactSecrets(before[stream]), "utf8");
   // Por qué terminó (K1, 21.3.0): la salida estructurada, el código de salida y, al final, los patrones del catálogo.
   const structured = parseStructured(agent.output?.format ?? null, result.stdout);
   const ownFile = lastMessagePath(root, run);

@@ -34,6 +34,7 @@ import { release17Archive } from "#install/release-17-migration";
 import { release20Archive, release20Successor } from "#install/release-20-migration";
 import { sessionRegistryMigration } from "#install/release-21-session-migration";
 import { credentialObjects } from "#install/release-21-1-migration";
+import { rawOutputs } from "#install/release-1-8-5-migration";
 import { providerAccountMigration } from "#install/release-21-6-migration";
 import { release22Migration } from "#install/release-22-migration";
 import { usageLedgerMigration } from "#install/release-22-1-migration";
@@ -570,6 +571,9 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
   // 21.1.0 (S2, #93) y 1.8.5 (SE1): las claves que se copiaron en `.Nilo` salen de ahí.
   const scmCredentials = await credentialObjects(root);
   for (const entry of scmCredentials.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
+  // 1.8.5 (SE2): lo que las órdenes dijeron y se guardó tal cual, con las claves tapadas.
+  const rawOutput = releaseAtLeast(installedRelease, { version: "1.8.5", line: "1" }) ? [] : await rawOutputs(root);
+  for (const entry of rawOutput) targets.push({ ...target(root, entry.relative_path, entry.content, "runtime-state"), backup: false });
   // 21.6.0 (R1): el estado de un proveedor externo es el de una cuenta, `default` para lo que había.
   const providerAccounts = await providerAccountMigration(root);
   for (const entry of providerAccounts.targets) targets.push(target(root, entry.relative_path, entry.content, "runtime-state"));
@@ -641,6 +645,7 @@ export async function planUpgrade({ project = ".", env = process.env } = {}) {
     ...(scm ? { scm: scm.report } : {}),
     ...(scmCredentials.report ? { scm_credentials: { ...scmCredentials.report,
       detail: t("las claves son entorno, no contenido: sus copias salen de .Nilo sin pasar por el backup, y el fichero de trabajo no se toca. Si esta carpeta se compartió o se copió a otro sitio, conviene cambiar esas claves") } } : {}),
+    ...(rawOutput.length ? { redacted_outputs: { files: rawOutput.length, detail: t("estos registros guardaban tal cual lo que imprimieron las órdenes: las claves que Nilo reconoce quedan tapadas") } } : {}),
     ...(stray.report.removed.length ? { stray_harness: stray.report } : {}),
     ...(writingOutside.length ? { units_writing_outside: { units: writingOutside,
       next: t("no se reclaman ni se lanzan: el planner las replanifica con nilo work:update (write_set dentro de la instalación)") } } : {}),
